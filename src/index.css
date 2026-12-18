@@ -1,0 +1,809 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --font-songti: 'Songti SC', 'STSong', 'Noto Serif SC', 'Source Han Serif SC', 'FangSong', 'Times New Roman', Georgia, serif;
+    --font-kaiti: 'Kaiti SC', 'STKaiti', 'KaiTi', '楷体', 'Songti SC', 'Times New Roman', Georgia, serif;
+    --font-times: 'Times New Roman', Times, Georgia, 'Songti SC', 'STSong', serif;
+    --ekon-vault-emerald: #0e1a18;
+    --ekon-vault-prussian: #101824;
+    --ekon-vault-panel: #132122;
+    --ekon-vellum: #efe9dc;
+    --ekon-crimson: #8e1b16;
+    --ekon-bronze: #9a7d52;
+    --ekon-hairline: #283a3c;
+    --ease-ekon-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-ekon-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+    --ekon-card-switch-ms: 250ms;
+
+    /* V3.7 Unified Same-Height Center-Paired Card Inspector <-> Interactive AP Policy Panel
+     * Calibrated to clear BOTH top HUD Row 2 and ALL resting 3D hand cards on 1280x720, 1440x900 & 1920x1080 */
+    --ekon-pair-card-h: clamp(418px, 58.5vh, 520px);
+    --ekon-pair-card-w: calc(var(--ekon-pair-card-h) * 0.66667);
+    --ekon-pair-ap-w: min(436px, 36vw);
+    --ekon-pair-gap: clamp(18px, 1.6vw, 24px);
+    --ekon-pair-top: calc(clamp(82px, 11.2vh, 96px) + var(--ekon-pair-card-h) / 2);
+    --ekon-pair-card-left: calc(
+      50vw - (var(--ekon-pair-card-w) + var(--ekon-pair-gap) + var(--ekon-pair-ap-w)) / 2
+    );
+    --ekon-pair-ap-left: calc(
+      var(--ekon-pair-card-left) + var(--ekon-pair-card-w) + var(--ekon-pair-gap)
+    );
+    --ekon-solo-card-left: clamp(24px, 15vw, 300px);
+    --ekon-solo-ap-left: calc(100vw - var(--ekon-pair-ap-w) - clamp(56px, 14vw, 260px));
+  }
+
+  @media (min-height: 820px) {
+    :root {
+      --ekon-pair-card-h: clamp(496px, 57.8vh, 548px);
+      --ekon-pair-top: calc(clamp(113px, 12.6vh, 136px) + var(--ekon-pair-card-h) / 2);
+    }
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0e1a18;
+    color: #efe9dc;
+    font-family: var(--font-songti);
+    overflow: hidden;
+  }
+}
+
+/* Dignified 100% Offline Archival Serif Typography */
+.font-songti {
+  font-family: 'Songti SC', 'STSong', 'Noto Serif SC', 'Source Han Serif SC', 'FangSong', 'Times New Roman', Georgia, serif;
+}
+
+.font-kaiti {
+  font-family: 'Kaiti SC', 'STKaiti', 'KaiTi', '楷体', 'Songti SC', 'Times New Roman', Georgia, serif;
+}
+
+.font-times {
+  font-family: 'Times New Roman', Times, Georgia, 'Songti SC', 'STSong', serif;
+}
+
+.font-num {
+  font-family: 'Times New Roman', Times, Georgia, serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Deep Central-Bank Emerald / Prussian-Blue Vault Matte Archival Background (ZERO glassmorphism, ZERO 3D!) */
+.ekon-editorial-bg {
+  background-color: #0e1a18;
+  background-image:
+    linear-gradient(to right, rgba(154, 125, 82, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(154, 125, 82, 0.06) 1px, transparent 1px),
+    radial-gradient(ellipse at 18% 18%, rgba(18, 44, 42, 0.58) 0%, transparent 56%),
+    radial-gradient(ellipse at 84% 82%, rgba(16, 24, 36, 0.88) 0%, transparent 62%),
+    linear-gradient(155deg, #0e1a18 0%, #0f1c20 48%, #101824 100%);
+  background-size: 64px 64px, 64px 64px, 100% 100%, 100% 100%, 100% 100%;
+}
+
+/* Archival Graph Paper Background (Floating AP Economic Modal) */
+.graph-paper {
+  background-color: #f1eadb;
+  background-image:
+    linear-gradient(to right, rgba(118, 102, 80, 0.18) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(118, 102, 80, 0.18) 1px, transparent 1px),
+    linear-gradient(to right, rgba(96, 80, 60, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(96, 80, 60, 0.14) 1px, transparent 1px);
+  background-size: 16px 16px, 16px 16px, 80px 80px, 80px 80px;
+}
+
+/* Dignified Matte Vault-Walnut Fallback Surface */
+.walnut-surface {
+  background-color: #101819;
+  background-image:
+    radial-gradient(circle at 26% 18%, rgba(154, 125, 82, 0.09), transparent 52%),
+    linear-gradient(180deg, #142022 0%, #0d1418 100%);
+}
+
+/* Museum Vellum Archival Dossier Panel (solid matte) */
+.parchment-panel {
+  background: linear-gradient(168deg, #f3ede0 0%, #e7decd 58%, #dcd0b9 100%);
+  box-shadow:
+    inset 0 0 22px rgba(64, 48, 30, 0.12),
+    0 18px 42px rgba(0, 0, 0, 0.68);
+}
+
+/* V3.3 Dignified Tea-Stained Sovereign-Bond Vellum for Collector Cards */
+.vellum-card-base {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(246, 240, 226, 0.52) 0%, rgba(226, 212, 184, 0.24) 55%, rgba(128, 98, 62, 0.36) 100%),
+    linear-gradient(180deg, #eae0c9 0%, #dfd1b2 54%, #cbb790 100%);
+}
+
+/* Subtle Unboxed Radial Text-Contrast Scrim for Transparent Floating Subturn Briefing */
+.briefing-floating-scrim {
+  background: radial-gradient(
+    ellipse at 50% 48%,
+    rgba(6, 11, 14, 0.64) 0%,
+    rgba(6, 11, 14, 0.42) 55%,
+    rgba(6, 11, 14, 0.16) 100%
+  );
+}
+
+/* Dignified Ink Stamp (CONTAINED / FROZEN / COLLAPSED) */
+.ink-stamp {
+  font-family: 'Times New Roman', 'Songti SC', serif;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(142, 27, 22, 0.92);
+  border: 2.5px solid rgba(142, 27, 22, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(142, 27, 22, 0.42);
+}
+
+/* Archival Dossier Frame (Country Select Event Keyframe) */
+.tno-super-event-frame {
+  background: #0c151a;
+  border: 1.5px solid #7d6746;
+  box-shadow:
+    inset 0 0 0 1px rgba(239, 233, 220, 0.14),
+    0 16px 38px rgba(0, 0, 0, 0.68);
+}
+
+/* Custom Archival Scrollbar */
+.archival-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.archival-scroll::-webkit-scrollbar-track {
+  background: rgba(14, 26, 24, 0.45);
+}
+.archival-scroll::-webkit-scrollbar-thumb {
+  background: rgba(154, 125, 82, 0.55);
+  border-radius: 2px;
+}
+.archival-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(154, 125, 82, 0.82);
+}
+
+/* GPU-Composited Micro-Animations */
+@keyframes pulseAlarm {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(168, 32, 26, 0.65);
+  }
+  50% {
+    opacity: 0.82;
+    box-shadow: 0 0 14px 3px rgba(168, 32, 26, 0.88);
+  }
+}
+
+.alarm-pulse {
+  animation: pulseAlarm 1.25s ease-in-out infinite;
+}
+
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -30;
+  }
+}
+
+.animate-dash-flow {
+  animation: dashFlow 1.7s linear infinite;
+}
+
+@keyframes stampSlamIn {
+  0% {
+    opacity: 0;
+    transform: scale(2.0) rotate(-12deg);
+  }
+  62% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-7deg);
+  }
+  100% {
+    opacity: 0.94;
+    transform: scale(1) rotate(-9deg);
+  }
+}
+
+.animate-stamp-in {
+  animation: stampSlamIn 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes cardInspectorEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(-50%) translateX(-14px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(-50%) translateX(0) scale(1);
+  }
+}
+
+.animate-inspector-enter {
+  animation: cardInspectorEnter 250ms var(--ease-ekon-smooth) forwards;
+}
+
+@keyframes panelFadeIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-panel-fade-in {
+  animation: panelFadeIn 250ms var(--ease-ekon-out) forwards;
+}
+
+/* Crisp 0.25s (250ms) Card-to-Card Crossfade & Warm-Bronze Reveal */
+@keyframes cardSwapSheen {
+  0% {
+    opacity: 0.42;
+  }
+  35% {
+    opacity: 0.22;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-card-sheen {
+  animation: cardSwapSheen 250ms var(--ease-ekon-smooth) forwards;
+}
+
+@keyframes cardContentReveal {
+  0% {
+    opacity: 0.24;
+    transform: translateY(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-card-switch-reveal {
+  animation: cardContentReveal 250ms var(--ease-ekon-smooth) forwards;
+}
+
+@keyframes cardArtDissolveOut {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.animate-card-art-dissolve {
+  animation: cardArtDissolveOut 250ms var(--ease-ekon-smooth) forwards;
+}
+
+/* AP Board Dashed -> Solid Bronze-Crimson Commit Flash */
+@keyframes apCommitFlash {
+  0% {
+    opacity: 0.95;
+    stroke-width: 7.5;
+  }
+  100% {
+    opacity: 0;
+    stroke-width: 3.4;
+  }
+}
+
+.animate-ap-commit-stroke {
+  animation: apCommitFlash 440ms ease-out forwards;
+}
+
+/* Flowing Fountain-Pen SVG Drawing & Archival Ink Handwriting Reveal (~880-960ms paired with soft pen SFX) */
+@keyframes penDrawStroke {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0.35;
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.animate-pen-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: penDrawStroke 880ms var(--ease-ekon-smooth) forwards;
+}
+
+@keyframes penInkTrace {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0.92;
+  }
+  72% {
+    stroke-dashoffset: 0;
+    opacity: 0.85;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+.animate-pen-ink-trace {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: penInkTrace 960ms var(--ease-ekon-smooth) forwards;
+}
+
+@keyframes penCircleDraw {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.animate-pen-circle {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: penCircleDraw 720ms var(--ease-ekon-smooth) 160ms forwards;
+}
+
+@keyframes inkHandwriteWipe {
+  0% {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.55;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    clip-path: inset(0 0% 0 0);
+    opacity: 1;
+  }
+}
+
+.animate-ink-write {
+  animation: inkHandwriteWipe 900ms var(--ease-ekon-smooth) forwards;
+}
+
+@keyframes inkUnderlineDraw {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 0.85;
+  }
+}
+
+.animate-ink-underline {
+  transform-origin: left center;
+  animation: inkUnderlineDraw 880ms var(--ease-ekon-smooth) forwards;
+}
+
+@keyframes apEqPulse {
+  0% {
+    transform: scale(1);
+  }
+  42% {
+    transform: scale(1.42);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-ap-eq-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: apEqPulse 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes apSheetGlow {
+  0% {
+    box-shadow: inset 0 0 0 2.5px rgba(154, 125, 82, 0.92), 0 0 24px rgba(154, 125, 82, 0.42);
+  }
+  100% {
+    box-shadow: inset 0 0 0 0 rgba(154, 125, 82, 0), 0 0 0 rgba(154, 125, 82, 0);
+  }
+}
+
+.animate-ap-sheet-glow {
+  animation: apSheetGlow 480ms ease-out forwards;
+}
+
+/* Ceremonial Center-Screen Quota Lamp Extinguish Animation (~1850ms: 200ms in, 1300ms hold, 350ms out) */
+@keyframes lampOverlayFade {
+  0% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  11% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  81% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.animate-lamp-overlay {
+  animation: lampOverlayFade 1850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes lampExtinguishCore {
+  0% {
+    opacity: 1;
+    transform: scale(1.12);
+    background-color: #e6b865;
+    box-shadow: 0 0 26px 8px rgba(220, 168, 76, 0.85);
+  }
+  38% {
+    opacity: 0.92;
+    transform: scale(0.96);
+    background-color: #b83226;
+    box-shadow: 0 0 18px 4px rgba(184, 50, 38, 0.72);
+  }
+  72% {
+    opacity: 0.45;
+    transform: scale(0.84);
+    background-color: #54221c;
+    box-shadow: 0 0 6px 1px rgba(140, 42, 30, 0.35);
+  }
+  100% {
+    opacity: 0.22;
+    transform: scale(0.8);
+    background-color: #162226;
+    box-shadow: none;
+  }
+}
+
+.animate-lamp-extinguish {
+  animation: lampExtinguishCore 1150ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+}
+
+@keyframes lampSmokeRise {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.75);
+  }
+  35% {
+    opacity: 0.55;
+    transform: translateY(-10px) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-30px) scale(1.38);
+  }
+}
+
+.animate-lamp-smoke {
+  animation: lampSmokeRise 1150ms ease-out 260ms forwards;
+}
+
+/* Monochrome Vintage Broadsheet Newspaper Ink Engraving Treatment */
+.ekon-newsprint-ink {
+  filter: grayscale(100%) contrast(1.24) brightness(0.95);
+}
+
+/* Padlock Reject-Lock Shake (<= 175ms deadbolt knock recoil) */
+@keyframes padlockRejectShake {
+  0% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  45% {
+    transform: translateX(5px);
+  }
+  70% {
+    transform: translateX(-3px);
+  }
+  88% {
+    transform: translateX(1.5px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.animate-padlock-shake {
+  animation: padlockRejectShake 175ms cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards;
+}
+
+/* Shred / Dust Delete (<= 380ms paper strip & dark ash dissolve) */
+@keyframes shredDustOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+    clip-path: inset(0 0 0 0);
+  }
+  45% {
+    opacity: 0.72;
+    transform: translateY(4px) scaleY(0.96);
+    clip-path: polygon(
+      0% 0%, 18% 0%, 18% 82%, 22% 82%, 22% 0%,
+      48% 0%, 48% 88%, 52% 88%, 52% 0%,
+      78% 0%, 78% 78%, 82% 78%, 82% 0%,
+      100% 0%, 100% 100%, 0% 100%
+    );
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(20px) scaleY(0.84);
+    clip-path: inset(100% 0 0 0);
+  }
+}
+
+.animate-shred-out {
+  animation: shredDustOut 380ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+/* Thin-Line Step Progress Countdown Bar (Subturn Briefing) */
+@keyframes briefingCountdownBar {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.animate-briefing-bar {
+  transform-origin: left center;
+  animation-name: briefingCountdownBar;
+  animation-duration: var(--briefing-duration, 8s);
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+/* Freeze all CSS animations while page is hidden in the background */
+[data-background-paused='true'] *,
+[data-background-paused='true'] *::before,
+[data-background-paused='true'] *::after {
+  animation-play-state: paused !important;
+}
+
+/* Crisp 0.25s (250ms) Smooth SVG Curve & Equilibrium Interpolation */
+.ap-svg-smooth,
+.ap-svg-smooth line,
+.ap-svg-smooth path,
+.ap-svg-smooth circle,
+.ap-svg-smooth text {
+  transition:
+    all 250ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke-opacity 250ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Research-Backed Dignified Archival Button Micro-Interactions (Emil Kowalski / Linear / Codrops)
+ * Wrapped in @layer components so Tailwind @layer utilities (fixed, absolute, translate-*) ALWAYS win! */
+@layer components {
+  .ekon-btn,
+  .ekon-btn-subtle {
+    position: relative;
+    overflow: hidden;
+    transition:
+      scale 140ms var(--ease-ekon-out),
+      translate 140ms var(--ease-ekon-out),
+      background-color 140ms var(--ease-ekon-out),
+      border-color 180ms var(--ease-ekon-out),
+      box-shadow 180ms var(--ease-ekon-out);
+    will-change: transform;
+  }
+
+  .ekon-btn::after,
+  .ekon-btn-subtle::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      118deg,
+      transparent 18%,
+      rgba(232, 211, 168, 0.16) 50%,
+      transparent 82%
+    );
+    transform: translateX(-115%);
+    transition: transform 560ms var(--ease-ekon-out);
+  }
+
+  .ekon-btn:hover:not(:disabled)::after,
+  .ekon-btn-subtle:hover:not(:disabled)::after {
+    transform: translateX(115%);
+  }
+
+  .ekon-btn:hover:not(:disabled) {
+    translate: 0 -1.5px;
+    box-shadow:
+      0 12px 26px rgba(0, 0, 0, 0.56),
+      0 0 0 1px rgba(203, 178, 134, 0.28);
+  }
+
+  .ekon-btn:active:not(:disabled) {
+    scale: 0.965;
+    translate: 0 0;
+    transition-duration: 95ms;
+  }
+
+  .ekon-btn-subtle:active:not(:disabled) {
+    scale: 0.96;
+    transition-duration: 95ms;
+  }
+
+  .ekon-btn:focus-visible,
+  .ekon-btn-subtle:focus-visible {
+    outline: 2px solid rgba(212, 186, 139, 0.85);
+    outline-offset: 2px;
+  }
+
+  /* Museum-Archival Sovereign-Bond Left HUD Plaque with Subtle Double Brass Accent */
+  .ekon-hud-plaque {
+    background: linear-gradient(180deg, #132225 0%, #0d1719 100%);
+    border: 1px solid rgba(182, 152, 102, 0.82);
+    box-shadow:
+      inset 0 1px 0 rgba(235, 214, 174, 0.18),
+      inset 0 0 0 2px rgba(154, 125, 82, 0.14),
+      0 10px 26px rgba(0, 0, 0, 0.78);
+  }
+}
+
+/* Crisp 250ms Architectural Page View Transitions (110ms leave + 140ms enter) */
+@keyframes ekonPageEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-page-enter {
+  animation: ekonPageEnter 140ms var(--ease-ekon-smooth) forwards;
+}
+
+.ekon-page-leaving {
+  opacity: 0;
+  transform: translateY(-5px) scale(0.99);
+  transition:
+    opacity 110ms var(--ease-ekon-out),
+    transform 110ms var(--ease-ekon-out);
+  pointer-events: none;
+}
+
+/* Floating Briefing Typography Entrance */
+@keyframes briefingSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-briefing-in {
+  animation: briefingSlideIn 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alarm-pulse,
+  .animate-dash-flow,
+  .animate-stamp-in,
+  .animate-inspector-enter,
+  .animate-card-sheen,
+  .animate-card-switch-reveal,
+  .animate-card-art-dissolve,
+  .animate-ap-commit-stroke,
+  .animate-ap-eq-pulse,
+  .animate-ap-sheet-glow,
+  .animate-lamp-overlay,
+  .animate-lamp-extinguish,
+  .animate-lamp-smoke,
+  .animate-briefing-in,
+  .animate-padlock-shake,
+  .animate-shred-out,
+  .animate-briefing-bar,
+  .animate-page-enter,
+  .animate-pen-draw,
+  .animate-pen-ink-trace,
+  .animate-pen-circle,
+  .animate-ink-write,
+  .animate-ink-underline {
+    animation: none !important;
+    clip-path: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+  .odometer-reel,
+  .ap-svg-smooth,
+  .ap-svg-smooth line,
+  .ap-svg-smooth path,
+  .ap-svg-smooth circle,
+  .ap-svg-smooth text,
+  .ekon-btn,
+  .ekon-btn::after,
+  .ekon-btn-subtle,
+  .ekon-btn-subtle::after,
+  .ekon-page-leaving {
+    transition: none !important;
+  }
+  .ekon-btn,
+  .ekon-btn-subtle {
+    scale: none !important;
+    translate: none !important;
+  }
+}
+
+/* In-app Reduced Motion toggle parity with OS prefers-reduced-motion */
+[data-reduced-motion='true'] .alarm-pulse,
+[data-reduced-motion='true'] .animate-dash-flow,
+[data-reduced-motion='true'] .animate-stamp-in,
+[data-reduced-motion='true'] .animate-inspector-enter,
+[data-reduced-motion='true'] .animate-card-sheen,
+[data-reduced-motion='true'] .animate-card-switch-reveal,
+[data-reduced-motion='true'] .animate-card-art-dissolve,
+[data-reduced-motion='true'] .animate-ap-commit-stroke,
+[data-reduced-motion='true'] .animate-ap-eq-pulse,
+[data-reduced-motion='true'] .animate-ap-sheet-glow,
+[data-reduced-motion='true'] .animate-lamp-overlay,
+[data-reduced-motion='true'] .animate-lamp-extinguish,
+[data-reduced-motion='true'] .animate-lamp-smoke,
+[data-reduced-motion='true'] .animate-briefing-in,
+[data-reduced-motion='true'] .animate-padlock-shake,
+[data-reduced-motion='true'] .animate-shred-out,
+[data-reduced-motion='true'] .animate-briefing-bar,
+[data-reduced-motion='true'] .animate-page-enter,
+[data-reduced-motion='true'] .animate-pen-draw,
+[data-reduced-motion='true'] .animate-pen-ink-trace,
+[data-reduced-motion='true'] .animate-pen-circle,
+[data-reduced-motion='true'] .animate-ink-write,
+[data-reduced-motion='true'] .animate-ink-underline {
+  animation: none !important;
+  clip-path: none !important;
+  stroke-dashoffset: 0 !important;
+}
+
+[data-reduced-motion='true'] .odometer-reel,
+[data-reduced-motion='true'] .ap-svg-smooth,
+[data-reduced-motion='true'] .ap-svg-smooth line,
+[data-reduced-motion='true'] .ap-svg-smooth path,
+[data-reduced-motion='true'] .ap-svg-smooth circle,
+[data-reduced-motion='true'] .ap-svg-smooth text,
+[data-reduced-motion='true'] .ekon-btn,
+[data-reduced-motion='true'] .ekon-btn::after,
+[data-reduced-motion='true'] .ekon-btn-subtle,
+[data-reduced-motion='true'] .ekon-btn-subtle::after,
+[data-reduced-motion='true'] .ekon-page-leaving {
+  transition: none !important;
+}
+
+[data-reduced-motion='true'] .ekon-btn,
+[data-reduced-motion='true'] .ekon-btn-subtle {
+  scale: none !important;
+  translate: none !important;
+}
