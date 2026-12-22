@@ -1,7 +1,34 @@
-node_modules/
-dist/
+# OS & Office temporary files
 .DS_Store
-__pycache__/
-*.pyc
+~$*
+
+# Environment & credentials
 .env
 .env.*
+*.pem
+*.key
+
+# Node dependencies & compiled build outputs (rebuild via: cd game && npm install && npm run build)
+node_modules/
+game/node_modules/
+dist/
+game/dist/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Local CLI / agent tool caches & workspace-specific prompts
+.agents/
+.officecli/
+
+# Non-functional backups, stale release archives, early drafts & superseded concept renders
+_backup_original_models/
+release/
+描述/
+游戏性设计/_v33_missing_card_art_prompts.json
+游戏性设计/视觉审核稿_Round2/
+游戏性设计/视觉审核稿_V3/
+游戏性设计/视觉效果图/
+游戏性设计/视觉审核稿_V4/V4_敌方危机数值雕像_三视图.jpg
+游戏性设计/视觉审核稿_V4/V4.1_敌方危机数值雕像_对调三视图.jpg
