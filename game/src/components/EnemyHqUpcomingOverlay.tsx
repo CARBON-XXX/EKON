@@ -130,13 +130,15 @@ const EnlargedEnemyCard: React.FC<EnlargedEnemyCardProps> = ({
         : 'font-songti text-[length:clamp(18px,2.6vh,26px)] tracking-[0.05em]';
 
   const cardWidthStyle =
-    cardCount >= 4
-      ? 'min(calc((100% - 48px) / 4), clamp(192px, 28vh, 266px))'
-      : cardCount === 3
-        ? 'min(calc((100% - 44px) / 3), clamp(206px, 30vh, 288px))'
-        : cardCount === 2
-          ? 'min(calc((100% - 28px) / 2), clamp(216px, 31vh, 298px))'
-          : 'clamp(224px, 32vh, 306px)';
+    cardCount > 4
+      ? `min(calc((100% - ${(cardCount - 1) * 12}px) / ${cardCount}), clamp(176px, 26vh, 240px))`
+      : cardCount === 4
+        ? 'min(calc((100% - 48px) / 4), clamp(192px, 28vh, 266px))'
+        : cardCount === 3
+          ? 'min(calc((100% - 40px) / 3), clamp(206px, 30vh, 288px))'
+          : cardCount === 2
+            ? 'min(calc((100% - 24px) / 2), clamp(216px, 31vh, 298px))'
+            : 'min(100%, clamp(224px, 32vh, 306px))';
 
   const octFillId = `${svgPrefix}-oct-fill`;
   const octRimId = `${svgPrefix}-oct-rim`;
@@ -411,12 +413,14 @@ const EnlargedEnemyCard: React.FC<EnlargedEnemyCardProps> = ({
 };
 
 /**
- * T04 Full-Width 2D Translucent Archival Showcase Tray for Enemy HQ Close-Up (`cameraMode === 'enemy_hq'`).
+ * T04 Dynamic-Width 2D Translucent Archival Showcase Tray for Enemy HQ Close-Up (`cameraMode === 'enemy_hq'`).
  *
  * Layering & Spatial Calibration:
  * - Mounted at `z-[18]` (between the 3D Canvas and `BattleHudOverlay`'s `z-20` stacking context, matching
  *   `APClipboard`'s `z-[19]` convention) so Top HUD controls and left-docked `CardInspectorLeft` always
  *   paint cleanly above the tray without occlusion or pointer blocking.
+ * - Horizontal width dynamically hugs 1 / 2 / 3 / 4 upcoming cards, the Turn 3 endgame settlement card,
+ *   or the `P = 0` defeated plaque (centered horizontally, capped at `min(94vw, 1440px)`).
  * - Top edge (`clamp(114px, 12.6vh, 120px)`) sits cleanly beneath `BattleHudOverlay`'s 2-row top bar.
  * - Bottom edge (`calc(40.3% + 10px)`) clears the 3D `CrisisFlipBar3D` roof crest (projected at exact
  *   `59.7%` from top / `40.3%` from bottom under the 34° `enemy_hq_inspect` camera across 720p/900p/1080p)
@@ -572,6 +576,25 @@ export const EnemyHqUpcomingOverlay: React.FC<EnemyHqUpcomingOverlayProps> = ({
 
   const isWaveState = !shattered && effectiveWave.length > 0;
   const isEndgameState = !shattered && effectiveWave.length === 0;
+  const cardCount = effectiveWave.length;
+
+  // Dynamic card-count-driven tray width (snugly hugs 1/2/3/4 cards & edge-state cards; capped at 94vw / 1440px)
+  const trayWidthStyle = shattered
+    ? 'min(94vw, 760px)'
+    : isEndgameState
+      ? 'min(94vw, 860px)'
+      : cardCount === 1
+        ? 'min(94vw, max(420px, calc(clamp(224px, 32vh, 306px) + 144px)))'
+        : cardCount === 2
+          ? 'min(94vw, 1440px, calc(2 * clamp(216px, 31vh, 298px) + 136px))'
+          : cardCount === 3
+            ? 'min(94vw, 1440px, calc(3 * clamp(206px, 30vh, 288px) + 152px))'
+            : cardCount === 4
+              ? 'min(94vw, 1440px, calc(4 * clamp(192px, 28vh, 266px) + 160px))'
+              : 'min(94vw, 1440px)';
+
+  const isSingleCardTray = isWaveState && cardCount === 1;
+  const isTwoCardTray = isWaveState && cardCount === 2;
 
   const lead = effectiveWave[0] ?? null;
   const surge = enemyNextAction?.upcomingDropCard?.bossPowerSurge ?? 0;
@@ -660,11 +683,12 @@ export const EnemyHqUpcomingOverlay: React.FC<EnemyHqUpcomingOverlayProps> = ({
           bottom: 'calc(40.3% + 10px)',
         }}
       >
-        {/* 2D Full-Width Dark-Ink Translucent Archival Tray (GPU transform/opacity only, zero blur filter) */}
+        {/* 2D Dynamic-Width Dark-Ink Translucent Archival Tray (GPU transform/opacity only, zero blur filter) */}
         <section
           role="region"
           aria-label={isEn ? 'Enemy HQ Play Zone' : '敌方大本营出牌区'}
           data-testid="enemy-hq-tray"
+          data-card-count={cardCount}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
@@ -673,6 +697,7 @@ export const EnemyHqUpcomingOverlay: React.FC<EnemyHqUpcomingOverlayProps> = ({
             }
           }}
           style={{
+            width: trayWidthStyle,
             background:
               'linear-gradient(180deg, rgba(14, 26, 28, 0.78) 0%, rgba(10, 20, 22, 0.74) 52%, rgba(8, 16, 18, 0.80) 100%)',
             opacity: entered ? 1 : 0,
@@ -683,7 +708,7 @@ export const EnemyHqUpcomingOverlay: React.FC<EnemyHqUpcomingOverlayProps> = ({
               ? 'none'
               : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 190ms ease-out',
           }}
-          className="pointer-events-auto relative w-[94vw] max-w-[1440px] h-full rounded-[6px] border border-[#B69866]/75 shadow-[0_18px_46px_rgba(0,0,0,0.62)] flex flex-col overflow-hidden will-change-transform"
+          className="pointer-events-auto relative max-w-[94vw] h-full rounded-[6px] border border-[#B69866]/75 shadow-[0_18px_46px_rgba(0,0,0,0.62)] flex flex-col overflow-hidden will-change-transform"
         >
           {/* Inner Archival Hairline Rule + Corner Filigree Brackets */}
           <span
@@ -712,17 +737,19 @@ export const EnemyHqUpcomingOverlay: React.FC<EnemyHqUpcomingOverlayProps> = ({
           </button>
 
           {/* Main Card Showcase Body (>80% inner height) */}
-          <div className="relative z-10 flex-1 min-h-0 w-full flex items-center justify-center px-4 sm:px-7 pt-2.5 [@media(min-height:820px)]:pt-3.5 pb-1.5 [@media(min-height:820px)]:pb-2">
+          <div className="relative z-10 flex-1 min-h-0 w-full flex items-center justify-center px-5 sm:px-11 pt-2.5 [@media(min-height:820px)]:pt-3.5 pb-1.5 [@media(min-height:820px)]:pb-2">
             {/* STATE A: Turns 1–2 (or Training Lesson 3) — Large Enlarged Enemy Cards */}
             {isWaveState && (
               <div
                 data-testid="enemy-hq-card-row"
                 className={`w-full h-full flex items-center justify-center ${
-                  effectiveWave.length >= 4
-                    ? 'gap-3 sm:gap-4'
-                    : effectiveWave.length === 3
-                      ? 'gap-4 sm:gap-5 lg:gap-7'
-                      : 'gap-5 sm:gap-7 lg:gap-9'
+                  cardCount > 4
+                    ? 'gap-3'
+                    : cardCount === 4
+                      ? 'gap-4'
+                      : cardCount === 3
+                        ? 'gap-5'
+                        : 'gap-6'
                 }`}
               >
                 {effectiveWave.map((item, idx) => {
@@ -928,21 +955,27 @@ export const EnemyHqUpcomingOverlay: React.FC<EnemyHqUpcomingOverlayProps> = ({
           </div>
 
           {/* Bottom Editorial Footer Bar — Quiet Exit Cue (Left) + Official 「出牌区」 Stamp (Bottom-Right) */}
-          <div className="relative z-20 shrink-0 px-4 sm:px-6 pt-1 pb-2 border-t border-[#9A7D52]/25 flex items-center justify-between gap-3 bg-[#091315]/55">
-            <span className="hidden sm:inline font-kaiti text-[11px] sm:text-xs text-[#9DB0AC] tracking-[0.04em] truncate">
-              {isWaveState
-                ? isEn
-                  ? 'Hover or click any card to open full dossier · Click outside or press ESC to return'
-                  : '悬停或点击卡牌查看左侧详卡 · 点击外部空白或按 ESC 返回'
-                : isEn
-                  ? 'Click outside or press ESC / Tab to return to desk'
-                  : '点击外部空白或按 ESC / Tab 返回全局视角'}
-            </span>
+          <div className="relative z-20 shrink-0 px-4 sm:px-5 pt-1 pb-2 border-t border-[#9A7D52]/25 flex items-center justify-between gap-3 bg-[#091315]/55">
+            {!isSingleCardTray && (
+              <span className="hidden sm:inline font-kaiti text-[11px] sm:text-xs text-[#9DB0AC] tracking-[0.04em] truncate min-w-0">
+                {isTwoCardTray
+                  ? isEn
+                    ? 'Hover to inspect · ESC'
+                    : '悬停查卡 · ESC 返回'
+                  : isWaveState
+                    ? isEn
+                      ? 'Hover/click card for dossier · Click outside or ESC'
+                      : '悬停或点击查牌 · 点击外部或按 ESC 返回'
+                    : isEn
+                      ? 'Click outside or ESC'
+                      : '点击外部或按 ESC 返回'}
+              </span>
+            )}
 
             {/* Bottom-Right Editorial Corner Stamp: 「出牌区」 / Play Zone + Wave / Year / Surge */}
             <div
               data-testid="enemy-hq-play-zone-stamp"
-              className="ml-auto flex items-center gap-2.5 max-w-full"
+              className="ml-auto flex items-center gap-2 sm:gap-2.5 min-w-0 max-w-full"
             >
               {stampMeta && (
                 <span className="font-num font-bold text-[11px] sm:text-xs text-[#D8C39A] tracking-[0.03em] whitespace-nowrap truncate">

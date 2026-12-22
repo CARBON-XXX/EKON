@@ -4309,6 +4309,15 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
     const fromDigit = nixieTrigger.fromSubturn;
     const toDigit = nixieTrigger.toSubturn;
 
+    // Final turn (3/3 with no turn transition): keep the 3/3 Nixie display steady and lit without switching animation
+    if (fromDigit >= 3 && toDigit >= 3) {
+      prevSubturnPropRef.current = toDigit;
+      nixieAnimRef.current.active = false;
+      nixieAnimRef.current.ignited = true;
+      setWaveFilamentDigit(toDigit, false);
+      return;
+    }
+
     if (noMotion) {
       prevSubturnPropRef.current = toDigit;
       setWaveFilamentDigit(toDigit, false);

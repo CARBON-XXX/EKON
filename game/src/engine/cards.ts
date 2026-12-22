@@ -1579,7 +1579,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
 
   em_vulture_fund: {
     id: 'em_vulture_fund',
-    name: { en: 'Vulture Fund', zh: '主权做空盘' },
+    name: { en: 'Vulture Fund', zh: '主权做空' },
     subtitle: { en: 'Distressed Sovereign Short (Debt)', zh: '主权债跨境做空与诉讼（债务）' },
     typeLabel: { en: 'ENEMY', zh: '敌方' },
     roleBadge: { en: 'PIERCE', zh: '穿透' },
@@ -1676,7 +1676,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
 
   em_shadow_mint: {
     id: 'em_shadow_mint',
-    name: { en: 'Shadow Mint', zh: '黑市印钞窝' },
+    name: { en: 'Shadow Mint', zh: '黑市印钞' },
     subtitle: { en: 'Unbacked Scrip Proliferation', zh: '无锚代券与地下发钞源' },
     typeLabel: { en: 'ENEMY', zh: '敌方' },
     roleBadge: { en: 'SPREAD', zh: '滋生' },
@@ -1702,7 +1702,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
       ],
     ),
     ...makeHistory(
-      '在通胀失控与地方财政失序时期，缺乏中央储备背书的地方应急票券与地下印钞作坊会源源不断地向流通市场投放劣质代券。黑市印钞窝每回合滋生「流窜代券」；摧毁发钞源头后，全部衍生代券也将随之失效瓦解。',
+      '在通胀失控与地方财政失序时期，缺乏中央储备背书的地方应急票券与地下印钞作坊会源源不断地向流通市场投放劣质代券。黑市印钞每回合滋生「流窜代券」；摧毁发钞源头后，全部衍生代券也将随之失效瓦解。',
       'During severe inflation and fiscal breakdown, unbacked regional emergency notes and clandestine presses flood circulation with deteriorating scrip. Shadow Mint drains CT (-4) and spawns "Rogue Scrip" tokens each turn; shutting down the mint immediately collapses all spawned scrip.',
     ),
     apConceptTag: { en: 'Unbacked Scrip & Monetary Fragmentation', zh: '无锚代券泛滥与货币碎片化' },
@@ -1791,7 +1791,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '回合末 CT -5，危机压力（P）+2',
-        '「黑市印钞窝」被消灭时，此牌一并移除',
+        '「黑市印钞」被消灭时，此牌一并移除',
       ],
       [
         'Turn End: CT -5, Crisis Pressure (P) +2',
@@ -1799,7 +1799,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
       ],
     ),
     ...makeHistory(
-      '缺乏法偿信用背书的散乱代用券在市井流转时迅速折价，迫使商铺频繁抬高标价以对冲贬值损失。该衍生牌耐久较低（6 HP），每回合消耗通胀控制（CT -5）并推高危机压力（P +2），随「黑市印钞窝」被端掉而同步清零。',
+      '缺乏法偿信用背书的散乱代用券在市井流转时迅速折价，迫使商铺频繁抬高标价以对冲贬值损失。该衍生牌耐久较低（6 HP），每回合消耗通胀控制（CT -5）并推高危机压力（P +2），随「黑市印钞」被端掉而同步清零。',
       'Circulating unbacked promissory vouchers rapidly trade at steep discounts on street corners, forcing merchants to reprice goods upward. With 6 HP, Rogue Scrip drains Inflation Control (-5 CT) and adds +2 P each turn, collapsing immediately if Shadow Mint is shut down.',
     ),
     apConceptTag: { en: 'Gresham Law & Unbacked Note Depreciation', zh: '劣币流通与代券折价' },

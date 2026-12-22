@@ -905,7 +905,7 @@
   will-change: transform, opacity;
 }
 
-/* 1. start -> home: cover seal recedes cleanly; home 2-column staggered 60ms rise */
+/* 1. start -> home: cover seal recedes cleanly; home masthead & mode buttons staggered rise */
 @keyframes ekonTxStartLeave {
   0% {
     opacity: 1;
@@ -914,6 +914,17 @@
   100% {
     opacity: 0;
     transform: scale(0.955) translateY(-10px) translateZ(0);
+  }
+}
+
+@keyframes ekonTxSealRecede {
+  0% {
+    opacity: 1;
+    transform: scale(1) translateZ(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.91) translateZ(0);
   }
 }
 
@@ -931,7 +942,7 @@
 @keyframes ekonTxColumnRise {
   0% {
     opacity: 0;
-    transform: translateY(18px) translateZ(0);
+    transform: translateY(16px) translateZ(0);
   }
   100% {
     opacity: 1;
@@ -946,24 +957,20 @@
 }
 
 .ekon-tx-start-leave .entry-seal {
-  transform: scale(0.91) translateZ(0);
-  opacity: 0;
-  transition:
-    transform 300ms var(--ease-ekon-smooth),
-    opacity 260ms ease-out;
+  animation: ekonTxSealRecede 220ms var(--ease-ekon-smooth) forwards;
 }
 
 .ekon-tx-home-from-start {
-  animation: ekonTxHomeFromStart 360ms var(--ease-ekon-smooth) both;
+  animation: ekonTxHomeFromStart 300ms var(--ease-ekon-smooth) both;
   will-change: transform, opacity;
 }
 
-.ekon-tx-home-from-start .ekon-home-col-left {
-  animation: ekonTxColumnRise 360ms var(--ease-ekon-smooth) 30ms both;
+.ekon-tx-home-from-start [data-testid="exhibit-home"] main > section {
+  animation: ekonTxColumnRise 260ms var(--ease-ekon-smooth) 15ms both;
 }
 
-.ekon-tx-home-from-start .ekon-home-col-right {
-  animation: ekonTxColumnRise 380ms var(--ease-ekon-smooth) 90ms both;
+.ekon-tx-home-from-start [data-testid="home-mode-buttons"] {
+  animation: ekonTxColumnRise 235ms var(--ease-ekon-smooth) 65ms both;
 }
 
 /* 2. home <-> country_select: horizontal dossier push-slide + 0.985 depth scale (zero black cut) */
@@ -1097,16 +1104,16 @@
 }
 
 .ekon-tx-from-table-enter {
-  animation: ekonTxFromTableEnter 400ms var(--ease-ekon-smooth) both;
+  animation: ekonTxFromTableEnter 300ms var(--ease-ekon-smooth) both;
   will-change: transform, opacity;
 }
 
-.ekon-tx-from-table-enter .ekon-home-col-left {
-  animation: ekonTxColumnRise 360ms var(--ease-ekon-smooth) 20ms both;
+.ekon-tx-from-table-enter [data-testid="exhibit-home"] main > section {
+  animation: ekonTxColumnRise 250ms var(--ease-ekon-smooth) 15ms both;
 }
 
-.ekon-tx-from-table-enter .ekon-home-col-right {
-  animation: ekonTxColumnRise 380ms var(--ease-ekon-smooth) 80ms both;
+.ekon-tx-from-table-enter [data-testid="home-mode-buttons"] {
+  animation: ekonTxColumnRise 235ms var(--ease-ekon-smooth) 65ms both;
 }
 
 /* Transition Veil Helpers for Wave 2 App.tsx Orchestration */
@@ -1219,12 +1226,18 @@
 .briefing-action .ekon-access {margin-top:0}
 .deck-loading {width:16px;height:16px; border-radius:50%;border:2px solid;border-top-color:transparent;animation:spin 1s linear infinite}
 [data-testid="home-mode-buttons"] button {transition-duration:.24s}
-[data-testid="chart-zoom-modal"],[data-testid="settings-modal"] {
+[data-testid="scenario-detail-card"],[data-testid="super-event-panel"] {
+  animation:ekonPageEnter .25s ease-out both;
+}
+[data-testid="howto-modal"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"] {
   animation:ekonDrawerBackdropEnter 240ms var(--ease-ekon-smooth) both;
 }
-[data-reduced-motion="true"] :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,.entry-seal,[data-testid="howto-modal"],[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],[data-testid="page-transition-veil"],.ekon-tx-start-leave,.ekon-tx-start-leave .entry-seal,.ekon-tx-home-from-start,.ekon-tx-home-from-start .ekon-home-col-left,.ekon-tx-home-from-start .ekon-home-col-right,.ekon-tx-dossier-leave-forward,.ekon-tx-dossier-enter-forward,.ekon-tx-dossier-leave-back,.ekon-tx-dossier-enter-back,.ekon-tx-to-table-leave,.ekon-tx-to-table-enter,.ekon-tx-from-table-leave,.ekon-tx-from-table-enter,.ekon-tx-from-table-enter .ekon-home-col-left,.ekon-tx-from-table-enter .ekon-home-col-right,.ekon-veil-to-table,.ekon-drawer-backdrop-enter,.ekon-drawer-backdrop-exit,.ekon-drawer-enter,.ekon-drawer-exit,.animate-panel-fade-in) {animation:none!important; transition:none!important}
+[data-testid="howto-modal"] > div {
+  animation:ekonDrawerEnter 320ms var(--ease-ekon-smooth) both;
+}
+[data-reduced-motion="true"] :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,.entry-seal,[data-testid="howto-modal"],[data-testid="howto-modal"] > div,[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],[data-testid="page-transition-veil"],.ekon-tx-start-leave,.ekon-tx-start-leave .entry-seal,.ekon-tx-home-from-start,.ekon-tx-home-from-start [data-testid="exhibit-home"] main > section,.ekon-tx-home-from-start [data-testid="home-mode-buttons"],.ekon-tx-dossier-leave-forward,.ekon-tx-dossier-enter-forward,.ekon-tx-dossier-leave-back,.ekon-tx-dossier-enter-back,.ekon-tx-to-table-leave,.ekon-tx-to-table-enter,.ekon-tx-from-table-leave,.ekon-tx-from-table-enter,.ekon-tx-from-table-enter [data-testid="exhibit-home"] main > section,.ekon-tx-from-table-enter [data-testid="home-mode-buttons"],.ekon-veil-to-table,.ekon-drawer-backdrop-enter,.ekon-drawer-backdrop-exit,.ekon-drawer-enter,.ekon-drawer-exit,.animate-panel-fade-in) {animation:none!important; transition:none!important}
 @media (prefers-reduced-motion:reduce) {
-  :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,.entry-seal,[data-testid="howto-modal"],[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],[data-testid="page-transition-veil"],.ekon-tx-start-leave,.ekon-tx-start-leave .entry-seal,.ekon-tx-home-from-start,.ekon-tx-home-from-start .ekon-home-col-left,.ekon-tx-home-from-start .ekon-home-col-right,.ekon-tx-dossier-leave-forward,.ekon-tx-dossier-enter-forward,.ekon-tx-dossier-leave-back,.ekon-tx-dossier-enter-back,.ekon-tx-to-table-leave,.ekon-tx-to-table-enter,.ekon-tx-from-table-leave,.ekon-tx-from-table-enter,.ekon-tx-from-table-enter .ekon-home-col-left,.ekon-tx-from-table-enter .ekon-home-col-right,.ekon-veil-to-table,.ekon-drawer-backdrop-enter,.ekon-drawer-backdrop-exit,.ekon-drawer-enter,.ekon-drawer-exit,.animate-panel-fade-in) {animation:none!important; transition:none!important}
+  :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,.entry-seal,[data-testid="howto-modal"],[data-testid="howto-modal"] > div,[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],[data-testid="page-transition-veil"],.ekon-tx-start-leave,.ekon-tx-start-leave .entry-seal,.ekon-tx-home-from-start,.ekon-tx-home-from-start [data-testid="exhibit-home"] main > section,.ekon-tx-home-from-start [data-testid="home-mode-buttons"],.ekon-tx-dossier-leave-forward,.ekon-tx-dossier-enter-forward,.ekon-tx-dossier-leave-back,.ekon-tx-dossier-enter-back,.ekon-tx-to-table-leave,.ekon-tx-to-table-enter,.ekon-tx-from-table-leave,.ekon-tx-from-table-enter,.ekon-tx-from-table-enter [data-testid="exhibit-home"] main > section,.ekon-tx-from-table-enter [data-testid="home-mode-buttons"],.ekon-veil-to-table,.ekon-drawer-backdrop-enter,.ekon-drawer-backdrop-exit,.ekon-drawer-enter,.ekon-drawer-exit,.animate-panel-fade-in) {animation:none!important; transition:none!important}
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1370,11 +1383,18 @@
 
 @media (max-height: 660px) {
   :root { --ekon-pair-card-h:min(69vh,412px); --ekon-pair-top:50vh; --ekon-tabletop-inspect-top:50vh; }
-  [data-testid="exhibit-home"] {overflow-y:auto}
-  [data-testid="country-select-view"] {overflow-y:auto}
+  [data-testid="exhibit-home"] {padding:12px 30px;overflow-y:auto}
+  [data-testid="exhibit-home"] main {gap:16px}
+  [data-testid="ekon-masthead"] {font-size:30vh!important}
+  [data-testid="home-mode-buttons"] button {padding:16px}
+  [data-testid="country-select-view"] {padding:10px 22px}
+  [data-testid="country-select-view"] main {min-height:0;flex-shrink:0}
+  [data-testid="super-event-panel"] {min-height:160px}
+  [data-testid="country-list"] {position:sticky;top:0;align-self:start}
+  [data-testid="country-list"] button {min-height:126px}
   [data-testid="tutorial-overlay"] {max-width:670px}
   :is(.ekon-btn,.ekon-btn-subtle,[data-testid="tutorial-overlay"] button) {min-height:38px;font-size:16px}
-  :is([data-testid="tutorial-overlay"],[data-testid="hud-boss-bar"],[data-testid="hud-vital-tags"]) :is(.text-xs,.text-sm) {font-size:16px}
+  :is([data-testid="tutorial-overlay"],[data-testid="exhibit-home"],[data-testid="hud-boss-bar"],[data-testid="hud-vital-tags"]) :is(.text-xs,.text-sm) {font-size:16px}
   .card-library .library-copy p,.card-library .library-index button,.training-tip {font-size:17px}
 }
 

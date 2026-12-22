@@ -292,27 +292,27 @@ function getSharedUnitMarkerResources(): SharedUnitMarkerResources {
   );
 
   const shieldFrameGeo = mergeTranslatedBoxes([
-    { size: [0.94, 0.026, 0.034], pos: [0, 0.025, -0.69] },
-    { size: [0.94, 0.026, 0.034], pos: [0, 0.025, 0.69] },
-    { size: [0.034, 0.026, 1.4], pos: [-0.47, 0.025, 0] },
-    { size: [0.034, 0.026, 1.4], pos: [0.47, 0.025, 0] },
+    { size: [1.10, 0.022, 0.030], pos: [0, 0.018, -0.805] },
+    { size: [1.10, 0.022, 0.030], pos: [0, 0.018, 0.805] },
+    { size: [0.030, 0.022, 1.64], pos: [-0.545, 0.018, 0] },
+    { size: [0.030, 0.022, 1.64], pos: [0.545, 0.018, 0] },
   ]);
 
   // Refined antique-brass counter-stud rampart mounted on the front rim of retaliation shield institutions
   const retaliateSpikesGeo = mergeTranslatedBoxes([
-    { size: [0.11, 0.044, 0.055], pos: [-0.3, 0.042, -0.71] },
-    { size: [0.11, 0.052, 0.06], pos: [0, 0.046, -0.72] },
-    { size: [0.11, 0.044, 0.055], pos: [0.3, 0.042, -0.71] },
+    { size: [0.11, 0.038, 0.048], pos: [-0.3, 0.032, -0.828] },
+    { size: [0.11, 0.044, 0.054], pos: [0, 0.036, -0.832] },
+    { size: [0.11, 0.038, 0.048], pos: [0.3, 0.032, -0.828] },
   ]);
 
   // Low-profile architectural bronze statute corners anchoring persistent regimes/projects in unified player slots
   const regimeRailGeo = mergeTranslatedBoxes([
-    { size: [0.96, 0.022, 0.03], pos: [0, 0.022, -0.70] },
-    { size: [0.96, 0.022, 0.03], pos: [0, 0.022, 0.70] },
-    { size: [0.03, 0.022, 0.24], pos: [-0.48, 0.022, -0.58] },
-    { size: [0.03, 0.022, 0.24], pos: [0.48, 0.022, -0.58] },
-    { size: [0.03, 0.022, 0.24], pos: [-0.48, 0.022, 0.58] },
-    { size: [0.03, 0.022, 0.24], pos: [0.48, 0.022, 0.58] },
+    { size: [1.12, 0.020, 0.028], pos: [0, 0.018, -0.805] },
+    { size: [1.12, 0.020, 0.028], pos: [0, 0.018, 0.805] },
+    { size: [0.028, 0.020, 0.258], pos: [-0.548, 0.018, -0.69] },
+    { size: [0.028, 0.020, 0.258], pos: [0.548, 0.018, -0.69] },
+    { size: [0.028, 0.020, 0.258], pos: [-0.548, 0.018, 0.69] },
+    { size: [0.028, 0.020, 0.258], pos: [0.548, 0.018, 0.69] },
   ]);
 
   sharedUnitMarkerResources = {
@@ -503,7 +503,7 @@ const RegimeProjectMarker3D: React.FC<{
           const offsetX = (i - (totalPips - 1) / 2) * 0.25;
           const isLit = i < filledCount;
           return (
-            <group key={i} position={[offsetX, 0.036, 0.72]}>
+            <group key={i} position={[offsetX, 0.034, 0.84]}>
               <mesh
                 geometry={res.pipBezelGeo}
                 material={res.retaliateSpikesMat}
