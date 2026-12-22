@@ -50,6 +50,7 @@ import {
   QuotaLampOverlay,
   type QuotaLampExtinguishEvent,
 } from './components/QuotaLampOverlay';
+import { EnemyHqUpcomingOverlay } from './components/EnemyHqUpcomingOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { useBackgroundPause } from './hooks/useBackgroundPause';
 import {
@@ -61,6 +62,81 @@ import {
 } from './settings/graphicsSettings';
 
 type AppView = 'start' | 'home' | 'country_select' | 'battle' | 'training';
+type ViewTransitionPhase = 'idle' | 'leaving' | 'entering';
+type ViewTransitionKind =
+  | 'start_to_home'
+  | 'dossier_forward'
+  | 'dossier_back'
+  | 'to_table'
+  | 'from_table'
+  | 'default';
+interface ViewTransitionState {
+  phase: ViewTransitionPhase;
+  from: AppView;
+  to: AppView;
+  kind: ViewTransitionKind;
+}
+interface ViewTransitionSpec {
+  leaveClass: string;
+  enterClass: string;
+  leaveMs: number;
+  enterMs: number;
+  veilMode: 'none' | 'to_table' | 'default';
+}
+const VIEW_TRANSITION_SPECS: Record<ViewTransitionKind, ViewTransitionSpec> = {
+  start_to_home: {
+    leaveClass: 'ekon-tx-start-leave',
+    enterClass: 'ekon-tx-home-from-start',
+    leaveMs: 140,
+    enterMs: 300,
+    veilMode: 'none',
+  },
+  dossier_forward: {
+    leaveClass: 'ekon-tx-dossier-leave-forward',
+    enterClass: 'ekon-tx-dossier-enter-forward',
+    leaveMs: 150,
+    enterMs: 290,
+    veilMode: 'none',
+  },
+  dossier_back: {
+    leaveClass: 'ekon-tx-dossier-leave-back',
+    enterClass: 'ekon-tx-dossier-enter-back',
+    leaveMs: 150,
+    enterMs: 290,
+    veilMode: 'none',
+  },
+  to_table: {
+    leaveClass: 'ekon-tx-to-table-leave',
+    enterClass: 'ekon-tx-to-table-enter',
+    leaveMs: 160,
+    enterMs: 280,
+    veilMode: 'to_table',
+  },
+  from_table: {
+    leaveClass: 'ekon-tx-from-table-leave',
+    enterClass: 'ekon-tx-from-table-enter',
+    leaveMs: 140,
+    enterMs: 300,
+    veilMode: 'none',
+  },
+  default: {
+    leaveClass: 'ekon-page-leaving',
+    enterClass: 'animate-page-enter',
+    leaveMs: 140,
+    enterMs: 280,
+    veilMode: 'default',
+  },
+};
+function resolveViewTransitionKind(from: AppView, to: AppView): ViewTransitionKind {
+  if (from === 'start' && to === 'home') return 'start_to_home';
+  if (from === 'home' && to === 'country_select') return 'dossier_forward';
+  if (from === 'country_select' && to === 'home') return 'dossier_back';
+  if (to === 'battle' || to === 'training') return 'to_table';
+  if ((from === 'battle' || from === 'training') && (to === 'home' || to === 'country_select')) {
+    return 'from_table';
+  }
+  return 'default';
+}
 type CampaignMode = 'historical' | 'random';
 type RetainedInspectTarget =
   | { kind: 'hand'; uid: string }
@@ -116,12 +192,19 @@ function buildLinkedCardMeta(
 
 export const App: React.FC = () => {
   const [view, setView] = useState<AppView>('start');
+  const viewRef = useRef<AppView>('start');
+  viewRef.current = view;
   const [sceneReady, setSceneReady] = useState(false);
   const [stageInitNonce, setStageInitNonce] = useState(0);
   const handleSceneReady = useCallback(() => setSceneReady(true), []);
-  const [pageTransitionPhase, setPageTransitionPhase] = useState<'idle' | 'leaving' | 'entering'>(
-    'idle',
-  );
+  const [viewTransition, setViewTransition] = useState<ViewTransitionState>({
+    phase: 'idle',
+    from: 'start',
+    to: 'start',
+    kind: 'default',
+  });
+  const viewTransitionPhaseRef = useRef<ViewTransitionPhase>('idle');
+  viewTransitionPhaseRef.current = viewTransition.phase;
   const pageLeaveTimerRef = useRef<number | null>(null);
   const pageEnterTimerRef = useRef<number | null>(null);
   const [lang, setLang] = useState<LanguageMode>('bilingual');
@@ -290,33 +373,48 @@ export const App: React.FC = () => {
 
   const navigateToView = useCallback(
     (nextView: AppView, onBeforeSwap?: () => void) => {
-      if (pageLeaveTimerRef.current !== null) {
-        window.clearTimeout(pageLeaveTimerRef.current);
-        pageLeaveTimerRef.current = null;
-      }
-      if (pageEnterTimerRef.current !== null) {
-        window.clearTimeout(pageEnterTimerRef.current);
-        pageEnterTimerRef.current = null;
-      }
+      const fromView = viewRef.current;
+      const kind = resolveViewTransitionKind(fromView, nextView);
 
       if (reducedMotion) {
+        if (pageLeaveTimerRef.current !== null) {
+          window.clearTimeout(pageLeaveTimerRef.current);
+          pageLeaveTimerRef.current = null;
+        }
+        if (pageEnterTimerRef.current !== null) {
+          window.clearTimeout(pageEnterTimerRef.current);
+          pageEnterTimerRef.current = null;
+        }
+        viewTransitionPhaseRef.current = 'idle';
+        viewRef.current = nextView;
         onBeforeSwap?.();
         setView(nextView);
-        setPageTransitionPhase('idle');
+        setViewTransition({ phase: 'idle', from: fromView, to: nextView, kind });
         return;
       }
 
-      setPageTransitionPhase('leaving');
+      if (viewTransitionPhaseRef.current !== 'idle') {
+        return;
+      }
+
+      const spec = VIEW_TRANSITION_SPECS[kind];
+      viewTransitionPhaseRef.current = 'leaving';
+      setViewTransition({ phase: 'leaving', from: fromView, to: nextView, kind });
+
       pageLeaveTimerRef.current = window.setTimeout(() => {
         pageLeaveTimerRef.current = null;
+        viewTransitionPhaseRef.current = 'entering';
+        viewRef.current = nextView;
         onBeforeSwap?.();
         setView(nextView);
-        setPageTransitionPhase('entering');
+        setViewTransition({ phase: 'entering', from: fromView, to: nextView, kind });
+
         pageEnterTimerRef.current = window.setTimeout(() => {
           pageEnterTimerRef.current = null;
-          setPageTransitionPhase('idle');
-        }, 300);
-      }, 145);
+          viewTransitionPhaseRef.current = 'idle';
+          setViewTransition((prev) => ({ ...prev, phase: 'idle' }));
+        }, spec.enterMs);
+      }, spec.leaveMs);
     },
     [reducedMotion],
   );
@@ -1670,25 +1768,47 @@ export const App: React.FC = () => {
     audioDirector.cycleMode();
   }, []);
 
+  const handleExitEnemyHq = useCallback(
+    () => handleCameraModeChange('overview'),
+    [handleCameraModeChange],
+  );
+
   const isEn = lang === 'en';
+  const activeTransitionSpec = VIEW_TRANSITION_SPECS[viewTransition.kind];
   const viewTransitionClass =
-    pageTransitionPhase === 'leaving'
-      ? 'ekon-page-leaving'
-      : pageTransitionPhase === 'entering'
-        ? 'animate-page-enter'
-        : '';
+    reducedMotion || viewTransition.phase === 'idle'
+      ? ''
+      : viewTransition.phase === 'leaving'
+        ? `${activeTransitionSpec.leaveClass} ekon-tx-lock`
+        : `${activeTransitionSpec.enterClass} ekon-tx-lock`;
+  const veilClass = reducedMotion
+    ? 'ekon-veil-none opacity-0 pointer-events-none'
+    : activeTransitionSpec.veilMode === 'to_table'
+      ? viewTransition.phase === 'leaving'
+        ? 'ekon-veil-to-table ekon-veil-active'
+        : 'ekon-veil-to-table opacity-0 pointer-events-none'
+      : activeTransitionSpec.veilMode === 'none'
+        ? 'ekon-veil-none opacity-0 pointer-events-none'
+        : `bg-[#0B1514] transition-opacity duration-[145ms] ease-out ${
+            viewTransition.phase === 'leaving'
+              ? 'opacity-100 pointer-events-auto'
+              : 'opacity-0 pointer-events-none'
+          }`;
 
   return (
     <div
       className="fixed inset-0 w-screen h-screen overflow-hidden bg-[#0E1A18]"
-      data-page-transition={pageTransitionPhase}
+      data-page-transition={viewTransition.phase}
+      data-transition-kind={viewTransition.kind}
       data-background-paused={isBackgroundPaused ? 'true' : 'false'}
     >
       {view === 'start' && (
-        <EntryScreen onEnter={() => {
-          audioDirector.unlock();
-          navigateToView('home');
-        }} />
+        <div key="view-start" className={`fixed inset-0 ${viewTransitionClass}`}>
+          <EntryScreen onEnter={() => {
+            audioDirector.unlock();
+            navigateToView('home');
+          }} />
+        </div>
       )}
 
       {view === 'training' && (
@@ -1784,6 +1904,8 @@ export const App: React.FC = () => {
           />
 
           </React.Suspense>
+
+          <EnemyHqUpcomingOverlay state={presentedState} lang={lang} cameraMode={cameraMode} cameraOverride={sequencer.cameraOverride} isAnimating={isAnimating} reducedMotion={reducedMotion} onInspectBoardCard={handleInspectBoardCard} onExit={handleExitEnemyHq} />
 
           <BattleHudOverlay
             state={presentedState}
@@ -2029,11 +2151,11 @@ export const App: React.FC = () => {
       <div
         aria-hidden="true"
         data-testid="page-transition-veil"
-        className={`pointer-events-none fixed inset-0 z-[70] bg-[#0B1514] flex items-center justify-center transition-opacity duration-[145ms] ease-out ${
-          pageTransitionPhase === 'leaving' ? 'opacity-100 pointer-events-auto' : 'opacity-0'
-        }`}
+        className={`fixed inset-0 z-[70] flex items-center justify-center ${veilClass}`}
       >
-        <div className="w-40 h-[1.5px] bg-gradient-to-r from-transparent via-[#C4A675] to-transparent" />
+        {activeTransitionSpec.veilMode === 'default' && (
+          <div className="w-40 h-[1.5px] bg-gradient-to-r from-transparent via-[#C4A675] to-transparent" />
+        )}
       </div>
     </div>
   );

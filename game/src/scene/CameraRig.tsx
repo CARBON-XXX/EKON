@@ -41,6 +41,24 @@ const DUST_COUNT_BY_QUALITY: Record<'low' | 'medium' | 'high', number> = {
   high: 44,
 };
 
+/** T08: Restrained hazy fog & existing back-arch grazing wash constants for soft arched window silhouette (zero new lights). */
+const BACKGROUND_WINDOW_MOOD = {
+  fog: {
+    overviewNear: 21.8,
+    overviewFar: 42.0,
+    tabletopNear: 28.0,
+    tabletopFar: 50.0,
+  },
+  backArchLight: {
+    baseIntensity: 1.85,
+    angle: 1.44,
+    penumbra: 0.95,
+    distance: 30,
+    decay: 1.35,
+    color: '#CFC4B4',
+  },
+} as const;
+
 function createLampBeamMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -480,7 +498,8 @@ export const CameraRig: React.FC<CameraRigProps> = ({
       const lampMood = lampOn ? 1.0 : 0.72;
       const shockMood = 0.65 + 0.35 * shockDimFactor;
       const viewMood = isTabletopView ? 0.55 : isEnemyHqFocus ? 0.78 : 1.0;
-      const targetBackArch = 1.25 * lampMood * shockMood * viewMood;
+      const targetBackArch =
+        BACKGROUND_WINDOW_MOOD.backArchLight.baseIntensity * lampMood * shockMood * viewMood;
       backArchLightRef.current.intensity = THREE.MathUtils.lerp(
         backArchLightRef.current.intensity,
         targetBackArch,
@@ -579,8 +598,12 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     }
 
     if (scene.fog instanceof THREE.Fog) {
-      const targetNear = isTabletopView ? 28.0 : 20.0;
-      const targetFar = isTabletopView ? 50.0 : 39.0;
+      const targetNear = isTabletopView
+        ? BACKGROUND_WINDOW_MOOD.fog.tabletopNear
+        : BACKGROUND_WINDOW_MOOD.fog.overviewNear;
+      const targetFar = isTabletopView
+        ? BACKGROUND_WINDOW_MOOD.fog.tabletopFar
+        : BACKGROUND_WINDOW_MOOD.fog.overviewFar;
       scene.fog.near = THREE.MathUtils.lerp(scene.fog.near, targetNear, lightLerp);
       scene.fog.far = THREE.MathUtils.lerp(scene.fog.far, targetFar, lightLerp);
     }
@@ -643,12 +666,12 @@ export const CameraRig: React.FC<CameraRigProps> = ({
         ref={backArchLightRef}
         position={[-0.1, 6.2, -7.0]}
         target={backArchTarget}
-        intensity={1.25}
-        angle={1.34}
-        penumbra={0.86}
-        distance={28}
-        decay={1.40}
-        color="#D4C4AC"
+        intensity={BACKGROUND_WINDOW_MOOD.backArchLight.baseIntensity}
+        angle={BACKGROUND_WINDOW_MOOD.backArchLight.angle}
+        penumbra={BACKGROUND_WINDOW_MOOD.backArchLight.penumbra}
+        distance={BACKGROUND_WINDOW_MOOD.backArchLight.distance}
+        decay={BACKGROUND_WINDOW_MOOD.backArchLight.decay}
+        color={BACKGROUND_WINDOW_MOOD.backArchLight.color}
       />
 
       {/* Light 2/6: Wide overhead central SpotLight (sole shadow caster, dramatic pool on center desk) */}
