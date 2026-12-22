@@ -12,6 +12,7 @@ import {
   type TutorialFocusTarget,
 } from './spatialAnchors';
 import type { CameraShakeTrigger } from '../sequencer/types';
+import type { OutcomeStatus } from '../engine/types';
 
 export interface CameraRigProps {
   attractMode?: boolean;
@@ -27,6 +28,7 @@ export interface CameraRigProps {
   shockDimNonce?: number;
   lampOn: boolean;
   quality?: 'low' | 'medium' | 'high';
+  outcome?: OutcomeStatus;
 }
 
 const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
@@ -160,6 +162,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   shockDimNonce = 0,
   lampOn,
   quality = 'medium',
+  outcome = 'ongoing',
 }) => {
   const { camera, scene } = useThree();
   const pointerTarget = useRef({ x: 0, y: 0 });
@@ -193,6 +196,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   const instrumentLightRef = useRef<THREE.PointLight>(null);
   const lampOngoingLightRef = useRef<THREE.PointLight>(null);
   const bossUplightRef = useRef<THREE.PointLight>(null);
+  const portraitSpotRef = useRef<THREE.SpotLight>(null);
   const enemyHqFillLightRef = useRef<THREE.PointLight>(null);
   const dustRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
@@ -472,10 +476,12 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     }
 
     const lightLerp = 1 - Math.exp(-5.0 * dt);
+    const isDefeat = !attractMode && outcome === 'defeat';
+    const defeatDim = isDefeat ? 0.32 : 1.0;
 
     // 1. Overhead central desk pool SpotLight
     if (keySpotRef.current) {
-      const targetSpot = (isTabletopView ? 28.0 : 23.5) * shockDimFactor;
+      const targetSpot = (isTabletopView ? 28.0 : 23.5) * shockDimFactor * defeatDim;
       keySpotRef.current.intensity = THREE.MathUtils.lerp(
         keySpotRef.current.intensity,
         targetSpot,
@@ -485,7 +491,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
 
     // 2. Subtle dark floor HemisphereLight (~0.10 overview, ~0.19 tabletop)
     if (hemiLightRef.current) {
-      const targetHemi = (isTabletopView ? 0.19 : 0.10) * shockDimFactor;
+      const targetHemi = (isTabletopView ? 0.19 : 0.10) * shockDimFactor * defeatDim;
       hemiLightRef.current.intensity = THREE.MathUtils.lerp(
         hemiLightRef.current.intensity,
         targetHemi,
@@ -499,7 +505,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
       const shockMood = 0.65 + 0.35 * shockDimFactor;
       const viewMood = isTabletopView ? 0.55 : isEnemyHqFocus ? 0.78 : 1.0;
       const targetBackArch =
-        BACKGROUND_WINDOW_MOOD.backArchLight.baseIntensity * lampMood * shockMood * viewMood;
+        BACKGROUND_WINDOW_MOOD.backArchLight.baseIntensity * lampMood * shockMood * viewMood * defeatDim;
       backArchLightRef.current.intensity = THREE.MathUtils.lerp(
         backArchLightRef.current.intensity,
         targetBackArch,
@@ -515,7 +521,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
         !isEnemyHqFocus &&
         !isEnemySpotlightFocus &&
         !isManualTopDownTabletop;
-      const targetHandI = showHandPool ? (isTabletopView ? 2.4 : 3.4) * shockDimFactor : 0;
+      const targetHandI = showHandPool ? (isTabletopView ? 2.4 : 3.4) * shockDimFactor * defeatDim : 0;
       const tx = isTabletopView ? 0.88 : 0.0;
       const ty = isTabletopView ? 3.2 : 2.75;
       const tz = isTabletopView ? 5.95 : 7.35;
@@ -544,18 +550,29 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     // A fixed tungsten key catches the brass and the enamel dials from the front.
     if (instrumentLightRef.current) {
       instrumentLightRef.current.intensity = THREE.MathUtils.lerp(
-        instrumentLightRef.current.intensity, isStatueFocus ? 14 : 11.8, lightLerp,
+        instrumentLightRef.current.intensity, (isStatueFocus ? 14 : 11.8) * defeatDim, lightLerp,
       );
     }
 
     // 5. PointLight #3: Right-back emerald banker-lamp fill illuminating Ongoing Regime slots
     if (lampOngoingLightRef.current) {
-      const targetLamp = lampOn ? (isTabletopView ? 6.0 : 5.2) * shockDimFactor : 0;
+      const targetLamp = lampOn ? (isTabletopView ? 6.0 : 5.2) * shockDimFactor * defeatDim : 0;
       beamMat.uniforms.uOpacity.value = THREE.MathUtils.lerp(beamMat.uniforms.uOpacity.value, lampOn ? .095 : 0, lightLerp);
       dustMat.opacity = THREE.MathUtils.lerp(dustMat.opacity, lampOn ? .42 : .06, lightLerp);
       lampOngoingLightRef.current.intensity = THREE.MathUtils.lerp(
         lampOngoingLightRef.current.intensity,
         targetLamp,
+        lightLerp,
+      );
+    }
+
+    // On defeat, dim the high portrait key sharply so upper face/eyes/hat fall into shadow,
+    // leaving only the lower half of the face lit by the low uplight below.
+    if (portraitSpotRef.current) {
+      const targetPortrait = isDefeat ? 1.8 : 55;
+      portraitSpotRef.current.intensity = THREE.MathUtils.lerp(
+        portraitSpotRef.current.intensity,
+        targetPortrait,
         lightLerp,
       );
     }
@@ -566,13 +583,15 @@ export const CameraRig: React.FC<CameraRigProps> = ({
         activePresetId === 'boss_loom' ||
         activePresetId === 'tutorial_enemy' ||
         isEnemyHqFocus;
-      const targetUplight = isEnemyHqFocus
-        ? 2.65
-        : isBossClose
-          ? 1.9
-          : isTabletopView
-            ? 1.2
-            : 1.65;
+      const targetUplight = isDefeat
+        ? 1.45
+        : isEnemyHqFocus
+          ? 2.65
+          : isBossClose
+            ? 1.9
+            : isTabletopView
+              ? 1.2
+              : 1.65;
       bossUplightRef.current.intensity = THREE.MathUtils.lerp(
         bossUplightRef.current.intensity,
         targetUplight,
@@ -727,6 +746,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
       {/* The key comes from above the monocle, crossing the face and stopping behind the desk. */}
       <primitive object={portraitTarget} position={[0.08, 2.95, -4.74]} />
       <spotLight
+        ref={portraitSpotRef}
         position={[3.15, 5.22, -2.12]}
         target={portraitTarget}
         intensity={55}

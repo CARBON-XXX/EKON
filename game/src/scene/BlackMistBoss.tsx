@@ -4,7 +4,7 @@ import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { CardId, EnemyNextActionPreview, LanguageMode } from '../engine/types';
+import type { CardId, EnemyNextActionPreview, LanguageMode, OutcomeStatus } from '../engine/types';
 import { createBlackMistMaterial, createBlackMistParticleMaterial } from './shaders';
 import { ANCHOR_POSITIONS } from './spatialAnchors';
 import { Card3D } from './Card3D';
@@ -38,8 +38,9 @@ export interface BlackMistBossProps {
   bossPower: number;
   lang: LanguageMode;
   canTarget: boolean;
-  /** True when Boss Crisis Pressure reaches 0 (triggers mask-shatter retreat animation) */
+  /** True when Boss Crisis Pressure reaches 0 (triggers mask-shatter retreat animation when ongoing) */
   shattered?: boolean;
+  outcome?: OutcomeStatus;
   reducedMotion?: boolean;
   practice?: PracticeView;
   enemyNextAction?: EnemyNextActionPreview;
@@ -812,6 +813,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   lang,
   canTarget,
   shattered,
+  outcome = 'ongoing',
   reducedMotion = false,
   practice,
   enemyNextAction,
@@ -828,6 +830,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   quality = 'medium',
 }) => {
   const isShattered = shattered ?? bossPower <= 0;
+  const isVictory = outcome === 'clean_victory' || outcome === 'pyrrhic_victory';
   const gltf = useGLTF('./assets/models/enemy_black_mist_hat.glb');
   const rightHandGltf = useGLTF('./assets/models/enemy_hand_right.glb');
   const leftHandGltf = useGLTF('./assets/models/enemy_hand_left.glb');
@@ -959,7 +962,10 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   const curseTimer = useRef(0);
   const damageTimer = useRef(0);
   const loomTimer = useRef(0);
-  const shatterProgressRef = useRef(isShattered ? 1 : 0);
+  const shatterProgressRef = useRef(!isVictory && isShattered ? 1 : 0);
+  const victoryNodTimerRef = useRef(0);
+  const victoryNodTriggeredRef = useRef(isVictory);
+  const defeatBlendRef = useRef(outcome === 'defeat' ? 1 : 0);
   const shatterShardsRef = useRef<THREE.InstancedMesh>(null);
   const shardDummy = useMemo(() => new THREE.Object3D(), []);
   const shardSeeds = useMemo(() => {
@@ -1650,12 +1656,52 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
     if (damageTimer.current > 0) damageTimer.current = Math.max(0, damageTimer.current - dt);
     if (loomTimer.current > 0) loomTimer.current = Math.max(0, loomTimer.current - dt);
 
-    if (isShattered) {
-      shatterProgressRef.current = reducedMotion
-        ? 1
-        : Math.min(1, shatterProgressRef.current + dt / 1.35);
-    } else if (shatterProgressRef.current > 0) {
+    if (isVictory) {
+      if (!victoryNodTriggeredRef.current) {
+        victoryNodTriggeredRef.current = true;
+        victoryNodTimerRef.current = 0;
+      }
+      victoryNodTimerRef.current = reducedMotion
+        ? 2.2
+        : Math.min(2.2, victoryNodTimerRef.current + dt);
       shatterProgressRef.current = 0;
+    } else {
+      victoryNodTriggeredRef.current = false;
+      victoryNodTimerRef.current = 0;
+      if (isShattered) {
+        shatterProgressRef.current = reducedMotion
+          ? 1
+          : Math.min(1, shatterProgressRef.current + dt / 1.35);
+      } else if (shatterProgressRef.current > 0) {
+        shatterProgressRef.current = 0;
+      }
+    }
+
+    defeatBlendRef.current = THREE.MathUtils.lerp(
+      defeatBlendRef.current,
+      outcome === 'defeat' ? 1 : 0,
+      1 - Math.exp(-(reducedMotion ? 40 : 4.5) * dt),
+    );
+    const defeatBlend = defeatBlendRef.current;
+
+    // Dignified double acknowledging nod when player wins
+    let nodPitch = 0;
+    let nodLeanZ = 0;
+    let coatBow = 0;
+    if (isVictory) {
+      if (reducedMotion) {
+        nodPitch = 0.085;
+        nodLeanZ = 0.025;
+        coatBow = 0.035;
+      } else {
+        const nt = victoryNodTimerRef.current;
+        const nod1 = nt < 0.95 ? Math.sin((nt / 0.95) * Math.PI) * 0.22 : 0;
+        const nod2 = nt >= 0.85 && nt < 1.85 ? Math.sin(((nt - 0.85) / 1.0) * Math.PI) * 0.14 : 0;
+        const settle = THREE.MathUtils.smoothstep(nt, 0.2, 1.9) * 0.065;
+        nodPitch = nod1 + nod2 + settle;
+        nodLeanZ = (nod1 + nod2) * 0.12 + settle * 0.35;
+        coatBow = (nod1 + nod2) * 0.28 + settle * 0.45;
+      }
     }
     const shProg = shatterProgressRef.current;
     const shRetreat = shProg > 0.22 ? Math.pow((shProg - 0.22) / 0.78, 1.6) : 0;
@@ -1735,7 +1781,13 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
     // Subdued colossal breathing + Dealer card-slam lean + Mask-shatter retreat
     const bobLocal = Math.sin(t * 0.95) * 0.007 * (1 - shRetreat);
     const tiltZ = Math.sin(t * 0.62) * 0.013 * (1 - shRetreat);
-    const leanZ = attackWave * 0.09 + loomWave * 0.065 + slamWave * 0.055 - dmgWave * 0.03 - shRetreat * 0.78;
+    const leanZ =
+      attackWave * 0.09 +
+      loomWave * 0.065 +
+      slamWave * 0.055 -
+      dmgWave * 0.03 -
+      shRetreat * 0.78 +
+      nodLeanZ;
     const recoilX = Math.sin(t * 54) * dmgWave * 0.025 + shTremor;
 
     if (hatRootRef.current) {
@@ -1745,8 +1797,15 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
         hatRestPos.current.z + leanZ,
       );
       hatRootRef.current.rotation.set(
-        0.045 + attackWave * 0.11 + loomWave * 0.065 + slamWave * 0.075 - curseWave * 0.05 - shRetreat * 0.42,
-        Math.sin(t * 0.42) * 0.028 * (1 - shRetreat) + slamLookYaw,
+        0.045 +
+          attackWave * 0.11 +
+          loomWave * 0.065 +
+          slamWave * 0.075 -
+          curseWave * 0.05 -
+          shRetreat * 0.42 +
+          nodPitch +
+          defeatBlend * 0.15,
+        Math.sin(t * 0.42) * 0.028 * (1 - shRetreat) * (1 - defeatBlend * 0.8) + slamLookYaw,
         tiltZ + curseWave * 0.045 + shRetreat * 0.22,
       );
       if (headSmokeGroupRef.current) {
@@ -1766,7 +1825,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
         coatRestPos.current.z + leanZ * 0.6,
       );
       coatRootRef.current.rotation.set(
-        attackWave * 0.06 + loomWave * 0.04 + slamWave * 0.045 - shRetreat * 0.24,
+        attackWave * 0.06 + loomWave * 0.04 + slamWave * 0.045 - shRetreat * 0.24 + coatBow,
         slamLookYaw * 0.45,
         tiltZ * 0.4,
       );
@@ -2123,21 +2182,25 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
     }
 
     const uncontrolled = enemyNextAction?.crisisThreshold.status === 'uncontrolled';
-    const eyeFade = shProg > 0 ? Math.max(0, 1 - shProg * 3.2) : 1;
+    const baseEyeFade = shProg > 0 ? Math.max(0, 1 - shProg * 3.2) : 1;
+    const eyeFade = baseEyeFade * (1 - defeatBlend);
     for (const em of eyeMatsRef.current) {
       if (shProg > 0) {
         const spark = shProg < 0.28 ? (Math.sin(t * 88) > 0 ? 2.4 : 0.3) * eyeFade : 0;
         em.emissive.set('#FFE6B5');
         em.emissiveIntensity = spark;
+      } else if (isVictory) {
+        em.emissive.set('#F5D284');
+        em.emissiveIntensity = 1.25 * eyeFade;
       } else if (curseWave > 0.1 || attackWave > 0.1 || uncontrolled) {
         em.emissive.set('#FF4A3D');
-        em.emissiveIntensity = 1.9 + Math.max(curseWave, attackWave) * 1.15;
+        em.emissiveIntensity = (1.9 + Math.max(curseWave, attackWave) * 1.15) * eyeFade;
       } else if (dmgWave > 0.1) {
         em.emissive.set('#F5D796');
-        em.emissiveIntensity = 0.95;
+        em.emissiveIntensity = 0.95 * eyeFade;
       } else {
         em.emissive.set('#F5D284');
-        em.emissiveIntensity = 1.6 + Math.sin(t * 2.5) * 0.15 + loomWave * 0.58 + slamWave * 0.45;
+        em.emissiveIntensity = (1.6 + Math.sin(t * 2.5) * 0.15 + loomWave * 0.58 + slamWave * 0.45) * eyeFade;
       }
     }
 

@@ -666,6 +666,7 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
 
           <CameraRig lampOn={lampOn}
             attractMode={attractMode}
+            outcome={state.outcome}
             cameraMode={cameraMode}
             cameraOverride={cameraOverride}
             tutorialFocusTarget={tutorialFocusTarget}
@@ -702,6 +703,7 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
 
             <BlackMistBoss
               bossPower={state.boss.power}
+              outcome={state.outcome}
               lang={lang}
               quality={graphicsSettings.quality}
               canTarget={Boolean(selectedVal?.canTargetBoss)}
