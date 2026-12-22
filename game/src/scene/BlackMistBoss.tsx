@@ -61,8 +61,9 @@ const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
 const DEFAULT_MESH_RAYCAST: THREE.Object3D['raycast'] = THREE.Mesh.prototype.raycast;
 const BOSS_SHADOW_CASTERS = new Set(['mask_mesh', 'fedora_felt_body']);
 
-// Local occlusion under the brim and beside the carved nose. A narrowing patch of the
-// far cheek still catches the key. This avoids a second shadow pass on the moving head.
+// Local occlusion under the fedora brim and beside Buffett's carved walnut nose. A soft
+// Rembrandt patch on the far rounded cheek catches the key while preserving forehead chisel
+// lines and double-rimmed glasses readability without a second shadow pass on the moving head.
 function maskWithOcclusion(source: THREE.BufferGeometry) {
   const geometry = source.clone();
   const position = geometry.getAttribute('position');
@@ -71,13 +72,13 @@ function maskWithOcclusion(source: THREE.BufferGeometry) {
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i);
     const y = position.getY(i);
-    const depth = THREE.MathUtils.clamp((-y - 0.019) / 0.069, 0, 1);
-    const halfWidth = (1 - depth) * 0.035;
-    const cheek = (1 - smoothstep(Math.abs(x + 0.063 - depth * 0.014), halfWidth, halfWidth + 0.012))
-      * smoothstep(-y, 0.013, 0.027) * (1 - smoothstep(depth, 0.72, 1));
-    const exposed = Math.max(cheek, smoothstep(x, -0.032, 0.008));
-    const brim = 1 - 0.58 * smoothstep(y, 0.012, 0.065);
-    values.fill((0.4 + 0.6 * exposed) * brim, i * 3, i * 3 + 3);
+    const depth = THREE.MathUtils.clamp((-y - 0.022) / 0.088, 0, 1);
+    const halfWidth = (1 - depth * 0.72) * 0.044;
+    const cheek = (1 - smoothstep(Math.abs(x + 0.072 - depth * 0.012), halfWidth, halfWidth + 0.016))
+      * smoothstep(-y, 0.014, 0.030) * (1 - smoothstep(depth, 0.78, 1));
+    const exposed = Math.max(cheek, smoothstep(x, -0.038, 0.010));
+    const brim = 1 - 0.50 * smoothstep(y, 0.026, 0.082);
+    values.fill((0.46 + 0.54 * exposed) * brim, i * 3, i * 3 + 3);
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(values, 3));
   return geometry;
@@ -1213,6 +1214,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
         obj.name !== 'trenchcoat_cape_mesh' &&
         obj.name !== 'trenchcoat_epaulet_buttons' &&
         obj.name !== 'trenchcoat_inner_void' &&
+        obj.name !== 'spectacles_lenses' &&
         obj.name !== 'eye_left' &&
         obj.name !== 'eye_right' &&
         obj.name !== 'eye_socket_void' &&
@@ -1222,8 +1224,11 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
         const original = obj.material;
         const mat = original.clone();
         mat.vertexColors = true;
-        mat.normalScale.multiplyScalar(0.74);
-        mat.roughness = 0.9;
+        mat.normalScale.multiplyScalar(0.88);
+        // Keep factor 1.0 so baked roughnessMap stays strictly within 0.85-0.92 (metalness 0.0)
+        mat.roughness = 1.0;
+        mat.metalness = 0.0;
+        mat.envMapIntensity = 0.28;
         mat.emissive.set(0);
         const originalGeometry = obj.geometry;
         const geometry = maskWithOcclusion(originalGeometry);
@@ -1234,6 +1239,34 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
           obj.geometry = originalGeometry;
           geometry.dispose();
         };
+      } else if (obj.name === 'spectacles_mesh' && obj.material instanceof THREE.MeshStandardMaterial) {
+        // Classic brushed vintage thin-rimmed double-frame spectacles (MeshStandardMaterial only, zero Clearcoat)
+        const origMat = obj.material;
+        const mat = origMat.clone();
+        mat.metalness = 0.86;
+        mat.roughness = 0.30;
+        mat.envMapIntensity = 0.72;
+        mat.emissive.set('#2A1E0C');
+        mat.emissiveIntensity = 0.08;
+        mat.needsUpdate = true;
+        obj.material = mat;
+        replacedMats.push({ mesh: obj, original: origMat, cloned: mat });
+      } else if (obj.name === 'spectacles_lenses' && obj.material instanceof THREE.MeshStandardMaterial) {
+        // Lightweight low-glare transparent glass lenses without Clearcoat, depthWrite=false so glowing eyes read cleanly
+        const origMat = obj.material;
+        const mat = origMat.clone();
+        mat.color.set('#242B34');
+        mat.transparent = true;
+        mat.opacity = 0.09;
+        mat.roughness = 0.14;
+        mat.metalness = 0.04;
+        mat.envMapIntensity = 0.42;
+        mat.depthWrite = false;
+        mat.side = THREE.DoubleSide;
+        mat.needsUpdate = true;
+        obj.material = mat;
+        obj.renderOrder = 2;
+        replacedMats.push({ mesh: obj, original: origMat, cloned: mat });
       } else if (obj.name === 'eye_left' || obj.name === 'eye_right') {
         const origMat = obj.material;
         const mat = (origMat as THREE.MeshStandardMaterial).clone();
@@ -1256,7 +1289,8 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
           });
           const sprite = new THREE.Sprite(spMat);
           sprite.raycast = NOOP_RAYCAST;
-          // Positioned subtly inside recessed hollow wooden almond eye aperture (z=+0.104 -> +0.116)
+          sprite.renderOrder = 1;
+          // Positioned cleanly inside Buffett mask's hollow carved almond eye aperture (z=+0.104 -> +0.116)
           sprite.position.set(obj.position.x, obj.position.y, obj.position.z + 0.012);
           sprite.scale.set(0.048, 0.048, 1);
           obj.parent.add(sprite);

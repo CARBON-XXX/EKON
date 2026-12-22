@@ -130,23 +130,17 @@ function buildNightSkyTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     // Deep nocturnal obsidian-slate gradient (canvas y=0 -> arch crown v=1, y=H -> lower sill v=0)
+    // Strictly non-glowing dark night sky (#12171F descending into obsidian shadow)
     const vert = ctx.createLinearGradient(0, 0, 0, H);
-    vert.addColorStop(0.0, '#1C293E');
-    vert.addColorStop(0.5, '#131C2B');
-    vert.addColorStop(1.0, '#0A0E16');
+    vert.addColorStop(0.0, '#12171F');
+    vert.addColorStop(0.55, '#0C1017');
+    vert.addColorStop(1.0, '#07090D');
     ctx.fillStyle = vert;
     ctx.fillRect(0, 0, W, H);
 
-    // Whisper-faint upper-arch nocturnal rim lift
-    const bloom = ctx.createRadialGradient(W * 0.5, H * 0.2, 4, W * 0.5, H * 0.26, W * 0.48);
-    bloom.addColorStop(0.0, 'rgba(38, 52, 74, 0.12)');
-    bloom.addColorStop(1.0, 'rgba(6, 9, 15, 0.0)');
-    ctx.fillStyle = bloom;
-    ctx.fillRect(0, 0, W, H);
-
-    // Lower-center shadow pool behind the Boss
+    // Lower-center shadow pool behind the Boss (zero bright interior bloom)
     const lowerShadow = ctx.createRadialGradient(W * 0.5, H * 0.9, 4, W * 0.5, H * 0.9, W * 0.48);
-    lowerShadow.addColorStop(0.0, 'rgba(3, 5, 8, 0.55)');
+    lowerShadow.addColorStop(0.0, 'rgba(3, 5, 8, 0.58)');
     lowerShadow.addColorStop(1.0, 'rgba(3, 5, 8, 0.0)');
     ctx.fillStyle = lowerShadow;
     ctx.fillRect(0, 0, W, H);
@@ -161,9 +155,9 @@ function buildNightSkyTexture(): THREE.CanvasTexture {
 
 /**
  * Deep obsidian Central Bank arched fanlight backdrop:
- * - Near-black nocturnal glass gradient whispers a faint arch silhouette while keeping the room pitch-dark.
- * - Darkened wood/stone recede deeply into shadow so only delicate antique-brass trim and frame molding edges
- *   catch faint rim glints in the gloom.
+ * - Strictly dark, non-glowing nocturnal glass (#12171F gradient, zero interior glare or bright reflection).
+ * - Restrained high-roughness hazy lift on wood frame, radiating mullions, stone arch, and muted aged trim
+ *   so the distant architectural silhouette reads softly through atmospheric gloom without hard sharp edges.
  */
 export function BankWindow() {
   const parts = useMemo(buildWindow, []);
@@ -180,43 +174,43 @@ export function BankWindow() {
     <group name="bank_fanlight" position={[-0.1, 0.38, -11.68]} scale={[0.98, 0.925, 1]}>
       <mesh geometry={parts.glass} raycast={noPick}>
         <meshStandardMaterial
-          color="#080C14"
+          color="#06080D"
           emissive="#FFFFFF"
           emissiveMap={nightSkyTex}
-          emissiveIntensity={0.20}
-          roughness={0.32}
-          metalness={0.06}
-          envMapIntensity={0.045}
+          emissiveIntensity={0.13}
+          roughness={0.94}
+          metalness={0.0}
+          envMapIntensity={0.01}
         />
       </mesh>
       <mesh geometry={parts.wood} raycast={noPick}>
         <meshStandardMaterial
-          color="#2E221B"
-          emissive="#463528"
-          emissiveIntensity={0.10}
-          roughness={0.84}
-          metalness={0.03}
-          envMapIntensity={0.085}
+          color="#463B34"
+          emissive="#4E4239"
+          emissiveIntensity={0.18}
+          roughness={0.94}
+          metalness={0.01}
+          envMapIntensity={0.05}
         />
       </mesh>
       <mesh geometry={parts.trim} raycast={noPick}>
         <meshStandardMaterial
-          color="#58452C"
-          emissive="#56432A"
-          emissiveIntensity={0.15}
-          roughness={0.42}
-          metalness={0.60}
-          envMapIntensity={0.22}
+          color="#645746"
+          emissive="#5B4F40"
+          emissiveIntensity={0.18}
+          roughness={0.92}
+          metalness={0.18}
+          envMapIntensity={0.07}
         />
       </mesh>
       <mesh geometry={parts.stone} raycast={noPick}>
         <meshStandardMaterial
-          color="#423930"
-          emissive="#584D41"
-          emissiveIntensity={0.10}
-          roughness={0.86}
-          metalness={0.02}
-          envMapIntensity={0.095}
+          color="#5B534B"
+          emissive="#5E564E"
+          emissiveIntensity={0.20}
+          roughness={0.95}
+          metalness={0.01}
+          envMapIntensity={0.055}
         />
       </mesh>
     </group>

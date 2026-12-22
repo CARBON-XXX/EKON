@@ -411,6 +411,20 @@
       "bytes": 49394,
       "kind": "card_art"
     },
+    "art_em_contagion_core": {
+      "file": "./assets/art/art_em_contagion_core.webp",
+      "width": 576,
+      "height": 768,
+      "bytes": 97486,
+      "kind": "card_art"
+    },
+    "art_em_credit_downgrade": {
+      "file": "./assets/art/art_em_credit_downgrade.webp",
+      "width": 576,
+      "height": 768,
+      "bytes": 42894,
+      "kind": "card_art"
+    },
     "art_em_fiscal_deficit": {
       "file": "./assets/art/art_em_fiscal_deficit.webp",
       "width": 576,
@@ -418,11 +432,46 @@
       "bytes": 77744,
       "kind": "card_art"
     },
+    "art_em_flight_wave": {
+      "file": "./assets/art/art_em_flight_wave.webp",
+      "width": 576,
+      "height": 768,
+      "bytes": 71170,
+      "kind": "card_art"
+    },
+    "art_em_panic_rumor": {
+      "file": "./assets/art/art_em_panic_rumor.webp",
+      "width": 576,
+      "height": 768,
+      "bytes": 77814,
+      "kind": "card_art"
+    },
+    "art_em_panic_selloff": {
+      "file": "./assets/art/art_em_panic_selloff.webp",
+      "width": 576,
+      "height": 768,
+      "bytes": 90142,
+      "kind": "card_art"
+    },
     "art_em_parallel_dollar": {
       "file": "./assets/art/art_em_parallel_dollar.webp",
       "width": 576,
       "height": 768,
       "bytes": 87384,
+      "kind": "card_art"
+    },
+    "art_em_rogue_scrip": {
+      "file": "./assets/art/art_em_rogue_scrip.webp",
+      "width": 576,
+      "height": 768,
+      "bytes": 86024,
+      "kind": "card_art"
+    },
+    "art_em_shadow_mint": {
+      "file": "./assets/art/art_em_shadow_mint.webp",
+      "width": 576,
+      "height": 768,
+      "bytes": 90546,
       "kind": "card_art"
     },
     "art_em_sovereign_debt": {
@@ -437,6 +486,20 @@
       "width": 576,
       "height": 768,
       "bytes": 94232,
+      "kind": "card_art"
+    },
+    "art_em_vulture_fund": {
+      "file": "./assets/art/art_em_vulture_fund.webp",
+      "width": 576,
+      "height": 768,
+      "bytes": 39196,
+      "kind": "card_art"
+    },
+    "art_em_wage_price_spiral": {
+      "file": "./assets/art/art_em_wage_price_spiral.webp",
+      "width": 576,
+      "height": 768,
+      "bytes": 63316,
       "kind": "card_art"
     },
     "art_enemy_bank_run": {

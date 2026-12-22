@@ -6,7 +6,8 @@ export const CARD_CANVAS_SIZE = {
 } as const;
 
 /**
- * 45 unique verified offline archival oil-painting WebP paths (zero reuse across all 44 catalog cards + 1 player token).
+ * 46 verified offline archival oil-painting WebP paths (45 unique arts across all 44 catalog cards + 1 player token,
+ * plus 1 preserved landscape archival illustration for Germany/Zimbabwe country select and subturn briefings).
  */
 export const ART_ASSET_PATHS = {
   // Global (10)
@@ -47,7 +48,7 @@ export const ART_ASSET_PATHS = {
 
   // Enemy Minions (12 main + 2 spawned tokens = 14)
   em_fiscal_deficit: './assets/art/art_em_fiscal_deficit.webp',
-  enemy_hyperinflation: './assets/art/art_enemy_hyperinflation.webp',
+  em_wage_price_spiral: './assets/art/art_em_wage_price_spiral.webp',
   em_parallel_dollar: './assets/art/art_em_parallel_dollar.webp',
   em_sovereign_debt: './assets/art/art_em_sovereign_debt.webp',
   enemy_bank_run: './assets/art/art_enemy_bank_run.webp',
@@ -60,6 +61,9 @@ export const ART_ASSET_PATHS = {
   em_shadow_mint: './assets/art/art_em_shadow_mint.webp',
   em_panic_selloff: './assets/art/art_em_panic_selloff.webp',
   em_rogue_scrip: './assets/art/art_em_rogue_scrip.webp',
+
+  // Preserved Landscape Archival Illustration (Germany/Zimbabwe country select & subturn briefings)
+  enemy_hyperinflation: './assets/art/art_enemy_hyperinflation.webp',
 
   // Curses (3)
   curse_patacon: './assets/art/art_curse_patacon.webp',
@@ -112,7 +116,7 @@ export const CARD_ART_MAP: Record<CardId, string> = {
 
   // Enemy Minions (12 main + 2 spawned tokens = 14)
   em_fiscal_deficit: ART_ASSET_PATHS.em_fiscal_deficit,
-  em_wage_price_spiral: ART_ASSET_PATHS.enemy_hyperinflation,
+  em_wage_price_spiral: ART_ASSET_PATHS.em_wage_price_spiral,
   em_parallel_dollar: ART_ASSET_PATHS.em_parallel_dollar,
   em_sovereign_debt: ART_ASSET_PATHS.em_sovereign_debt,
   em_bank_run_mob: ART_ASSET_PATHS.enemy_bank_run,

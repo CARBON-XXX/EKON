@@ -1700,12 +1700,204 @@ def _build_detached_gloved_hand(side_prefix, side_sign, pivot_pos, mat_wool, mat
 
 def build_enemy_black_mist_hat():
     reset_scene()
+
+    # T14: UV-registered Hand-Carved Dark Walnut / Aged Oak Elder Buffett Wooden Mask PBR (1024x1024)
+    # Synthesized strictly inside build_enemy_black_mist_hat() to keep all other assets untouched.
+    # Enforces roughness strictly in [0.85, 0.92] and metalness = 0.0 with contour-following walnut woodgrain
+    # and planar hand-carving chisel facets matching the sculpted Buffett facial relief pixel-for-vertex.
+    def _gen_buffett_wood_mask_textures(size=1024, seed=143):
+        h = w = size
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        u = xx / w
+        v = yy / h
+        du = np.abs(u - 0.5)
+
+        # 1. Macro facial relief map in UV space (subtle organic topographic grain deflection!)
+        eye_d = np.sqrt(((du - 0.175) / 0.118) ** 2 + ((v - 0.655) / 0.068) ** 2)
+        eye_rim_shadow = np.clip(1.0 - eye_d, 0.0, 1.0) ** 1.25
+
+        # Wise gently arched elder brow + broad forehead + 3 crisp horizontal chisel lines right below hat brim!
+        brow_arch_v = 0.718 + 0.016 * np.exp(-(((du - 0.195) / 0.115) ** 2))
+        brow_ridge = np.exp(-(((v - brow_arch_v) / 0.024) ** 2)) * np.exp(-(((du - 0.188) / 0.165) ** 2))
+        forehead_dome = np.exp(-(((v - 0.82) / 0.10) ** 2)) * np.exp(-((du / 0.34) ** 2))
+        forehead_lines = np.zeros_like(u)
+        for fv, amp in [(0.756, 0.88), (0.794, 0.82), (0.832, 0.72)]:
+            arch_v = fv + 0.008 * np.exp(-(((du - 0.18) / 0.14) ** 2)) - 0.006 * (du ** 1.6)
+            line = np.exp(-(((v - arch_v) / 0.0068) ** 2)) * np.exp(-((du / 0.31) ** 2))
+            forehead_lines = np.maximum(forehead_lines, line * amp)
+        glabella_soft = np.exp(-((du / 0.020) ** 2)) * np.exp(-(((v - 0.725) / 0.028) ** 2)) * 0.42
+
+        # Elder lower-eyelid pouch crease + subtle warm crow's-feet smile crinkles at outer eye corners
+        eye_bag_ridge = np.exp(-(((v - 0.594) / 0.017) ** 2)) * np.exp(-(((du - 0.175) / 0.102) ** 2))
+        eye_bag_crease = np.exp(-(((v - 0.569) / 0.010) ** 2)) * np.exp(-(((du - 0.185) / 0.110) ** 2)) * 0.74
+        cf_du = du - 0.272
+        cf_dv = v - 0.648
+        crows_feet = (
+            np.exp(-((cf_du / 0.088) ** 2))
+            * np.exp(-((cf_dv / 0.036) ** 2))
+            * (0.5 + 0.5 * np.sin((cf_dv / (np.abs(cf_du) + 0.028)) * 5.0))
+            * (du > 0.248).astype(np.float32)
+            * 0.64
+        )
+
+        # Characteristic Buffett nose: sculptural straight bridge + full rounded elder tip + flared alae + nostril undersides
+        nose_v_env = np.clip((v - 0.415) / 0.045, 0.0, 1.0) * np.clip((0.715 - v) / 0.055, 0.0, 1.0)
+        nose_bridge = np.exp(-((du / 0.046) ** 2)) * nose_v_env
+        nose_tip = np.exp(-((du / 0.068) ** 2)) * np.exp(-(((v - 0.474) / 0.042) ** 2))
+        nostril_wing = np.exp(-(((du - 0.082) / 0.028) ** 2)) * np.exp(-(((v - 0.448) / 0.023) ** 2))
+        nose_sides = np.exp(-(((du - 0.084) / 0.021) ** 2)) * np.clip((v - 0.435) / 0.04, 0.0, 1.0) * np.clip((0.695 - v) / 0.05, 0.0, 1.0) * 0.66
+        alar_crease = np.exp(-(((du - 0.102) / 0.017) ** 2)) * np.exp(-(((v - 0.448) / 0.021) ** 2)) * 0.84
+        nostril_under = np.exp(-(((du - 0.054) / 0.020) ** 2)) * np.exp(-(((v - 0.422) / 0.012) ** 2)) * 0.88
+        under_nose = np.exp(-(((v - 0.406) / 0.013) ** 2)) * np.exp(-((du / 0.105) ** 2)) * 0.82
+
+        # Iconic full gentle rounded cheekbones + deep sweeping curved nasolabial / smile folds
+        cheek_pad = np.exp(-(((du - 0.270) / 0.112) ** 2)) * np.exp(-(((v - 0.488) / 0.078) ** 2))
+        t_nl = np.clip((0.460 - v) / 0.285, 0.0, 1.0)
+        nl_u = 0.092 + 0.132 * np.power(t_nl, 0.74)
+        nl_env = np.clip((v - 0.172) / 0.052, 0.0, 1.0) * np.clip((0.470 - v) / 0.040, 0.0, 1.0)
+        nl_cush_env = np.clip((v - 0.265) / 0.115, 0.0, 1.0) * np.clip((0.475 - v) / 0.040, 0.0, 1.0)
+        nl_mask = np.exp(-(((du - nl_u) / 0.020) ** 2)) * nl_env
+        nl_cushion = np.exp(-(((du - (nl_u + 0.048)) / 0.048) ** 2)) * nl_cush_env
+
+        # Composed, dignified, subtly knowing elder mouth + steady broad rounded-square chin
+        philtrum = np.exp(-((du / 0.024) ** 2)) * np.exp(-(((v - 0.354) / 0.034) ** 2)) * 0.48
+        mouth_lift = 0.018 * np.power(np.clip((du - 0.075) / 0.125, 0.0, 1.0), 1.60)
+        mouth_bow = 0.004 * np.exp(-(((du - 0.038) / 0.026) ** 2)) - 0.0025 * np.exp(-((du / 0.018) ** 2))
+        mouth_v = 0.268 + mouth_lift
+        mouth_slit = np.exp(-(((v - (mouth_v + mouth_bow * 0.5)) / 0.0078) ** 2)) * np.exp(-((du / 0.198) ** 4))
+        mouth_dimple = np.exp(-(((du - 0.198) / 0.022) ** 2)) * np.exp(-(((v - 0.286) / 0.024) ** 2)) * 0.80
+        lower_lip_hi = np.exp(-(((v - (mouth_v - 0.022)) / 0.015) ** 2)) * np.exp(-((du / 0.155) ** 2))
+        chin_crease = np.exp(-(((v - 0.186) / 0.011) ** 2)) * np.exp(-((du / 0.145) ** 2)) * 0.76
+        chin_ridge = np.exp(-(((v - 0.105) / 0.050) ** 2)) * np.exp(-((du / 0.182) ** 2))
+
+        macro_relief = np.clip(
+            nose_bridge * 0.42
+            + nose_tip * 0.48
+            + cheek_pad * 0.38
+            + nl_cushion * 0.22
+            + brow_ridge * 0.28
+            + forehead_dome * 0.20
+            + chin_ridge * 0.32
+            + lower_lip_hi * 0.14
+            - eye_rim_shadow * 0.36,
+            -0.5,
+            1.1,
+        )
+
+        # 2. Flowing Crisp Dark Walnut / Aged Oak Woodgrain + Fine Open Longitudinal Pores
+        warp_macro = tileable_fbm(h, w, 5, 4, octaves=4, seed=seed) * 0.28
+        warp_knot = np.exp(-((((u - 0.14) / 0.085) ** 2) + (((v - 0.26) / 0.115) ** 2))) * 0.28
+        grain_coord = (u * 24.0 + warp_macro * 9.8 + warp_knot * 4.0 + macro_relief * 3.1 + np.sin(v * math.pi * 1.6) * 0.26) * math.pi
+        rings = np.power(0.5 + 0.5 * np.sin(grain_coord), 0.72)
+        fine_fibers = tileable_fbm(h, w, 10, 192, octaves=4, seed=seed + 19)
+        micro_fibers = tileable_fbm(h, w, 20, 256, octaves=3, seed=seed + 29)
+        open_pores = tileable_fbm(h, w, 22, 240, octaves=3, seed=seed + 37)
+        pore_grooves = np.clip((open_pores - 0.60) * 3.2, 0.0, 1.0)
+
+        # 3. Authentic Sculptural Hand-Carved Gouge / Chisel Scoop Facets (sharp carved ridge crests between smooth scoops!)
+        chisel_n = tileable_fbm(h, w, 18, 14, octaves=3, seed=seed + 53)
+        chisel_n2 = tileable_fbm(h, w, 32, 22, octaves=2, seed=seed + 71)
+        forehead_w = np.clip((v - 0.70) / 0.07, 0.0, 1.0)
+        # Concave gouge scoops: (1 - |sin|^0.55) produces tactile carved wood facets & crisp tool ridges!
+        scoop_h = 1.0 - np.power(np.abs(np.sin((v * 30.0 + chisel_n * 2.2) * math.pi)), 0.58) * 0.65 - np.power(np.abs(np.sin((u * 13.0 + chisel_n2 * 1.6) * math.pi)), 0.65) * 0.35
+        # Cheek/jaw diagonal sweeping chisel strokes following left/right symmetry of a master hand-carver!
+        u_sym = du * 2.0
+        scoop_d = 1.0 - np.power(np.abs(np.sin(((u_sym * 16.0 + v * 14.0) + chisel_n * 2.1) * math.pi)), 0.58) * 0.62 - np.power(np.abs(np.sin(((u_sym * 10.0 - v * 18.0) + chisel_n2 * 1.7) * math.pi)), 0.65) * 0.38
+        gouge_facets = np.clip(scoop_h * forehead_w + scoop_d * (1.0 - forehead_w), 0.0, 1.0)
+
+        wood_patina = np.clip(rings * 0.44 + fine_fibers * 0.26 + micro_fibers * 0.14 + gouge_facets * 0.22 - pore_grooves * 0.22, 0.0, 1.0)
+
+        # Rich, dignified Dark Walnut & Aged Oak wood palette (solemn Inscryption craftsmanship)
+        c_crevice = (0.036, 0.022, 0.012)
+        c_dark_walnut = (0.132, 0.082, 0.046)
+        c_aged_oak = (0.345, 0.230, 0.134)
+        c_worn_ridge = (0.525, 0.375, 0.228)
+
+        albedo = mix_rgb(c_dark_walnut, c_aged_oak, np.power(wood_patina, 0.85))
+        albedo[..., :3] *= (1.0 - pore_grooves[..., None] * 0.34)
+        # Subtle brightening along chisel facet crest edges so carving planes catch key light crisply
+        chisel_crest = np.clip((gouge_facets - 0.72) * 3.2, 0.0, 1.0)
+        albedo[..., :3] *= (1.0 + chisel_crest[..., None] * 0.12)
+
+        # 4. Restrained Antique Wood Seasoning Hairline Checks (strictly on outer margins — dignified!)
+        crack_jitter = (tileable_fbm(h, w, 16, 16, octaves=3, seed=seed + 111) - 0.5) * 0.018
+        c1_u = 0.200 + (0.98 - v) * 0.042 + crack_jitter * 0.75
+        crack1 = np.exp(-(((u - c1_u) / 0.0030) ** 2)) * np.clip((v - 0.75) / 0.05, 0.0, 1.0) * 0.85
+        c2_u = 0.848 - (v - 0.04) * 0.055 + crack_jitter * 0.65
+        crack2 = np.exp(-(((u - c2_u) / 0.0028) ** 2)) * np.clip((0.23 - v) / 0.04, 0.0, 1.0) * 0.78
+        cracks = np.clip(crack1 + crack2, 0.0, 1.0)
+
+        # 5. Burnished Worn-Oak Carving Highlights + Crevice AO
+        edge_band = np.clip(1.0 - np.minimum(np.minimum(u, 1.0 - u), np.minimum(v, 1.0 - v)) / 0.055, 0.0, 1.0)
+        ridge_hi = np.clip(
+            nose_bridge * 0.78
+            + nose_tip * 0.84
+            + nostril_wing * 0.50
+            + cheek_pad * 0.76
+            + nl_cushion * 0.52
+            + eye_bag_ridge * 0.48
+            + brow_ridge * 0.68
+            + forehead_dome * 0.44
+            + lower_lip_hi * 0.52
+            + chin_ridge * 0.70
+            + edge_band * 0.68,
+            0.0,
+            1.0,
+        )
+
+        crevice_ao = np.clip(
+            eye_rim_shadow * 0.86
+            + eye_bag_crease * 0.68
+            + glabella_soft
+            + forehead_lines * 0.82
+            + crows_feet * 0.64
+            + nl_mask * 0.96
+            + alar_crease
+            + nostril_under
+            + nose_sides
+            + under_nose
+            + philtrum
+            + mouth_slit * 1.02
+            + mouth_dimple
+            + chin_crease
+            + cracks * 0.98,
+            0.0,
+            1.0,
+        )
+
+        albedo = mix_rgb(albedo[..., :3], c_worn_ridge, ridge_hi * 0.38)
+        albedo[..., :3] = (
+            albedo[..., :3] * (1.0 - crevice_ao[..., None] * 0.82)
+            + np.array(c_crevice, dtype=np.float32) * (crevice_ao[..., None] * 0.82)
+        )
+        albedo[..., :3] = np.clip(albedo[..., :3], 0.0, 1.0)
+        albedo[..., 3] = 1.0
+
+        # Tactile sculptural wood-carving height field (crisp fibers + planar gouge facets + deep anatomical cuts!)
+        height = (
+            rings * 0.24
+            + fine_fibers * 0.16
+            + micro_fibers * 0.08
+            + gouge_facets * 0.30
+            - pore_grooves * 0.24
+            + ridge_hi * 0.22
+            - crevice_ao * 0.68
+            - cracks * 0.78
+            + 0.45
+        )
+        # Strictly within [0.85, 0.92] dry hand-rubbed walnut/aged-oak roughness redline!
+        rough = np.clip(0.862 + crevice_ao * 0.048 + pore_grooves * 0.022 - ridge_hi * 0.014, 0.85, 0.92)
+        normal = height_to_normal(height, strength=4.7)
+        return albedo, normal, gray_to_rgba(rough)
+
+    TEX_CACHE["carved_mask"] = _gen_buffett_wood_mask_textures(1024, seed=143)
+
     mat_felt = make_pbr_mat("mat_charcoal_felt", tex_key="wool_felt", metallic=0.0, roughness=0.92, normal_strength=1.15)
     mat_ribbon = make_pbr_mat("mat_obsidian_ribbon", tex_key="obsidian_ribbon", metallic=0.04, roughness=0.58, normal_strength=1.0)
-    # Hand-carved aged dark walnut/oak hollow wooden mask with dry matte patina & deep chisel relief!
-    mat_mask = make_pbr_mat("mat_carved_elderly_mask", tex_key="carved_mask", metallic=0.02, roughness=0.76, normal_strength=1.65, coat_weight=0.0)
+    # T14: Hand-carved aged dark walnut/oak hollow wooden mask (roughness 0.85-0.92, metalness 0.0, ZERO clearcoat!)
+    mat_mask = make_pbr_mat("mat_carved_elderly_mask", tex_key="carved_mask", metallic=0.0, roughness=0.89, normal_strength=1.42, coat_weight=0.0)
     # V3.3/V3.4 Inscryption concealment: upper_trenchcoat is ultra-matte pitch-black obsidian (#010102, ~0 specular)
-    # so ONLY the hollow carved wooden mask, worn Homburg hat, single gold monocle, and detached gloved hands emerge!
+    # so ONLY the hollow carved wooden mask, worn Homburg hat, classic double-rimmed glasses, and detached gloved hands emerge!
     mat_coat_void = make_pbr_mat(
         "mat_trenchcoat_void",
         base_color=(0.005, 0.005, 0.008),
@@ -1715,48 +1907,48 @@ def build_enemy_black_mist_hat():
     )
     mat_cuff_wool = make_pbr_mat("mat_cuff_wool", tex_key="trenchcoat_wool", metallic=0.0, roughness=0.92, normal_strength=0.95)
     mat_leather = make_pbr_mat("mat_black_leather_glove", tex_key="black_leather", metallic=0.06, roughness=0.34, normal_strength=1.05, coat_weight=0.28)
-    mat_gold_wire = make_pbr_mat("mat_spectacles_gold", tex_key="bright_brass", metallic=0.94, roughness=0.20, normal_strength=0.55)
+    mat_gold_wire = make_pbr_mat("mat_spectacles_gold", tex_key="brushed_brass", metallic=0.88, roughness=0.28, normal_strength=0.42, coat_weight=0.0)
     mat_buckle = make_pbr_mat("mat_cuff_buckle", tex_key="brushed_brass", metallic=0.86, roughness=0.34, normal_strength=0.75)
-    mat_lens = make_pbr_mat("mat_spectacles_lens", base_color=(0.18, 0.22, 0.26), metallic=0.04, roughness=0.03, alpha=0.10, double_sided=True, coat_weight=1.0)
+    # Crystal-clear lightweight low-glare transparent vintage glass lenses (ZERO Clearcoat / MeshPhysicalMaterial!)
+    mat_lens = make_pbr_mat("mat_spectacles_lens", base_color=(0.14, 0.17, 0.21), metallic=0.02, roughness=0.10, alpha=0.065, double_sided=True, coat_weight=0.0)
     mat_void = make_pbr_mat("mat_void_black", base_color=(0.004, 0.004, 0.006), metallic=0.0, roughness=1.0, specular_ior=0.01)
     # Recessed pale-amber pinpoint eyes floating slightly behind the hollow wooden eye cutouts!
     mat_eye_l = make_pbr_mat("mat_eye_left", base_color=(1.0, 0.96, 0.80), emission=(1.0, 0.84, 0.46), emission_strength=5.2, roughness=0.1)
     mat_eye_r = make_pbr_mat("mat_eye_right", base_color=(1.0, 0.96, 0.80), emission=(1.0, 0.84, 0.46), emission_strength=5.2, roughness=0.1)
 
     # =========================================================================
-    # A. HEAD / WORN HAT / HOLLOW WOODEN MASK / SINGLE MONOCLE / EYES ASSEMBLY
+    # A. HEAD / WORN HAT / BUFFETT HOLLOW WOODEN MASK / DOUBLE-RIMMED GLASSES / EYES
     #    Pivoted cleanly at eye-height Y=1.04!
     # =========================================================================
     hat_root = make_empty("hat_root", loc=(0.0, 1.04, 0.0))
 
-    # A1. TRUE HOLLOW HAND-CARVED AGED WALNUT/OAK WOODEN MASK (`mask_mesh`)
-    #     - Front-only curved hollow mask shell (NO back skull, NO ears!)
-    #     - Crisp visible ~2.1cm beveled carved wooden rim curving back into empty shadow void
-    #     - Cutaway theatrical cheekbone/jawline rim with subtle hand-carved wood edge chips
-    #     - Genuinely CUT-OUT hollow almond eye apertures with thick carved inner wood rim walls!
+    # A1. TRUE HOLLOW HAND-CARVED AGED WALNUT/OAK ELDER BUFFETT WOODEN MASK (`mask_mesh`)
+    #     - Dignified, restrained elder financial-culture wooden mask (broad forehead with horizontal chisel lines,
+    #       full gentle rounded cheekbones, iconic deep curved nasolabial/smile folds, characteristic sturdy nose
+    #       bridge & rounded elder tip, steady broad lower jaw & solid chin, hollow carved wooden back shell)
+    #     - Genuinely CUT-OUT hollow almond eye apertures aligned cleanly to eye_left, eye_right, eye_socket_void!
     bm_m = bmesh.new()
     u_segs = 88
     v_segs = 72
     outer_pts = [[None] * (u_segs + 1) for _ in range(v_segs + 1)]
 
     for iv in range(v_segs + 1):
-        v = iv / v_segs  # 0.0 = chin rim (y=-0.238), 0.655 = eye line (y=-0.005), 1.0 = upper brow rim (y=+0.118)
-        y_base = -0.238 + v * 0.356
+        v = iv / v_segs  # 0.0 = chin rim (y=-0.240), 0.655 = eye line (y=-0.0055), 1.0 = upper forehead rim (y=+0.118)
+        y_base = -0.240 + v * 0.358
 
-        # Cutaway wooden mask angular half-span: broad temples -> pinched gaunt cheekbones -> square chin!
-        if v < 0.18:
-            t0 = v / 0.18
-            theta_half = math.pi * (0.175 + 0.175 * (t0 ** 0.72))
-        elif v < 0.46:
-            t1 = (v - 0.18) / 0.28
-            # Dramatic theatrical cutaway inward cheek contour!
-            theta_half = math.pi * (0.350 + 0.065 * (t1 ** 1.2) - 0.028 * math.sin(t1 * math.pi))
+        # Dignified elder Buffett mask angular half-span: steady broad jaw -> full rounded cheeks -> broad temples!
+        if v < 0.16:
+            t0 = v / 0.16
+            theta_half = math.pi * (0.210 + 0.155 * (t0 ** 0.72))
+        elif v < 0.54:
+            t1 = (v - 0.16) / 0.38
+            theta_half = math.pi * (0.365 + 0.060 * (t1 ** 0.88))
         elif v < 0.88:
-            t2 = (v - 0.46) / 0.42
-            theta_half = math.pi * (0.415 + 0.032 * math.sin(t2 * math.pi))
+            t2 = (v - 0.54) / 0.34
+            theta_half = math.pi * (0.425 + 0.010 * math.sin(t2 * math.pi))
         else:
             t3 = (v - 0.88) / 0.12
-            theta_half = math.pi * (0.415 - 0.115 * (t3 ** 1.35))
+            theta_half = math.pi * (0.425 - 0.105 * (t3 ** 1.35))
 
         for iu in range(u_segs + 1):
             u = iu / u_segs  # 0.0 = left wood rim, 0.5 = nose center, 1.0 = right wood rim
@@ -1764,123 +1956,136 @@ def build_enemy_black_mist_hat():
             du = abs(u - 0.5)
             side_edge = abs(s_u)
 
-            # Subtle hand-carved wood-chip notches along outer left/right mask edges!
-            chip_l = math.exp(-(((v - 0.76) / 0.026) ** 2)) * max(0.0, (0.09 - u) / 0.09) * 0.085
-            chip_r = math.exp(-(((v - 0.35) / 0.030) ** 2)) * max(0.0, (u - 0.91) / 0.09) * 0.075
-            whittle_rim = (math.sin(v * 29.0 + s_u * 4.0) * 0.009) * (side_edge ** 3)
-            theta_eff = s_u * max(0.12, theta_half - chip_l - chip_r + whittle_rim)
+            # Very subtle hand-whittled natural wood rim irregularity (restrained, dignified)
+            whittle_rim = (math.sin(v * 23.0 + s_u * 3.0) * 0.004) * (side_edge ** 3)
+            theta_eff = s_u * max(0.14, theta_half + whittle_rim)
 
             sin_t = math.sin(theta_eff)
             cos_t = math.cos(theta_eff)
             abs_t = abs(theta_eff)
 
-            # Base curved mask silhouette (narrower chin -> wide cheekbones -> broad brow)
-            if v < 0.12:
-                tb = v / 0.12
-                base_rx = 0.086 + 0.028 * math.sqrt(tb)
-                base_rz = 0.104 + 0.028 * math.sqrt(tb)
-            elif v < 0.55:
-                tb = (v - 0.12) / 0.43
-                base_rx = 0.114 + 0.032 * (tb ** 0.78)
-                base_rz = 0.132 + 0.020 * (tb ** 0.75)
+            # Smooth continuous elder Buffett silhouette: steady broad jaw -> full gentle cheeks -> broad wise brow
+            if v < 0.14:
+                tb = v / 0.14
+                base_rx = 0.102 + 0.028 * (tb ** 0.72)
+                base_rz = 0.116 + 0.024 * (tb ** 0.74)
+            elif v < 0.54:
+                tb = (v - 0.14) / 0.40
+                base_rx = 0.130 + 0.023 * (tb ** 0.80)
+                base_rz = 0.140 + 0.016 * (tb ** 0.82)
             else:
-                tb = (v - 0.55) / 0.45
-                base_rx = 0.146 - 0.006 * (tb ** 1.4)
-                base_rz = 0.152 - 0.010 * (tb ** 1.6)
+                tb = (v - 0.54) / 0.46
+                base_rx = 0.153 - 0.008 * (tb ** 1.35)
+                base_rz = 0.156 - 0.012 * (tb ** 1.45)
 
-            # Subtle vertical contour arch at top forehead rim & small chipped bottom chin notch
-            top_arch = -0.018 * (side_edge ** 2.2) * max(0.0, (v - 0.75) / 0.25)
-            bot_arch = 0.024 * (side_edge ** 1.9) * max(0.0, (0.22 - v) / 0.22)
-            chin_chip = math.exp(-(((u - 0.34) / 0.032) ** 2)) * max(0.0, (0.05 - v) / 0.05) * 0.008
-            y = y_base + top_arch + bot_arch + chin_chip
+            # Smooth vertical contour arch at top forehead rim & grounded broad rounded chin rim
+            top_arch = -0.015 * (side_edge ** 2.2) * max(0.0, (v - 0.76) / 0.24)
+            bot_arch = 0.015 * (side_edge ** 2.1) * max(0.0, (0.20 - v) / 0.20)
+            y = y_base + top_arch + bot_arch
 
-            # --- Sculpted Elderly Carved Wood Relief (Matches 1024x1024 UV!) ---
+            # --- Sculpted Elder Buffett Carved Wood Relief (Matches 1024x1024 UV pixel-for-vertex!) ---
             dr = 0.0
             dz = 0.0
             env_edge = min(1.0, (1.0 - side_edge) / 0.10) * min(1.0, v / 0.06) * min(1.0, (1.0 - v) / 0.06)
 
-            # 1. Strong square chiseled wooden chin & angular jaw planes
-            chin_proj = math.exp(-((abs_t / 0.44) ** 2)) * math.exp(-(((v - 0.095) / 0.085) ** 2))
-            dz += chin_proj * 0.024
-            jaw_flare = math.exp(-(((abs_t - 0.82) / 0.26) ** 2)) * math.exp(-(((v - 0.23) / 0.10) ** 2))
-            dr += jaw_flare * 0.012
+            # 1. Broad steady lower jaw & solid rounded-square chin (smooth 3/4 contour — zero lower-cheek lumps!)
+            chin_proj = math.exp(-((abs_t / 0.50) ** 2.2)) * math.exp(-(((v - 0.102) / 0.080) ** 2))
+            dz += chin_proj * 0.023
+            jaw_flare = math.exp(-(((abs_t - 0.76) / 0.34) ** 2)) * math.exp(-(((v - 0.215) / 0.125) ** 2))
+            dr += jaw_flare * 0.0075
+            dz += jaw_flare * 0.0040
+            jowl_soft = math.exp(-(((abs_t - 0.56) / 0.32) ** 2)) * math.exp(-(((v - 0.295) / 0.120) ** 2))
+            dr += jowl_soft * 0.0045
+            dz += jowl_soft * 0.0045
 
-            # 2. Heavy overhanging scowling brow ridge + glabella "11" furrows + 3 forehead gouges
-            brow_arch_v = 0.735 - 0.024 * math.exp(-((abs_t / 0.28) ** 2))
-            brow_ridge = math.exp(-(((v - brow_arch_v) / 0.034) ** 2)) * math.exp(-((abs_t / 0.86) ** 2))
-            dz += brow_ridge * 0.030
-            frown_11 = math.exp(-(((du - 0.042) / 0.020) ** 2)) * math.exp(-(((v - 0.745) / 0.058) ** 2))
-            dz -= frown_11 * 0.012
-            for fv_line, depth in [(0.818, 0.0075), (0.868, 0.0065), (0.915, 0.005)]:
-                fl = math.exp(-(((v - fv_line) / 0.011) ** 2)) * math.exp(-((du / 0.34) ** 2))
+            # 2. Broad wise forehead + calmly arched elder brow + 3 crisp horizontal chisel lines below brim!
+            forehead_dome = math.exp(-((abs_t / 0.85) ** 2)) * math.exp(-(((v - 0.82) / 0.11) ** 2))
+            dz += forehead_dome * 0.012
+            brow_arch_v = 0.718 + 0.016 * math.exp(-(((du - 0.195) / 0.115) ** 2))
+            brow_ridge = math.exp(-(((v - brow_arch_v) / 0.026) ** 2)) * math.exp(-((abs_t / 0.82) ** 2))
+            dz += brow_ridge * 0.020
+            glabella_dip = math.exp(-((du / 0.022) ** 2)) * math.exp(-(((v - 0.725) / 0.030) ** 2))
+            dz -= glabella_dip * 0.0042
+            for fv_line, depth in [(0.756, 0.0058), (0.794, 0.0052), (0.832, 0.0044)]:
+                arch_v = fv_line + 0.008 * math.exp(-(((du - 0.18) / 0.14) ** 2)) - 0.006 * (du ** 1.6)
+                fl = math.exp(-(((v - arch_v) / 0.0082) ** 2)) * math.exp(-((du / 0.31) ** 2))
                 dz -= fl * depth
 
-            # 3. Carved beveled orbital depression leading into the genuinely cut-out eye apertures
-            eye_dep = math.hypot((du - 0.175) / 0.125, (v - 0.655) / 0.068)
+            # 3. Deep beveled orbital recess + slight upper-lid hood + iconic elder lower-lid pouch
+            eye_dep = math.hypot((du - 0.175) / 0.120, (v - 0.655) / 0.066)
             if eye_dep < 1.35:
                 cup = max(0.0, 1.0 - (eye_dep / 1.35) ** 2)
-                dz -= (cup ** 1.25) * 0.026
-                lid_rim = math.exp(-(((v - 0.592) / 0.016) ** 2)) * math.exp(-(((du - 0.175) / 0.098) ** 2))
-                dz += lid_rim * 0.009
+                dz -= (cup ** 1.25) * 0.024
+                upper_hood = math.exp(-(((v - 0.700) / 0.014) ** 2)) * math.exp(-(((du - 0.178) / 0.095) ** 2))
+                dz += upper_hood * 0.0065
+                lid_pouch = math.exp(-(((v - 0.594) / 0.017) ** 2)) * math.exp(-(((du - 0.175) / 0.102) ** 2))
+                dz += lid_pouch * 0.0095
+                pouch_crease = math.exp(-(((v - 0.569) / 0.011) ** 2)) * math.exp(-(((du - 0.185) / 0.108) ** 2))
+                dz -= pouch_crease * 0.0048
 
-            # 4. Sharp Aristocratic Carved Aquiline Nose (narrow high bridge + dorsal hump + hooked tip)
-            nose_v_mask = min(1.0, max(0.0, (v - 0.405) / 0.055)) * min(1.0, max(0.0, (0.72 - v) / 0.065))
-            nose_profile = (
-                0.54
-                + 0.48 * math.exp(-(((v - 0.475) / 0.065) ** 2))
-                + 0.28 * math.exp(-(((v - 0.595) / 0.048) ** 2))
-            )
-            nose_ridge = math.exp(-((abs_t / 0.145) ** 2.4)) * nose_v_mask * nose_profile
-            dz += nose_ridge * 0.054
-            nostril = math.exp(-(((abs_t - 0.135) / 0.058) ** 2)) * math.exp(-(((v - 0.440) / 0.024) ** 2))
-            dz += nostril * 0.013
-            under_nose = math.exp(-((abs_t / 0.19) ** 2)) * math.exp(-(((v - 0.400) / 0.018) ** 2))
+            # 4. Characteristic Elder Buffett Nose (sculpted straight bridge + full rounded tip + flared nostril wings)
+            nose_v_mask = min(1.0, max(0.0, (v - 0.414) / 0.046)) * min(1.0, max(0.0, (0.716 - v) / 0.060))
+            nose_bridge = math.exp(-((abs_t / 0.160) ** 2.3)) * nose_v_mask * (0.60 + 0.18 * math.exp(-(((v - 0.59) / 0.085) ** 2)))
+            nose_tip = math.exp(-((abs_t / 0.195) ** 2.1)) * math.exp(-(((v - 0.474) / 0.045) ** 2))
+            dz += nose_bridge * 0.041 + nose_tip * 0.027
+            nostril_wing = math.exp(-(((abs_t - 0.168) / 0.062) ** 2)) * math.exp(-(((v - 0.448) / 0.024) ** 2))
+            dz += nostril_wing * 0.0165
+            alar_cut = math.exp(-(((abs_t - 0.222) / 0.034) ** 2)) * math.exp(-(((v - 0.448) / 0.022) ** 2))
+            dz -= alar_cut * 0.0065
+            nostril_under = math.exp(-(((abs_t - 0.110) / 0.040) ** 2)) * math.exp(-(((v - 0.422) / 0.012) ** 2))
+            dz -= nostril_under * 0.0080
+            under_nose = math.exp(-((abs_t / 0.21) ** 2)) * math.exp(-(((v - 0.406) / 0.015) ** 2))
             dz -= under_nose * 0.013
 
-            # 5. Chiseled High Gaunt Cheekbones + Sunken Buccal Wood Hollows
-            zygoma = math.exp(-(((abs_t - 0.62) / 0.24) ** 2)) * math.exp(-(((v - 0.530) / 0.052) ** 2))
-            dr += zygoma * 0.024
-            dz += zygoma * 0.014
-            cheek_hollow = math.exp(-(((abs_t - 0.68) / 0.25) ** 2)) * math.exp(-(((v - 0.360) / 0.105) ** 2))
-            dr -= cheek_hollow * 0.018
+            # 5. Full Gentle Rounded Cheekbones (soft unified apple-cheek fullness — smooth in ALL 3/4 angles!)
+            malar_cheek = math.exp(-(((abs_t - 0.50) / 0.31) ** 2)) * math.exp(-(((v - 0.488) / 0.088) ** 2))
+            dr += malar_cheek * 0.0135
+            dz += malar_cheek * 0.0195
 
-            # 6. Deep Carved Diagonal Nasolabial Age Folds
-            nl_u = 0.082 + min(1.2, max(0.0, (0.49 - v) / 0.30)) * 0.165
-            nl_env = min(1.0, max(0.0, (v - 0.14) / 0.06)) * min(1.0, max(0.0, (0.51 - v) / 0.05))
-            nl_groove = math.exp(-(((du - nl_u) / 0.026) ** 2)) * nl_env
-            nl_ridge = math.exp(-(((du - (nl_u + 0.042)) / 0.036) ** 2)) * nl_env
-            dz -= nl_groove * 0.014
-            dz += nl_ridge * 0.008
+            # 6. Iconic Deep Sweeping Curved Nasolabial / Smile Folds + Tapered Upper-Cheek Cushion (ZERO lower lump!)
+            t_nl = min(1.0, max(0.0, (0.460 - v) / 0.285))
+            nl_u = 0.092 + 0.132 * (t_nl ** 0.74)
+            nl_env = min(1.0, max(0.0, (v - 0.172) / 0.052)) * min(1.0, max(0.0, (0.470 - v) / 0.040))
+            nl_cush_env = min(1.0, max(0.0, (v - 0.265) / 0.115)) * min(1.0, max(0.0, (0.475 - v) / 0.040))
+            nl_groove = math.exp(-(((du - nl_u) / 0.022) ** 2)) * nl_env
+            nl_cushion = math.exp(-(((du - (nl_u + 0.048)) / 0.050) ** 2)) * nl_cush_env
+            dz -= nl_groove * 0.0135
+            dz += nl_cushion * 0.0095
 
-            # 7. Stern Grimly Downturned Carved Mouth + Mental Chin Fold
-            mouth_v = 0.248 - 0.032 * (min(1.15, du / 0.20) ** 1.8)
-            mouth_w = math.exp(-((du / 0.21) ** 4))
-            lip_upper = math.exp(-(((v - (mouth_v + 0.020)) / 0.014) ** 2)) * mouth_w
-            lip_lower = math.exp(-(((v - (mouth_v - 0.020)) / 0.014) ** 2)) * mouth_w
-            mouth_cut = math.exp(-(((v - mouth_v) / 0.010) ** 2)) * mouth_w
-            dz += (lip_upper * 0.012 + lip_lower * 0.010) - mouth_cut * 0.016
-            mentolabial = math.exp(-(((v - 0.162) / 0.016) ** 2)) * math.exp(-((du / 0.15) ** 2))
-            dz -= mentolabial * 0.011
+            # 7. Restrained, Composed, Subtly Knowing Elder Mouth + Cupid's Bow + Mental Chin Fold
+            philtrum = math.exp(-((du / 0.025) ** 2)) * math.exp(-(((v - 0.354) / 0.034) ** 2))
+            dz -= philtrum * 0.0046
+            mouth_lift = 0.018 * (min(1.0, max(0.0, (du - 0.075) / 0.125)) ** 1.60)
+            mouth_bow = 0.004 * math.exp(-(((du - 0.038) / 0.026) ** 2)) - 0.0025 * math.exp(-((du / 0.018) ** 2))
+            mouth_v = 0.268 + mouth_lift
+            mouth_w = math.exp(-((du / 0.198) ** 4))
+            lip_upper = math.exp(-(((v - (mouth_v + 0.017 + mouth_bow)) / 0.012) ** 2)) * mouth_w
+            lip_lower = math.exp(-(((v - (mouth_v - 0.021)) / 0.014) ** 2)) * mouth_w
+            mouth_cut = math.exp(-(((v - (mouth_v + mouth_bow * 0.5)) / 0.0085) ** 2)) * mouth_w
+            mouth_dimple = math.exp(-(((du - 0.198) / 0.022) ** 2)) * math.exp(-(((v - 0.286) / 0.024) ** 2))
+            dz += (lip_upper * 0.011 + lip_lower * 0.0145) - mouth_cut * 0.0135 - mouth_dimple * 0.0068
+            mentolabial = math.exp(-(((v - 0.186) / 0.014) ** 2)) * math.exp(-((du / 0.150) ** 2))
+            dz -= mentolabial * 0.0110
 
-            # 8. Subtle physical hand-carving chisel facet relief + deep forehead crack indentation!
-            chisel_micro = (math.sin(u * 26.0 + v * 9.0) * math.cos(v * 21.0 - u * 7.0)) * 0.0018 * env_edge
-            crack_phys = math.exp(-(((u - (0.345 + (0.98 - v) * 0.065)) / 0.007) ** 2)) * max(0.0, min(1.0, (v - 0.72) / 0.05))
-            dz += chisel_micro - crack_phys * 0.0045
+            # 8. Subtle Physical Hand-Carving Chisel Facet Relief (clean planar woodworking character)
+            chisel_micro = (math.sin(du * 46.0 + v * 9.0) * math.cos(v * 20.0 - du * 12.0)) * 0.0014 * env_edge
+            dz += chisel_micro
 
             rx_eff = max(0.01, base_rx + dr)
             rz_eff = max(0.01, base_rz + dr)
             gx = sin_t * rx_eff
-            gz = cos_t * rz_eff + dz * (0.40 + 0.60 * max(0.0, cos_t))
+            gz = cos_t * rz_eff + dz * (0.42 + 0.58 * max(0.0, cos_t))
             outer_pts[iv][iu] = Vector((gx, y, gz))
 
     # 1. Identify genuinely CUT-OUT hollow almond eye aperture cells directly in 3D, AND smoothly snap
     #    boundary vertices onto the exact continuous almond curve so eye holes are razor-smooth (zero stairs!)
     def eye_almond_sdf(gx, gy):
         ax = abs(gx)
-        ex = (ax - 0.064) / 0.0275
-        ey_center = -0.004 + (ax - 0.064) * 0.15
-        ey = (gy - ey_center) / 0.0148
-        almond_pinch = max(0.32, 1.0 - 0.42 * ex * ex)
+        ex = (ax - 0.064) / 0.0276
+        # Calm shrewd elder almond tilt
+        ey_center = -0.004 + (ax - 0.064) * 0.042
+        ey = (gy - ey_center) / 0.0150
+        almond_pinch = max(0.38, 1.0 - 0.36 * ex * ex)
         return ex * ex + (ey / almond_pinch) ** 2
 
     active = [[True] * u_segs for _ in range(v_segs)]
@@ -1902,12 +2107,11 @@ def build_enemy_black_mist_hat():
             if any(adj) and not all(adj):
                 p = outer_pts[iv][iu]
                 sx = 1.0 if p.x >= 0.0 else -1.0
-                # Solve radial scale from almond center (sx*0.064, -0.004) onto SDF == 1.0 via 6-step bisection
                 cx_e, cy_e = sx * 0.064, -0.004
                 dx, dy = p.x - cx_e, p.y - cy_e
                 if math.hypot(dx, dy) > 1e-5:
                     lo, hi = 0.25, 2.2
-                    for _ in range(10):
+                    for _ in range(14):
                         mid = (lo + hi) * 0.5
                         if eye_almond_sdf(cx_e + dx * mid, cy_e + dy * mid) < 1.0:
                             lo = mid
@@ -1940,7 +2144,6 @@ def build_enemy_black_mist_hat():
                 n_out.normalize()
                 if n_out.z < -0.15:
                     n_out = -n_out
-            # Blend smoothly with radial-XZ mask normal & clamp vertical slope so inner shell NEVER pokes below chin!
             n_safe = (n_out * 0.55 + radial_xz * 0.45)
             n_safe.y = max(-0.18, min(0.18, n_safe.y))
             n_safe.normalize()
@@ -1949,7 +2152,6 @@ def build_enemy_black_mist_hat():
             rim_prox = max(abs(u - 0.5) * 2.0, abs(v - 0.5) * 2.0)
             t_wall = 0.0185 + 0.0050 * (rim_prox ** 2)
             p_in = p - n_safe * t_wall
-            # Strictly keep inner shell vertically inside chin & forehead rim bounds!
             if iv <= 2:
                 p_in.y = max(p.y + 0.003 * (1.0 - iv * 0.3), p_in.y)
             elif iv >= v_segs - 2:
@@ -1974,12 +2176,10 @@ def build_enemy_black_mist_hat():
             if not active[iv][iu]:
                 continue
             u0, u1 = iu / u_segs, (iu + 1) / u_segs
-            # Front carved face (+Z outward normal)
             make_uv_quad(
                 out_v[iv][iu], out_v[iv][iu + 1], out_v[iv + 1][iu + 1], out_v[iv + 1][iu],
                 (u0, v0), (u1, v0), (u1, v1), (u0, v1),
             )
-            # Concave inner hollow wooden shell (reversed winding so normal faces inward/backward into hollow cavity!)
             make_uv_quad(
                 in_v[iv][iu], in_v[iv + 1][iu], in_v[iv + 1][iu + 1], in_v[iv][iu + 1],
                 (u0, v0), (u0, v1), (u1, v1), (u1, v0),
@@ -1990,28 +2190,21 @@ def build_enemy_black_mist_hat():
         for iu in range(u_segs):
             if not active[iv][iu]:
                 continue
-            u0, u1 = iu / u_segs, (iu + 1) / u_segs
-            v0, v1 = iv / v_segs, (iv + 1) / v_segs
-            # Check all 4 neighbors; wherever a neighbor is an open eye cutout (not active), bridge outer -> inner!
-            # Bottom neighbor (iv - 1) is open cutout
             if iv > 0 and not active[iv - 1][iu]:
                 make_uv_quad(
                     out_v[iv][iu], in_v[iv][iu], in_v[iv][iu + 1], out_v[iv][iu + 1],
                     (0.02, 0.50), (0.04, 0.50), (0.04, 0.52), (0.02, 0.52),
                 )
-            # Top neighbor (iv + 1) is open cutout
             if iv < v_segs - 1 and not active[iv + 1][iu]:
                 make_uv_quad(
                     out_v[iv + 1][iu + 1], in_v[iv + 1][iu + 1], in_v[iv + 1][iu], out_v[iv + 1][iu],
                     (0.02, 0.50), (0.04, 0.50), (0.04, 0.52), (0.02, 0.52),
                 )
-            # Left neighbor (iu - 1) is open cutout
             if iu > 0 and not active[iv][iu - 1]:
                 make_uv_quad(
                     out_v[iv + 1][iu], in_v[iv + 1][iu], in_v[iv][iu], out_v[iv][iu],
                     (0.02, 0.50), (0.04, 0.50), (0.04, 0.52), (0.02, 0.52),
                 )
-            # Right neighbor (iu + 1) is open cutout
             if iu < u_segs - 1 and not active[iv][iu + 1]:
                 make_uv_quad(
                     out_v[iv][iu + 1], in_v[iv][iu + 1], in_v[iv + 1][iu + 1], out_v[iv + 1][iu + 1],
@@ -2019,12 +2212,9 @@ def build_enemy_black_mist_hat():
                 )
 
     # Stitch crisp 2-step chamfered beveled wooden perimeter rim around ALL 4 outer edges of the hollow mask!
-    # Map rim UVs along the lightly burnished worn-wood outer border strip (u~0.015) so rim thickness gleams warmly!
     def bridge_perimeter_bevel(pairs_out_in, outward_push_dir):
-        """pairs_out_in: ordered list of (v_out, v_in, p_out_gltf, n_out_gltf, t_frac)."""
         mid_verts = []
         for v_o, v_i, p_o, n_o, tf in pairs_out_in:
-            # 45-degree chamfered carved rim ridge slightly proud outward for crisp specular edge catch!
             p_i_b = v_i.co
             p_i = Vector((p_i_b.x, p_i_b.z, -p_i_b.y))
             p_mid = (p_o + p_i) * 0.5 + outward_push_dir(p_o) * 0.0045
@@ -2036,22 +2226,18 @@ def build_enemy_black_mist_hat():
             make_uv_quad(vo0, vm0, vm1, vo1, (0.012, t0), (0.024, t0), (0.024, t1), (0.012, t1))
             make_uv_quad(vm0, vi0, vi1, vm1, (0.024, t0), (0.036, t0), (0.036, t1), (0.024, t1))
 
-    # Left outer wooden cheek/temple rim (iu = 0, iv = v_segs..0)
     bridge_perimeter_bevel(
         [(out_v[iv][0], in_v[iv][0], outer_pts[iv][0], norm_grid[iv][0], iv / v_segs) for iv in range(v_segs, -1, -1)],
         lambda p: Vector((-1.0, 0.0, 0.0)),
     )
-    # Right outer wooden cheek/temple rim (iu = u_segs, iv = 0..v_segs)
     bridge_perimeter_bevel(
         [(out_v[iv][u_segs], in_v[iv][u_segs], outer_pts[iv][u_segs], norm_grid[iv][u_segs], iv / v_segs) for iv in range(v_segs + 1)],
         lambda p: Vector((1.0, 0.0, 0.0)),
     )
-    # Bottom carved wooden chin rim (iv = 0, iu = 0..u_segs)
     bridge_perimeter_bevel(
         [(out_v[0][iu], in_v[0][iu], outer_pts[0][iu], norm_grid[0][iu], iu / u_segs) for iu in range(u_segs + 1)],
         lambda p: Vector((0.0, -1.0, 0.0)),
     )
-    # Top carved wooden forehead rim tucked under hat brim (iv = v_segs, iu = u_segs..0)
     bridge_perimeter_bevel(
         [(out_v[v_segs][iu], in_v[v_segs][iu], outer_pts[v_segs][iu], norm_grid[v_segs][iu], iu / u_segs) for iu in range(u_segs, -1, -1)],
         lambda p: Vector((0.0, 1.0, 0.0)),
@@ -2060,8 +2246,6 @@ def build_enemy_black_mist_hat():
     finalize_bm(bm_m, "mask_mesh", mat=mat_mask, parent=hat_root, auto_uv=False, smooth=True)
 
     # A2. Recessed Pitch-Black Hollow Cavity Backing behind open eye cutouts (strictly narrower than mask!)
-    #     Prevents rear window moonlight from shining straight through the empty eye holes while keeping
-    #     side edges of the hollow mask 100% open & empty!
     bm_soc = bmesh.new()
     for ex in (-0.064, 0.064):
         bm_add_sphere(bm_soc, 0.032, segs=16, rings=10, pos=(ex, -0.004, 0.072), scale=(1.25, 0.78, 0.35))
@@ -2073,99 +2257,163 @@ def build_enemy_black_mist_hat():
         bm_add_sphere(bm_e, 0.0076, segs=18, rings=12)
         finalize_bm(bm_e, ename, mat=emat, parent=hat_root, loc=(ex, -0.003, 0.104), smooth=True)
 
-    # A3. SINGLE-EYE ANTIQUE GOLD-WIRE MONOCLE + DELICATE DANGLING GOLD CHAIN (`spectacles_mesh` + `spectacles_lenses`)
-    #     Placed asymmetrically over ONE eye only (viewer's right eye, x=+0.064), leaving the viewer's left
-    #     raw carved wooden eye aperture completely bare for unmistakable oligarch contrast!
+    # A3. WARREN BUFFETT SIGNATURE VINTAGE THIN-RIMMED DOUBLE-FRAME GLASSES (`spectacles_mesh` + `spectacles_lenses`)
+    #     Jewelry-smooth high-resolution thin brushed-gold executive navigator frames with dual brow/nose bridge bars,
+    #     delicate nose-pad supports resting cleanly on the wooden bridge, and slender temple arms tucking
+    #     discreetly past the hollow mask edge — 100% clear of the glowing eye apertures and ZERO Clearcoat!
     bm_sp = bmesh.new()
     bm_ln = bmesh.new()
-    lens_r = 0.041
-    wire_r = 0.0031
-    lx, ly, lz = 0.066, -0.003, 0.161
-    yaw = 0.26
 
-    # 1. Brushed antique gold monocle rim + delicate inner lens lip + Edwardian brow/cheek clasp galleries
-    bm_add_torus(bm_sp, lens_r, wire_r, maj_segs=56, min_segs=14, pos=(lx, ly, lz), rot=(math.pi * 0.5, yaw, 0.0))
-    bm_add_torus(bm_sp, lens_r - 0.003, 0.0018, maj_segs=48, min_segs=8, pos=(lx, ly, lz - 0.002), rot=(math.pi * 0.5, yaw, 0.0))
-    # Tiny antique upper brow-clasp wire arch hugging above the monocle rim
-    brow_gallery = []
-    for k in range(11):
-        a = math.radians(52.0 + (k / 10.0) * 76.0)
-        bx = math.cos(a) * (lens_r + 0.005)
-        by = math.sin(a) * (lens_r + 0.005)
-        # Rotate slightly by monocle yaw around Y
-        rx = lx + bx * math.cos(yaw)
-        rz = lz - bx * math.sin(yaw) - 0.006
-        brow_gallery.append((rx, ly + by, rz))
-    bm_add_tube(bm_sp, brow_gallery, radius=0.0019, radial_segs=8)
-    # Matching small lower cheek-gallery brace
-    cheek_gallery = []
-    for k in range(9):
-        a = math.radians(-115.0 + (k / 8.0) * 56.0)
-        bx = math.cos(a) * (lens_r + 0.004)
-        by = math.sin(a) * (lens_r + 0.004)
-        rx = lx + bx * math.cos(yaw)
-        rz = lz - bx * math.sin(yaw) - 0.005
-        cheek_gallery.append((rx, ly + by, rz))
-    bm_add_tube(bm_sp, cheek_gallery, radius=0.0017, radial_segs=8)
+    lens_cx_abs = 0.0680
+    lens_cy = -0.0082
+    lens_cz = 0.172
+    lens_hw = 0.0448
+    lens_hh = 0.0320
+    frame_yaw_abs = 0.155   # Gentle panoramic wrap hugging mask curvature
+    frame_pitch = 0.052     # Subtle authentic pantoscopic tilt
 
-    # 2. Outer 4-o'clock gold swivel eyelet lug + miniature jump-ring
-    eye_a = math.radians(-18.0)
-    ex_l = math.cos(eye_a) * (lens_r + 0.0055)
-    ey_l = math.sin(eye_a) * (lens_r + 0.0055)
-    lug_x = lx + ex_l * math.cos(yaw)
-    lug_y = ly + ey_l
-    lug_z = lz - ex_l * math.sin(yaw)
-    bm_add_torus(bm_sp, 0.0056, 0.0019, maj_segs=18, min_segs=8, pos=(lug_x, lug_y, lug_z), rot=(0.0, yaw, 0.0))
+    def _buffett_lens_local(side_sign, ang):
+        """Parametric classic Buffett vintage soft-navigator executive rim outline in local lens plane."""
+        ca = math.cos(ang)
+        sa = math.sin(ang)
+        p_exp = 2.48
+        sx = math.copysign(abs(ca) ** (2.0 / p_exp), ca)
+        sy = math.copysign(abs(sa) ** (2.0 / p_exp), sa)
+        lx = sx * lens_hw
+        ly = sy * lens_hh
+        if sy > 0.0:
+            ly += 0.0018 * (sy ** 1.5) * (0.45 + 0.55 * (side_sign * sx))
+        else:
+            ly -= 0.0030 * ((-sy) ** 1.4) * (0.55 + 0.45 * (side_sign * sx))
+            if side_sign * sx < 0.0:
+                lx += side_sign * 0.0058 * ((-sy) ** 1.3) * ((-side_sign * sx) ** 1.1)
+        return lx, ly
 
-    # 3. Delicate Dangling Antique-Gold Monocle Chain (22 interlocking miniature gold oval links curving gracefully off mask!)
-    chain_ctrl = [
-        (lug_x + 0.005, lug_y - 0.006, lug_z + 0.001),
-        (lug_x + 0.025, lug_y - 0.036, lug_z - 0.006),
-        (lug_x + 0.042, lug_y - 0.076, lug_z - 0.018),
-        (lug_x + 0.050, lug_y - 0.122, lug_z - 0.036),
-        (lug_x + 0.046, lug_y - 0.172, lug_z - 0.058),
-        (lug_x + 0.036, lug_y - 0.222, lug_z - 0.084),
-        (lug_x + 0.020, lug_y - 0.270, lug_z - 0.110),
-    ]
-    # Sample 22 smooth catenary chain link stations along polyline
-    def sample_poly(pts, t):
-        seg_f = t * (len(pts) - 1)
-        idx = min(len(pts) - 2, int(seg_f))
-        f = seg_f - idx
-        p0, p1 = pts[idx], pts[idx + 1]
-        return Vector((p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f, p0[2] + (p1[2] - p0[2]) * f))
+    def _lens_to_gltf(side_sign, lx, ly, dz_local=0.0):
+        """Map local lens point (lx, ly, dz_local) into hat_root glTF coords."""
+        cp, sp = math.cos(frame_pitch), math.sin(frame_pitch)
+        y1 = ly * cp - dz_local * sp
+        z1 = ly * sp + dz_local * cp
+        yaw = side_sign * frame_yaw_abs
+        cy, sy = math.cos(yaw), math.sin(yaw)
+        gx = side_sign * lens_cx_abs + lx * cy + z1 * sy
+        gy = lens_cy + y1
+        gz = lens_cz - lx * sy + z1 * cy
+        return Vector((gx, gy, gz))
 
-    n_links = 22
-    for lk in range(n_links):
-        t0 = lk / n_links
-        t1 = (lk + 1) / n_links
-        pm = sample_poly(chain_ctrl, (t0 + t1) * 0.5)
-        tan = (sample_poly(chain_ctrl, min(1.0, t1)) - sample_poly(chain_ctrl, max(0.0, t0))).normalized()
-        # Alternating perpendicular interlocking miniature antique-gold oval links!
-        twist = 0.0 if (lk % 2 == 0) else (math.pi * 0.5)
-        ref = Vector((0.0, 0.0, 1.0))
-        s1 = tan.cross(ref).normalized()
-        s2 = tan.cross(s1).normalized()
-        u_dir = s1 * math.cos(twist) + s2 * math.sin(twist)
-        link_ring = []
-        for s in range(10):
-            ang = (s / 10.0) * math.pi * 2.0
-            pt = pm + tan * (math.cos(ang) * 0.0085) + u_dir * (math.sin(ang) * 0.0044)
-            link_ring.append((pt.x, pt.y, pt.z))
-        bm_add_tube(bm_sp, link_ring, radius=0.00145, radial_segs=6, closed=True)
+    def _add_flat_wire_loop(bm, pts_gltf, half_w=0.00185, half_d=0.0029, center_gltf=None):
+        """Sweep a jewelry-smooth 10-point chamfered rectangular-oval vintage eyeglass wire cross-section."""
+        prof = [
+            ( 1.00,  0.34), ( 0.78,  0.80), ( 0.34,  1.00), (-0.34,  1.00), (-0.78,  0.80),
+            (-1.00,  0.34), (-1.00, -0.34), (-0.78, -0.80), (-0.34, -1.00), ( 0.34, -1.00),
+            ( 0.78, -0.80), ( 1.00, -0.34),
+        ]
+        n = len(pts_gltf)
+        rings = []
+        for i in range(n):
+            p_prev = pts_gltf[(i - 1) % n]
+            p_cur = pts_gltf[i]
+            p_next = pts_gltf[(i + 1) % n]
+            tan = (p_next - p_prev).normalized()
+            rad_out = (p_cur - center_gltf) if center_gltf is not None else Vector((p_cur.x, p_cur.y, 0.0))
+            rad_out = (rad_out - tan * rad_out.dot(tan)).normalized()
+            depth_dir = tan.cross(rad_out).normalized()
+            if depth_dir.z < 0.0:
+                depth_dir = -depth_dir
+            ring = []
+            for u_r, u_d in prof:
+                pt = p_cur + rad_out * (u_r * half_w) + depth_dir * (u_d * half_d)
+                ring.append(bm.verts.new(gvec(pt.x, pt.y, pt.z)))
+            rings.append(ring)
+        m_p = len(prof)
+        for i in range(n):
+            r0 = rings[i]
+            r1 = rings[(i + 1) % n]
+            for j in range(m_p):
+                j1 = (j + 1) % m_p
+                bm.faces.new((r0[j], r1[j], r1[j1], r0[j1]))
 
-    # 4. Single Gently Convex Antique Glass Monocle Lens (`spectacles_lenses`)
-    lens_prof = [
-        (0.0, 0.0055),
-        (0.012, 0.0050),
-        (0.024, 0.0038),
-        (0.034, 0.0020),
-        (lens_r - 0.0025, 0.0),
-        (lens_r - 0.0025, -0.0018),
-        (0.024, 0.0014),
-        (0.0, 0.0028),
-    ]
-    bm_add_lathe(bm_ln, lens_prof, segs=44, pos=(lx, ly, lz), rot=(math.pi * 0.5, yaw, 0.0))
+    rim_segs = 72
+    for side_sign in (-1.0, 1.0):
+        center_g = _lens_to_gltf(side_sign, 0.0, 0.0, 0.0)
+        rim_pts = []
+        for k in range(rim_segs):
+            a = (k / rim_segs) * math.pi * 2.0
+            lx, ly = _buffett_lens_local(side_sign, a)
+            rim_pts.append(_lens_to_gltf(side_sign, lx, ly, 0.0))
+        _add_flat_wire_loop(bm_sp, rim_pts, half_w=0.00185, half_d=0.0029, center_gltf=center_g)
+
+        # Lightweight gently-convex meniscus glass lens filling the exact navigator contour (`spectacles_lenses`)
+        l_segs = 44
+        c_front = bm_ln.verts.new(gvec(*_lens_to_gltf(side_sign, 0.0, 0.0, 0.0032)))
+        c_back = bm_ln.verts.new(gvec(*_lens_to_gltf(side_sign, 0.0, 0.0, 0.0014)))
+        ring_mid_f, ring_out_f = [], []
+        ring_mid_b, ring_out_b = [], []
+        for k in range(l_segs):
+            a = (k / l_segs) * math.pi * 2.0
+            lx, ly = _buffett_lens_local(side_sign, a)
+            lx_o, ly_o = lx * 0.976, ly * 0.976
+            lx_m, ly_m = lx * 0.56, ly * 0.56
+            ring_mid_f.append(bm_ln.verts.new(gvec(*_lens_to_gltf(side_sign, lx_m, ly_m, 0.0024))))
+            ring_out_f.append(bm_ln.verts.new(gvec(*_lens_to_gltf(side_sign, lx_o, ly_o, 0.0005))))
+            ring_mid_b.append(bm_ln.verts.new(gvec(*_lens_to_gltf(side_sign, lx_m, ly_m, 0.0007))))
+            ring_out_b.append(bm_ln.verts.new(gvec(*_lens_to_gltf(side_sign, lx_o, ly_o, -0.0009))))
+        for k in range(l_segs):
+            k1 = (k + 1) % l_segs
+            bm_ln.faces.new((c_front, ring_mid_f[k], ring_mid_f[k1]))
+            bm_ln.faces.new((ring_mid_f[k], ring_out_f[k], ring_out_f[k1], ring_mid_f[k1]))
+            bm_ln.faces.new((c_back, ring_mid_b[k1], ring_mid_b[k]))
+            bm_ln.faces.new((ring_mid_b[k1], ring_out_b[k1], ring_out_b[k], ring_mid_b[k]))
+
+        # Outer upper-corner vintage hinge end-piece + sleek temple arm hugging past hollow mask temple rim
+        ang_out = math.radians(18.0) if side_sign > 0 else math.radians(162.0)
+        ox_l, oy_l = _buffett_lens_local(side_sign, ang_out)
+        p_lug_in = _lens_to_gltf(side_sign, ox_l, oy_l, 0.0)
+        p_lug_out = p_lug_in + Vector((side_sign * 0.0090, 0.0004, -0.0042))
+        bm_add_tube(bm_sp, [(p_lug_in.x, p_lug_in.y, p_lug_in.z), (p_lug_out.x, p_lug_out.y, p_lug_out.z)], radius=0.0024, radial_segs=10)
+        temple_pts = [
+            (p_lug_out.x, p_lug_out.y, p_lug_out.z),
+            (side_sign * 0.132, p_lug_out.y + 0.002, p_lug_out.z - 0.026),
+            (side_sign * 0.144, p_lug_out.y + 0.004, p_lug_out.z - 0.066),
+            (side_sign * 0.148, p_lug_out.y + 0.003, p_lug_out.z - 0.106),
+        ]
+        bm_add_tube(bm_sp, temple_pts, radius=0.0017, radial_segs=10)
+
+        # Delicate curved nose-pad arm + compact oval pad resting naturally on wooden nose bridge flank
+        ang_pad = math.radians(166.0) if side_sign > 0 else math.radians(14.0)
+        px_l, py_l = _buffett_lens_local(side_sign, ang_pad)
+        p_pad_root = _lens_to_gltf(side_sign, px_l, py_l, -0.001)
+        p_pad_mid = Vector((side_sign * 0.023, p_pad_root.y - 0.003, p_pad_root.z - 0.007))
+        p_pad_tip = Vector((side_sign * 0.0175, p_pad_root.y - 0.008, p_pad_root.z - 0.011))
+        bm_add_tube(bm_sp, [(p_pad_root.x, p_pad_root.y, p_pad_root.z), (p_pad_mid.x, p_pad_mid.y, p_pad_mid.z), (p_pad_tip.x, p_pad_tip.y, p_pad_tip.z)], radius=0.00105, radial_segs=8)
+        bm_add_sphere(bm_sp, 0.0040, segs=12, rings=8, pos=(p_pad_tip.x, p_pad_tip.y, p_pad_tip.z), rot=(0.0, side_sign * 0.35, 0.0), scale=(0.45, 1.35, 0.85))
+
+    # Classic Buffett Double-Bridge Bars:
+    # (1) Upper thin straight-arched brow bar spanning inner-top shoulders of both rims
+    p_top_l = _lens_to_gltf(-1.0, *_buffett_lens_local(-1.0, math.radians(52.0)), 0.0)
+    p_top_r = _lens_to_gltf( 1.0, *_buffett_lens_local( 1.0, math.radians(128.0)), 0.0)
+    brow_bar_pts = []
+    for k in range(17):
+        t = k / 16.0
+        s_arc = math.sin(t * math.pi)
+        bx = p_top_l.x + (p_top_r.x - p_top_l.x) * t
+        by = p_top_l.y + 0.0018 * s_arc
+        bz = p_top_l.z + 0.0075 * s_arc
+        brow_bar_pts.append((bx, by, bz))
+    bm_add_tube(bm_sp, brow_bar_pts, radius=0.00165, radial_segs=10)
+
+    # (2) Lower arched saddle nose bridge resting gracefully across the carved wooden nose bridge
+    p_br_l = _lens_to_gltf(-1.0, *_buffett_lens_local(-1.0, math.radians(18.0)), 0.0)
+    p_br_r = _lens_to_gltf( 1.0, *_buffett_lens_local( 1.0, math.radians(162.0)), 0.0)
+    nose_bridge_pts = []
+    for k in range(17):
+        t = k / 16.0
+        s_arc = math.sin(t * math.pi)
+        bx = p_br_l.x + (p_br_r.x - p_br_l.x) * t
+        by = p_br_l.y + 0.0068 * s_arc
+        bz = p_br_l.z + 0.0092 * s_arc
+        nose_bridge_pts.append((bx, by, bz))
+    bm_add_tube(bm_sp, nose_bridge_pts, radius=0.00185, radial_segs=10)
 
     finalize_bm(bm_sp, "spectacles_mesh", mat=mat_gold_wire, parent=hat_root, uv_scale=8.0, smooth=True)
     finalize_bm(bm_ln, "spectacles_lenses", mat=mat_lens, parent=hat_root, smooth=True)

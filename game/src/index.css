@@ -447,16 +447,16 @@
 @keyframes panelFadeIn {
   0% {
     opacity: 0;
-    transform: translateY(8px) scale(0.975);
+    transform: translateY(10px) scale(0.97) translateZ(0);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0) scale(1) translateZ(0);
   }
 }
 
 .animate-panel-fade-in {
-  animation: panelFadeIn 200ms var(--ease-ekon-out) forwards;
+  animation: panelFadeIn 320ms var(--ease-ekon-smooth) both;
 }
 
 /* Crisp 0.15s (150ms) Card-to-Card Crossfade & Warm-Bronze Reveal */
@@ -894,6 +894,297 @@
 }
 .animate-page-enter {animation:ekonPageEnter 300ms var(--ease-ekon-smooth) both}
 .ekon-page-leaving {opacity:0; transition:opacity 145ms ease-in; pointer-events:none}
+
+/* ============================================================================
+ * T15-下 Wave 1 — Spatial Multi-View Transition Keyframes & Archive Drawer Motion
+ * GPU-composited ONLY (transform & opacity); 320-420ms; cubic-bezier(0.22, 1, 0.36, 1)
+ * ========================================================================== */
+
+.ekon-tx-lock {
+  pointer-events: none !important;
+  will-change: transform, opacity;
+}
+
+/* 1. start -> home: cover seal recedes cleanly; home 2-column staggered 60ms rise */
+@keyframes ekonTxStartLeave {
+  0% {
+    opacity: 1;
+    transform: scale(1) translateY(0) translateZ(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.955) translateY(-10px) translateZ(0);
+  }
+}
+
+@keyframes ekonTxHomeFromStart {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.988) translateZ(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) translateZ(0);
+  }
+}
+
+@keyframes ekonTxColumnRise {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) translateZ(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) translateZ(0);
+  }
+}
+
+.ekon-tx-start-leave {
+  animation: ekonTxStartLeave 320ms var(--ease-ekon-smooth) forwards;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.ekon-tx-start-leave .entry-seal {
+  transform: scale(0.91) translateZ(0);
+  opacity: 0;
+  transition:
+    transform 300ms var(--ease-ekon-smooth),
+    opacity 260ms ease-out;
+}
+
+.ekon-tx-home-from-start {
+  animation: ekonTxHomeFromStart 360ms var(--ease-ekon-smooth) both;
+  will-change: transform, opacity;
+}
+
+.ekon-tx-home-from-start .ekon-home-col-left {
+  animation: ekonTxColumnRise 360ms var(--ease-ekon-smooth) 30ms both;
+}
+
+.ekon-tx-home-from-start .ekon-home-col-right {
+  animation: ekonTxColumnRise 380ms var(--ease-ekon-smooth) 90ms both;
+}
+
+/* 2. home <-> country_select: horizontal dossier push-slide + 0.985 depth scale (zero black cut) */
+@keyframes ekonTxDossierLeaveForward {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1) translateZ(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-44px) scale(0.985) translateZ(0);
+  }
+}
+
+@keyframes ekonTxDossierEnterForward {
+  0% {
+    opacity: 0;
+    transform: translateX(48px) scale(0.985) translateZ(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1) translateZ(0);
+  }
+}
+
+@keyframes ekonTxDossierLeaveBack {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1) translateZ(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(44px) scale(0.985) translateZ(0);
+  }
+}
+
+@keyframes ekonTxDossierEnterBack {
+  0% {
+    opacity: 0;
+    transform: translateX(-48px) scale(0.985) translateZ(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1) translateZ(0);
+  }
+}
+
+.ekon-tx-dossier-leave-forward {
+  animation: ekonTxDossierLeaveForward 340ms var(--ease-ekon-smooth) forwards;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.ekon-tx-dossier-enter-forward {
+  animation: ekonTxDossierEnterForward 380ms var(--ease-ekon-smooth) both;
+  will-change: transform, opacity;
+}
+
+.ekon-tx-dossier-leave-back {
+  animation: ekonTxDossierLeaveBack 340ms var(--ease-ekon-smooth) forwards;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.ekon-tx-dossier-enter-back {
+  animation: ekonTxDossierEnterBack 380ms var(--ease-ekon-smooth) both;
+  will-change: transform, opacity;
+}
+
+/* 3. home / country_select -> battle / training: poised settle-shrink into dark-green cover (zero white flash) */
+@keyframes ekonTxToTableLeave {
+  0% {
+    opacity: 1;
+    transform: scale(1) translateZ(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.972) translateZ(0);
+  }
+}
+
+@keyframes ekonTxToTableEnter {
+  0% {
+    opacity: 0;
+    transform: scale(1.018) translateZ(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateZ(0);
+  }
+}
+
+.ekon-tx-to-table-leave {
+  animation: ekonTxToTableLeave 340ms var(--ease-ekon-smooth) forwards;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.ekon-tx-to-table-enter {
+  animation: ekonTxToTableEnter 400ms var(--ease-ekon-smooth) both;
+  will-change: transform, opacity;
+}
+
+/* 4. battle / training -> home (or country_select): gentle depth pull-back revealing home directory */
+@keyframes ekonTxFromTableLeave {
+  0% {
+    opacity: 1;
+    transform: scale(1) translateZ(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.022) translateZ(0);
+  }
+}
+
+@keyframes ekonTxFromTableEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.976) translateY(8px) translateZ(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0) translateZ(0);
+  }
+}
+
+.ekon-tx-from-table-leave {
+  animation: ekonTxFromTableLeave 320ms var(--ease-ekon-smooth) forwards;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.ekon-tx-from-table-enter {
+  animation: ekonTxFromTableEnter 400ms var(--ease-ekon-smooth) both;
+  will-change: transform, opacity;
+}
+
+.ekon-tx-from-table-enter .ekon-home-col-left {
+  animation: ekonTxColumnRise 360ms var(--ease-ekon-smooth) 20ms both;
+}
+
+.ekon-tx-from-table-enter .ekon-home-col-right {
+  animation: ekonTxColumnRise 380ms var(--ease-ekon-smooth) 80ms both;
+}
+
+/* Transition Veil Helpers for Wave 2 App.tsx Orchestration */
+.ekon-veil-none {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.ekon-veil-to-table {
+  background-color: #0b1616;
+  transition: opacity 280ms var(--ease-ekon-smooth);
+}
+
+.ekon-veil-active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 5. Unified Archive-Drawer Modal Micro-Motion (0.97 -> 1.0, GPU transform + opacity only) */
+@keyframes ekonDrawerBackdropEnter {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes ekonDrawerBackdropExit {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes ekonDrawerEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97) translateZ(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) translateZ(0);
+  }
+}
+
+@keyframes ekonDrawerExit {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1) translateZ(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97) translateZ(0);
+  }
+}
+
+.ekon-drawer-backdrop-enter {
+  animation: ekonDrawerBackdropEnter 240ms var(--ease-ekon-smooth) both;
+}
+
+.ekon-drawer-backdrop-exit {
+  animation: ekonDrawerBackdropExit 190ms ease-in forwards;
+  pointer-events: none;
+}
+
+.ekon-drawer-enter {
+  animation: ekonDrawerEnter 320ms var(--ease-ekon-smooth) both;
+  will-change: transform, opacity;
+}
+
+.ekon-drawer-exit {
+  animation: ekonDrawerExit 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
 .ekon-cover {
   color:#ede6d6;
   background:radial-gradient(ellipse at 50% 42%, #193334, #0b1718 68%, #081113);
@@ -928,12 +1219,12 @@
 .briefing-action .ekon-access {margin-top:0}
 .deck-loading {width:16px;height:16px; border-radius:50%;border:2px solid;border-top-color:transparent;animation:spin 1s linear infinite}
 [data-testid="home-mode-buttons"] button {transition-duration:.24s}
-[data-testid="howto-modal"],[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"] {
-  animation:ekonPageEnter .25s ease-out both;
+[data-testid="chart-zoom-modal"],[data-testid="settings-modal"] {
+  animation:ekonDrawerBackdropEnter 240ms var(--ease-ekon-smooth) both;
 }
-[data-reduced-motion="true"] :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,.entry-seal,[data-testid="howto-modal"],[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],[data-testid="page-transition-veil"]) {animation:none!important; transition:none!important}
+[data-reduced-motion="true"] :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,.entry-seal,[data-testid="howto-modal"],[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],[data-testid="page-transition-veil"],.ekon-tx-start-leave,.ekon-tx-start-leave .entry-seal,.ekon-tx-home-from-start,.ekon-tx-home-from-start .ekon-home-col-left,.ekon-tx-home-from-start .ekon-home-col-right,.ekon-tx-dossier-leave-forward,.ekon-tx-dossier-enter-forward,.ekon-tx-dossier-leave-back,.ekon-tx-dossier-enter-back,.ekon-tx-to-table-leave,.ekon-tx-to-table-enter,.ekon-tx-from-table-leave,.ekon-tx-from-table-enter,.ekon-tx-from-table-enter .ekon-home-col-left,.ekon-tx-from-table-enter .ekon-home-col-right,.ekon-veil-to-table,.ekon-drawer-backdrop-enter,.ekon-drawer-backdrop-exit,.ekon-drawer-enter,.ekon-drawer-exit,.animate-panel-fade-in) {animation:none!important; transition:none!important}
 @media (prefers-reduced-motion:reduce) {
-  :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,.entry-seal,[data-testid="howto-modal"],[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],[data-testid="page-transition-veil"]) {animation:none!important; transition:none!important}
+  :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,.entry-seal,[data-testid="howto-modal"],[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],[data-testid="page-transition-veil"],.ekon-tx-start-leave,.ekon-tx-start-leave .entry-seal,.ekon-tx-home-from-start,.ekon-tx-home-from-start .ekon-home-col-left,.ekon-tx-home-from-start .ekon-home-col-right,.ekon-tx-dossier-leave-forward,.ekon-tx-dossier-enter-forward,.ekon-tx-dossier-leave-back,.ekon-tx-dossier-enter-back,.ekon-tx-to-table-leave,.ekon-tx-to-table-enter,.ekon-tx-from-table-leave,.ekon-tx-from-table-enter,.ekon-tx-from-table-enter .ekon-home-col-left,.ekon-tx-from-table-enter .ekon-home-col-right,.ekon-veil-to-table,.ekon-drawer-backdrop-enter,.ekon-drawer-backdrop-exit,.ekon-drawer-enter,.ekon-drawer-exit,.animate-panel-fade-in) {animation:none!important; transition:none!important}
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1079,18 +1370,11 @@
 
 @media (max-height: 660px) {
   :root { --ekon-pair-card-h:min(69vh,412px); --ekon-pair-top:50vh; --ekon-tabletop-inspect-top:50vh; }
-  [data-testid="exhibit-home"] {padding:12px 30px;overflow-y:auto}
-  [data-testid="exhibit-home"] main {gap:16px}
-  [data-testid="ekon-masthead"] {font-size:30vh!important}
-  [data-testid="home-mode-buttons"] button {padding:16px}
-  [data-testid="country-select-view"] {padding:10px 22px}
-  [data-testid="country-select-view"] main {min-height:0;flex-shrink:0}
-  [data-testid="super-event-panel"] {min-height:160px}
-  [data-testid="country-list"] {position:sticky;top:0;align-self:start}
-  [data-testid="country-list"] button {min-height:126px}
+  [data-testid="exhibit-home"] {overflow-y:auto}
+  [data-testid="country-select-view"] {overflow-y:auto}
   [data-testid="tutorial-overlay"] {max-width:670px}
   :is(.ekon-btn,.ekon-btn-subtle,[data-testid="tutorial-overlay"] button) {min-height:38px;font-size:16px}
-  :is([data-testid="tutorial-overlay"],[data-testid="exhibit-home"],[data-testid="hud-boss-bar"],[data-testid="hud-vital-tags"]) :is(.text-xs,.text-sm) {font-size:16px}
+  :is([data-testid="tutorial-overlay"],[data-testid="hud-boss-bar"],[data-testid="hud-vital-tags"]) :is(.text-xs,.text-sm) {font-size:16px}
   .card-library .library-copy p,.card-library .library-index button,.training-tip {font-size:17px}
 }
 

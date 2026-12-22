@@ -1210,8 +1210,8 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     cost: {},
     tags: ['inflation', 'taunt'],
     targetMode: 'none',
-    artKey: 'enemy_hyperinflation',
-    artPath: './assets/art/art_enemy_hyperinflation.webp',
+    artKey: 'em_wage_price_spiral',
+    artPath: './assets/art/art_em_wage_price_spiral.webp',
     ...makeSummary(
       [
         '在场时我方无法直接降 P；回合末 CT -9',

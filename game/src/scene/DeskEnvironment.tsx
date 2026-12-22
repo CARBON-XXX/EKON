@@ -1253,13 +1253,13 @@ export const DeskEnvironment: React.FC<DeskEnvironmentProps> = ({
         obj.castShadow = false;
         obj.receiveShadow = true;
         const mat = (obj.material as THREE.MeshStandardMaterial).clone();
-        mat.color.set('#4E4036');
-        mat.roughness = 0.92;
+        mat.color.set('#5E4E42');
+        mat.roughness = 0.94;
         mat.roughnessMap = null;
         mat.metalness = 0.01;
-        mat.envMapIntensity = 0.06;
-        mat.emissive.set('#3A2D23');
-        mat.emissiveIntensity = 0.07;
+        mat.envMapIntensity = 0.05;
+        mat.emissive.set('#473A30');
+        mat.emissiveIntensity = 0.11;
         if (mat instanceof THREE.MeshPhysicalMaterial) {
           mat.clearcoat = 0;
           mat.clearcoatRoughness = 1;
@@ -1280,6 +1280,12 @@ export const DeskEnvironment: React.FC<DeskEnvironmentProps> = ({
             mat.emissiveIntensity = 0.08;
             mat.roughness = Math.max(mat.roughness, 0.84);
             mat.envMapIntensity = 0.10;
+          } else if (obj.name === 'office_bookshelves_wood') {
+            mat.color.multiplyScalar(0.41);
+            mat.emissive.set('#46382E');
+            mat.emissiveIntensity = 0.11;
+            mat.roughness = Math.max(mat.roughness, 0.93);
+            mat.envMapIntensity = 0.06;
           } else {
             mat.color.multiplyScalar(0.34);
             mat.emissive.set('#3D2B1F');
