@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { LanguageMode } from '../engine/types';
 import type { AudioMode } from '../audio/AudioDirector';
+import { coverHasCome } from '../net/delivery';
 import pictures from '../data/sitePictures.json';
 import { filmGrain } from './filmGrain';
 import './battleHud.css';
@@ -43,8 +44,18 @@ export const Cutout: React.FC<{ name: PictureName; className?: string; alt?: str
 );
 
 /** The whole picture: 2.4 : 1, so there is something to see at the sides of any window */
-export const Scene: React.FC<{ name: string; className?: string }> = ({ name, className = '' }) => (
-  <img className={`site-piece site-scene ${className}`} style={at([-120, -50, 240, 100])} src={url(name)} alt="" draggable={false} decoding="async" />
+export const Scene: React.FC<{ name: string; className?: string; onHere?: () => void }> = ({ name, className = '', onHere }) => (
+  <img
+    className={`site-piece site-scene ${className}`}
+    style={at([-120, -50, 240, 100])}
+    src={url(name)}
+    alt=""
+    draggable={false}
+    decoding="async"
+    onLoad={onHere}
+    onError={onHere}
+    {...{ fetchpriority: 'high' }}
+  />
 );
 
 /** Film grain over whatever the pages show, below their dialogs. `fine` where there is something to read. */
@@ -61,15 +72,29 @@ export interface SiteBackdropProps {
   className: string;
 }
 
-/** The room behind the cover and the main menu. One element for both, so the light goes on without a cut. */
-export const SiteBackdrop: React.FC<SiteBackdropProps> = ({ lit, striking, className }) => (
-  <div className={`site site-page site-room ${className}`} aria-hidden="true">
-    <div className="site-stage">
-      <Scene name="room_dark" />
-      <Scene name="room_lit" className={`site-lit ${striking ? 'site-strike' : ''} ${lit ? '' : 'site-off'}`} />
+let litRoomIsHere = false;
+
+/**
+ * The room behind the cover and the main menu. One element for both, so the light goes on without a cut. It stays dark until
+ * all of the lit picture is here: over a slow line half of it would light up before the rest.
+ */
+export const SiteBackdrop: React.FC<SiteBackdropProps> = ({ lit, striking, className }) => {
+  const [here, setHere] = useState<'no' | 'yes' | 'late'>(litRoomIsHere ? 'yes' : 'no');
+  const on = lit && here !== 'no';
+  const arrive = () => {
+    litRoomIsHere = true;
+    coverHasCome();
+    setHere((was) => (was === 'no' && lit ? 'late' : was === 'no' ? 'yes' : was));
+  };
+  return (
+    <div className={`site site-page site-room ${className}`} aria-hidden="true">
+      <div className="site-stage">
+        <Scene name="room_dark" />
+        <Scene name="room_lit" onHere={arrive} className={`site-lit ${on && (striking || here === 'late') ? 'site-strike' : ''} ${on ? '' : 'site-off'}`} />
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export interface SiteToolsProps {
   /** Start of the test ids */

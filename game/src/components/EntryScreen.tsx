@@ -1,16 +1,41 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { audioDirector } from '../audio/AudioDirector';
 import type { LanguageMode } from '../engine/types';
+import { coverIsHere } from '../net/delivery';
 import './battleHud.css';
 import './site.css';
 
+/** So long the lamp waits for the picture of the lit room, if somebody clicks before a slow line has brought it */
+const LIT_ROOM_MS = 2500;
+
 /** The room in the dark (SiteBackdrop). One click anywhere, and somebody throws the switch. */
 export function EntryScreen({ onEnter }: { onEnter: () => void }) {
-  useEffect(() => audioDirector.fetchHouseLights(), []);
+  const [thrown, setThrown] = useState(false);
+  const enter = useRef(onEnter);
+  enter.current = onEnter;
+  useEffect(() => void coverIsHere.then(() => audioDirector.fetchHouseLights()), []);
+
+  const throwSwitch = () => {
+    if (thrown) return;
+    setThrown(true);
+    // Sound has to be asked for in the click itself
+    audioDirector.unlock();
+    const longEnough = new Promise<void>((resolve) => window.setTimeout(resolve, LIT_ROOM_MS));
+    void Promise.race([coverIsHere, longEnough]).then(() => enter.current());
+  };
+
   return (
     <main className="site" data-testid="entry-screen">
       <h1 className="hud-sr">EKON 国家经济动力学 Economic Kinetics of Nations</h1>
-      <button autoFocus type="button" onClick={onEnter} data-testid="enter-game" data-sound="off" className="cover-enter">
+      <button
+        autoFocus
+        type="button"
+        onClick={throwSwitch}
+        data-testid="enter-game"
+        data-sound="off"
+        data-thrown={thrown || undefined}
+        className="cover-enter"
+      >
         <span>
           <b>点击进入</b>
           <em>Enter</em>

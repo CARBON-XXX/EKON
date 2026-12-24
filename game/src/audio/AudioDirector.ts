@@ -1,6 +1,6 @@
 import type { CardId, StatKey } from '../engine/types';
 import type { CardFlightStyle } from '../sequencer/types';
-import { lineIsFree, tableIsHere } from '../net/delivery';
+import { coverIsHere, lineIsFree, tableIsHere } from '../net/delivery';
 import {
   BgmEngine,
   LOOP_PAD_SEC,
@@ -97,8 +97,6 @@ const filesOf = (name: AudioSfxKey): string[] => {
 const MENU_CUES: AudioSfxKey[] = [
   'switch', 'switch_touch', 'relay', 'tube_on', 'boom', 'card_touch', 'lever_slam', 'paper_lift', 'paper_land', 'card_riffle', 'type_key', 'locked', 'dealer_tick', 'dealer_shot',
 ];
-/** So many of them go before the pictures of the menus, the others after */
-const AT_ONCE_CUES = 2;
 /** The first thing anybody hears: the lamp over the table */
 const HOUSE_LIGHTS: AudioSfxKey[] = ['relay', 'tube_on', 'boom'];
 /** Later than this after the light, its sound would only be odd */
@@ -521,7 +519,7 @@ export class AudioDirector {
       const echo = ctx.createConvolver();
       echo.normalize = false;
       echo.connect(gain(ECHO_RETURN, effects));
-      void this.fetchBuffer(`${FX}room.flac`, ctx).then((ir) => {
+      void coverIsHere.then(() => this.fetchBuffer(`${FX}room.flac`, ctx)).then((ir) => {
         if (ir) echo.buffer = ir;
       });
 
@@ -584,8 +582,7 @@ export class AudioDirector {
     };
     if (!this.warmed) {
       this.warmed = true;
-      fetchAll(MENU_CUES.slice(0, AT_ONCE_CUES), 2);
-      fetchAll(MENU_CUES.slice(AT_ONCE_CUES), 3, 'low');
+      void coverIsHere.then(() => fetchAll(MENU_CUES, 3, 'low'));
     }
     if (this.sceneMode === 'battle') void lineIsFree().then(() => fetchAll(Object.keys(CUES) as AudioSfxKey[], 3, 'low'));
   }
@@ -1112,7 +1109,7 @@ export class AudioDirector {
     };
     if (HOUSE_LIGHTS.every((name) => this.buffers.has(name))) return strike();
     const asked = nowMs();
-    void Promise.all(HOUSE_LIGHTS.map((name) => this.load(name))).then(() => {
+    void coverIsHere.then(() => Promise.all(HOUSE_LIGHTS.map((name) => this.load(name)))).then(() => {
       if (nowMs() - asked < HOUSE_LIGHTS_LATE_MS) strike();
     });
   }
@@ -1120,7 +1117,8 @@ export class AudioDirector {
   /** On the cover nothing may sound yet, but what comes with the first click can be here already */
   public fetchHouseLights(): void {
     if (this.mode === 'MUTE' || typeof fetch !== 'function') return;
-    for (const url of HOUSE_LIGHTS.flatMap(filesOf)) {
+    const asked = (name: AudioSfxKey) => this.buffers.has(name) || this.loading.has(name);
+    for (const url of HOUSE_LIGHTS.filter((name) => !asked(name)).flatMap(filesOf)) {
       if (!this.early.has(url)) this.early.set(url, fetch(url).then((res) => (res.ok ? res.arrayBuffer() : null)).catch(() => null));
     }
   }

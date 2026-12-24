@@ -51,7 +51,7 @@ import { PauseMenu } from './components/PauseMenu';
 import { TelegramReader } from './components/TelegramReader';
 import { TypedCaption } from './components/TypedCaption';
 import { fetchHeldPictures } from './components/Held';
-import { fetchFilm } from './net/delivery';
+import { coverIsHere, fetchFilm } from './net/delivery';
 import { settlingLoses } from './components/settlingLoses';
 import { CAPITAL, getFilmScript, type FilmAct } from './data/openingFilm';
 import { getHandSlotPose } from './scene/spatialAnchors';
@@ -397,21 +397,20 @@ export const App: React.FC = () => {
     if (view === 'country_select') setDeskLaid(true);
     else if (view !== 'home') setDeskLaid(false);
     else if (viewTransition.phase === 'idle') {
-      const later = window.setTimeout(() => setDeskLaid(true), 150);
-      return () => window.clearTimeout(later);
+      let gone = false;
+      const later = window.setTimeout(() => void coverIsHere.then(() => gone || setDeskLaid(true)), 150);
+      return () => {
+        gone = true;
+        window.clearTimeout(later);
+      };
     }
   }, [view, viewTransition.phase]);
 
-  // Fetched from the cover on, in this order, so that a slow line has something to show at every step: the pages outside a
-  // match, then the table, the film, and whatever can wait for them (net/delivery.ts)
+  // Fetched from the cover on, in this order, so that a slow line has something to show at every step: the cover itself, the
+  // pages outside a match, then the table, the film, and whatever can wait for them (net/delivery.ts)
   useEffect(() => {
-    const begin = () => {
-      void fetchHeldPictures().then(() => loadDesk().catch(() => {}));
-      if (!detectReducedMotion()) void fetchFilm();
-    };
-    if (document.readyState === 'complete') begin();
-    else window.addEventListener('load', begin, { once: true });
-    return () => window.removeEventListener('load', begin);
+    void fetchHeldPictures().then(() => loadDesk().catch(() => {}));
+    if (!detectReducedMotion()) void fetchFilm();
   }, []);
 
   const navigateToView = useCallback(

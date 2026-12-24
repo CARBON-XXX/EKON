@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useId, useLayoutEffect, us
 import { audioDirector } from '../audio/AudioDirector';
 import plan from '../data/heldPictures.json';
 import pictures from '../data/sitePictures.json';
-import { goesAhead, lineIsFree } from '../net/delivery';
+import { coverIsHere, goesAhead, lineIsFree } from '../net/delivery';
 import { filmGrain } from './filmGrain';
 import { at, type Box } from './SiteBackdrop';
 import './battleHud.css';
@@ -424,14 +424,16 @@ export const Hung: React.FC<React.PropsWithChildren<{ of: 'page' | 'slip'; body?
 const kept: HTMLImageElement[] = [];
 
 const get = (files: string[]): Promise<void>[] =>
-  files.map((file) => {
-    const image = new Image();
-    kept.push(image);
-    return new Promise<void>((there) => {
-      image.onload = image.onerror = () => there();
-      image.src = `./assets/site/${file}`;
-    });
-  });
+  files.map((file) =>
+    coverIsHere.then(() => {
+      const image = new Image();
+      kept.push(image);
+      return new Promise<void>((there) => {
+        image.onload = image.onerror = () => there();
+        image.src = `./assets/site/${file}`;
+      });
+    }),
+  );
 const filesOf = (name: string): string[] => {
   const { prints, states } = PHOTOGRAPHS[name];
   return [

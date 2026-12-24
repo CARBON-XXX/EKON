@@ -120,6 +120,13 @@ export function deliver(url: string, load: Load = 'table', signal?: AbortSignal)
   return parcel.file;
 }
 
+let show!: () => void;
+/** The room behind the cover can be lit: nothing else the menus need may hold that up */
+export const coverIsHere = new Promise<void>((resolve) => {
+  show = resolve;
+});
+export const coverHasCome = (): void => show();
+
 let settle!: () => void;
 /** Nothing for the table is on its way any more: it is here, or it will not come */
 export const tableIsHere = new Promise<void>((resolve) => {
