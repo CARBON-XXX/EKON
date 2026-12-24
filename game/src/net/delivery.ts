@@ -15,6 +15,9 @@ const FILM_BYTES_PER_SEC = 350_000;
 export type Load = 'table' | 'film';
 /** What a file counts for until the server has said how long it is */
 const USUAL_BYTES: Record<Load, number> = { table: 160_000, film: 10_700_000 };
+/** The code that draws the table, and all files of the table, until it has asked for them */
+const CODE_BYTES = 550_000;
+const TABLE_BYTES = 6_000_000;
 
 interface Parcel {
   file: Promise<Blob>;
@@ -23,6 +26,9 @@ interface Parcel {
 }
 
 const loads: Record<Load, Map<string, Parcel>> = { table: new Map(), film: new Map() };
+/** What the browser fetches by itself before the table's turn comes; it is only known to be here or not */
+const earlier = { got: 0, size: 0 };
+let ordered = false;
 const queue: Array<() => void> = [];
 const watchers = new Set<() => void>();
 
@@ -120,8 +126,17 @@ export const tableIsHere = new Promise<void>((resolve) => {
   settle = resolve;
 });
 
+/** Something that goes ahead of the table, and about how much it is: whoever waits for the table waits for it too */
+export function goesAhead(here: Promise<unknown>, about: number): void {
+  earlier.size += about;
+  void here.then(() => {
+    earlier.got += about;
+  });
+}
+
 /** The scene has asked for all it needs */
 export function tableIsOrdered(): void {
+  ordered = true;
   void Promise.allSettled([...loads.table.values()].map((parcel) => parcel.file)).then(settle);
 }
 
@@ -159,6 +174,10 @@ export function shareOf(load: Load): number {
   for (const parcel of loads[load].values()) {
     got += parcel.got;
     all += parcel.size || Math.max(USUAL_BYTES[load], parcel.got);
+  }
+  if (load === 'table') {
+    got += earlier.got + (ordered ? CODE_BYTES : 0);
+    all += earlier.size + CODE_BYTES + (ordered ? 0 : TABLE_BYTES);
   }
   return all > 0 ? got / all : 0;
 }

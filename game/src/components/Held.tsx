@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useId, useLayoutEffect, us
 import { audioDirector } from '../audio/AudioDirector';
 import plan from '../data/heldPictures.json';
 import pictures from '../data/sitePictures.json';
-import { lineIsFree } from '../net/delivery';
+import { goesAhead, lineIsFree } from '../net/delivery';
 import { filmGrain } from './filmGrain';
 import { at, type Box } from './SiteBackdrop';
 import './battleHud.css';
@@ -423,17 +423,15 @@ export const Hung: React.FC<React.PropsWithChildren<{ of: 'page' | 'slip'; body?
 
 const kept: HTMLImageElement[] = [];
 
-const get = (files: string[]): Promise<unknown> =>
-  Promise.all(
-    files.map((file) => {
-      const image = new Image();
-      kept.push(image);
-      return new Promise<void>((there) => {
-        image.onload = image.onerror = () => there();
-        image.src = `./assets/site/${file}`;
-      });
-    }),
-  );
+const get = (files: string[]): Promise<void>[] =>
+  files.map((file) => {
+    const image = new Image();
+    kept.push(image);
+    return new Promise<void>((there) => {
+      image.onload = image.onerror = () => there();
+      image.src = `./assets/site/${file}`;
+    });
+  });
 const filesOf = (name: string): string[] => {
   const { prints, states } = PHOTOGRAPHS[name];
   return [
@@ -443,6 +441,8 @@ const filesOf = (name: string): string[] => {
   ];
 };
 
+/** What one of them weighs on the average */
+const PICTURE_BYTES = 49_000;
 let pages: Promise<unknown> | null = null;
 
 /**
@@ -453,7 +453,9 @@ let pages: Promise<unknown> | null = null;
 export function fetchHeldPictures(): Promise<unknown> {
   if (pages) return pages;
   const rooms = Object.keys(pictures).map((name) => `${name}.webp`);
-  pages = get([...rooms, 'ink_edge.webp', 'ink_take.webp', ...filesOf('file')]);
+  const first = get([...rooms, ...(PRESSES ? ['ink_edge.webp', 'ink_take.webp'] : []), ...filesOf('file')]);
+  for (const picture of first) goesAhead(picture, PICTURE_BYTES);
+  pages = Promise.all(first);
   void pages.then(() => get(filesOf('wire')));
   void lineIsFree().then(() => get(Object.keys(PHOTOGRAPHS).filter((name) => name !== 'file' && name !== 'wire').flatMap(filesOf)));
   return pages;

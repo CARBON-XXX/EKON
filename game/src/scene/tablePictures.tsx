@@ -47,8 +47,10 @@ async function hang(gl: THREE.WebGLRenderer, texture: THREE.Texture, url: string
     return;
   }
   const picture = new Image();
-  picture.src = url;
+  const file = URL.createObjectURL(await deliver(url));
+  picture.src = file;
   await picture.decode();
+  URL.revokeObjectURL(file);
   texture.image = picture;
   texture.flipY = upright;
   texture.needsUpdate = true;

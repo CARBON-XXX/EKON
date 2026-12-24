@@ -1,6 +1,6 @@
 import type { CardId, StatKey } from '../engine/types';
 import type { CardFlightStyle } from '../sequencer/types';
-import { lineIsFree } from '../net/delivery';
+import { lineIsFree, tableIsHere } from '../net/delivery';
 import {
   BgmEngine,
   LOOP_PAD_SEC,
@@ -93,10 +93,12 @@ const filesOf = (name: AudioSfxKey): string[] => {
   return takes === 1 ? [`${FX}${name}.flac`] : Array.from({ length: takes }, (_, i) => `${FX}${name}_${i + 1}.flac`);
 };
 
-/** What the menus need; the rest is fetched when a match begins */
+/** What the menus need, the most wanted first; the rest is fetched when a match begins */
 const MENU_CUES: AudioSfxKey[] = [
-  'switch', 'switch_touch', 'relay', 'tube_on', 'boom', 'card_touch', 'card_riffle', 'dealer_tick', 'dealer_shot', 'paper_lift', 'paper_land', 'lever_slam', 'locked', 'type_key',
+  'switch', 'switch_touch', 'relay', 'tube_on', 'boom', 'card_touch', 'lever_slam', 'paper_lift', 'paper_land', 'card_riffle', 'type_key', 'locked', 'dealer_tick', 'dealer_shot',
 ];
+/** So many of them go before the pictures of the menus, the others after */
+const AT_ONCE_CUES = 2;
 /** The first thing anybody hears: the lamp over the table */
 const HOUSE_LIGHTS: AudioSfxKey[] = ['relay', 'tube_on', 'boom'];
 /** Later than this after the light, its sound would only be odd */
@@ -571,7 +573,7 @@ export class AudioDirector {
     return request;
   }
 
-  /** The menus' sounds at once, the table's when nobody waits for anything else; a few at a time, so they never hold up what is to be seen */
+  /** The menus' sounds now, the table's when nobody waits for anything else; a few at a time, so they never hold up what is to be seen */
   private warm(): void {
     const fetchAll = (names: AudioSfxKey[], atOnce: number, priority?: 'low') => {
       const rest = names.filter((name) => !this.buffers.has(name));
@@ -582,7 +584,8 @@ export class AudioDirector {
     };
     if (!this.warmed) {
       this.warmed = true;
-      fetchAll(MENU_CUES, 4);
+      fetchAll(MENU_CUES.slice(0, AT_ONCE_CUES), 2);
+      fetchAll(MENU_CUES.slice(AT_ONCE_CUES), 3, 'low');
     }
     if (this.sceneMode === 'battle') void lineIsFree().then(() => fetchAll(Object.keys(CUES) as AudioSfxKey[], 3, 'low'));
   }
@@ -594,6 +597,7 @@ export class AudioDirector {
     if (!ctx || !roomTone || this.roomToneSource) return;
     const source = ctx.createBufferSource();
     this.roomToneSource = source;
+    await tableIsHere;
     const buffer = await this.fetchBuffer(ROOM_TONE_URL, ctx, 'low');
     if (!buffer || this.roomToneSource !== source) {
       if (this.roomToneSource === source) this.roomToneSource = null;
