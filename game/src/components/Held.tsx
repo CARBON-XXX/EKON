@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { audioDirector } from '../audio/AudioDirector';
 import plan from '../data/heldPictures.json';
+import pictures from '../data/sitePictures.json';
+import { lineIsFree } from '../net/delivery';
 import { filmGrain } from './filmGrain';
 import { at, type Box } from './SiteBackdrop';
 import './battleHud.css';
@@ -421,13 +423,17 @@ export const Hung: React.FC<React.PropsWithChildren<{ of: 'page' | 'slip'; body?
 
 const kept: HTMLImageElement[] = [];
 
-const get = (files: string[]) => {
-  for (const file of files) {
-    const image = new Image();
-    image.src = `./assets/site/${file}`;
-    kept.push(image);
-  }
-};
+const get = (files: string[]): Promise<unknown> =>
+  Promise.all(
+    files.map((file) => {
+      const image = new Image();
+      kept.push(image);
+      return new Promise<void>((there) => {
+        image.onload = image.onerror = () => there();
+        image.src = `./assets/site/${file}`;
+      });
+    }),
+  );
 const filesOf = (name: string): string[] => {
   const { prints, states } = PHOTOGRAPHS[name];
   return [
@@ -437,14 +443,18 @@ const filesOf = (name: string): string[] => {
   ];
 };
 
+let pages: Promise<unknown> | null = null;
+
 /**
- * There before the first of them is put down: the case files at once, for they are behind the first click of the main menu, and the
- * others when there is time. What a filter uses has to stay in memory, or the words would be late.
+ * There before the first of them is put down: what the pages outside a match show, for the case files are behind the first
+ * click of the main menu; then the telegram the opening ends with; the others when nobody waits for anything else. What a
+ * filter uses has to stay in memory, or the words would be late. Resolves as soon as those pages have theirs.
  */
-export function fetchHeldPictures(): void {
-  if (kept.length) return;
-  get(['ink_edge.webp', 'ink_take.webp', ...filesOf('file')]);
-  const others = Object.keys(PHOTOGRAPHS).filter((name) => name !== 'file').flatMap(filesOf);
-  if ('requestIdleCallback' in window) window.requestIdleCallback(() => get(others), { timeout: 4000 });
-  else setTimeout(() => get(others), 1500);
+export function fetchHeldPictures(): Promise<unknown> {
+  if (pages) return pages;
+  const rooms = Object.keys(pictures).map((name) => `${name}.webp`);
+  pages = get([...rooms, 'ink_edge.webp', 'ink_take.webp', ...filesOf('file')]);
+  void pages.then(() => get(filesOf('wire')));
+  void lineIsFree().then(() => get(Object.keys(PHOTOGRAPHS).filter((name) => name !== 'file' && name !== 'wire').flatMap(filesOf)));
+  return pages;
 }

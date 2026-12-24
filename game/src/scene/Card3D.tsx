@@ -998,4 +998,3 @@ export const Card3D: React.FC<Card3DProps> = ({
   );
 };
 
-useGLTF.preload('./assets/models/card_entity_3d.glb');

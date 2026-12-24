@@ -50,6 +50,8 @@ import { OpeningFilm } from './components/OpeningFilm';
 import { PauseMenu } from './components/PauseMenu';
 import { TelegramReader } from './components/TelegramReader';
 import { TypedCaption } from './components/TypedCaption';
+import { fetchHeldPictures } from './components/Held';
+import { fetchFilm } from './net/delivery';
 import { settlingLoses } from './components/settlingLoses';
 import { CAPITAL, getFilmScript, type FilmAct } from './data/openingFilm';
 import { getHandSlotPose } from './scene/spatialAnchors';
@@ -400,12 +402,17 @@ export const App: React.FC = () => {
     }
   }, [view, viewTransition.phase]);
 
-  // The table and its models are fetched while the player is still in the menus
+  // Fetched from the cover on, in this order, so that a slow line has something to show at every step: the pages outside a
+  // match, then the table, the film, and whatever can wait for them (net/delivery.ts)
   useEffect(() => {
-    if (view !== 'home' && view !== 'country_select') return;
-    const later = window.setTimeout(() => void loadDesk().catch(() => {}), view === 'home' ? 1200 : 700);
-    return () => window.clearTimeout(later);
-  }, [view]);
+    const begin = () => {
+      void fetchHeldPictures().then(() => loadDesk().catch(() => {}));
+      if (!detectReducedMotion()) void fetchFilm();
+    };
+    if (document.readyState === 'complete') begin();
+    else window.addEventListener('load', begin, { once: true });
+    return () => window.removeEventListener('load', begin);
+  }, []);
 
   const navigateToView = useCallback(
     (nextView: AppView, onBeforeSwap?: () => void) => {

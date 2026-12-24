@@ -15,6 +15,7 @@
  *
  * Nothing is started while the context is suspended, and without Web Audio every call does nothing.
  */
+import { lineIsFree, tableIsHere } from '../net/delivery';
 
 export type BgmSceneMode = 'menu' | 'battle';
 export type BgmTensionLevel = 'normal' | 'high';
@@ -159,6 +160,8 @@ export class BgmEngine {
     if (this.loading.has(layer) || !this.ctx || typeof fetch !== 'function') return;
     this.loading.add(layer);
     try {
+      // On a slow line the menus are silent for a while, but nobody waits longer for the table
+      await (this.sceneMode === 'menu' ? tableIsHere : lineIsFree());
       const res = await fetch(BGM_TRACK_URLS[layer]);
       if (!res.ok) return;
       this.buffers.set(layer, await this.ctx.decodeAudioData(await res.arrayBuffer()));

@@ -339,7 +339,7 @@ export const CountrySelectView: React.FC<CountrySelectViewProps> = ({
   const landing = useRef<number>();
   const start = useRef<HTMLButtonElement>(null);
 
-  useEffect(fetchHeldPictures, []);
+  useEffect(() => void fetchHeldPictures(), []);
   useEffect(() => () => window.clearTimeout(landing.current), []);
   useEffect(() => {
     if (!paused) start.current?.focus({ preventScroll: true });

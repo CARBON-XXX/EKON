@@ -1663,10 +1663,6 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   );
 };
 
-useGLTF.preload('./assets/models/enemy_banker.glb');
 preloadPictures(BANKER_LIGHT_URLS);
 preloadPictures(BANKER_GLOVE_URLS, true);
-useGLTF.preload('./assets/models/banker_hand_left.glb');
-useGLTF.preload('./assets/models/banker_hand_right.glb');
 preloadPictures(BANKER_ARM_URLS);
-useGLTF.preload('./assets/models/banker_arm.glb');

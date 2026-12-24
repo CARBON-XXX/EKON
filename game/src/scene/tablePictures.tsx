@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { deliver } from '../net/delivery';
 
 /**
  * The pictures of the table (its baked light and the surfaces of its props). An <img> is only decoded when it is handed to
@@ -23,7 +24,6 @@ interface Hung {
 
 const LINEAR = /_(normal|orm)\.webp$/;
 const known = new Map<string, PictureSet>();
-const files = new Map<string, Promise<Blob>>();
 const walls = new WeakMap<THREE.WebGLRenderer, Map<string, Hung>>();
 
 /** Safari decodes these, but takes no notice of the options */
@@ -32,23 +32,9 @@ const aside =
 
 const keyOf = (urls: readonly string[]) => urls.join('|');
 
-function fileOf(url: string): Promise<Blob> {
-  let file = files.get(url);
-  if (!file) {
-    file = fetch(url).then((res) => {
-      if (!res.ok) throw new Error(`${url}: ${res.status}`);
-      return res.blob();
-    });
-    files.set(url, file);
-    // Asked for again next time
-    file.catch(() => files.delete(url));
-  }
-  return file;
-}
-
 async function hang(gl: THREE.WebGLRenderer, texture: THREE.Texture, url: string, upright: boolean): Promise<void> {
   if (aside) {
-    const picture = await createImageBitmap(await fileOf(url), {
+    const picture = await createImageBitmap(await deliver(url), {
       premultiplyAlpha: 'none',
       colorSpaceConversion: 'none',
       ...(upright ? { imageOrientation: 'flipY' as const } : {}),
@@ -119,7 +105,7 @@ function look(hung: Hung): THREE.Texture[] {
 /** Fetched while the player is still in the menus */
 export function preloadPictures(urls: readonly string[], upright = false): void {
   known.set(keyOf(urls), { urls, upright });
-  for (const url of urls) void fileOf(url).catch(() => {});
+  for (const url of urls) void deliver(url).catch(() => {});
 }
 
 export function usePictures(urls: readonly string[]): THREE.Texture[] {
@@ -143,9 +129,30 @@ const MODELS = [
   'props_statues',
 ].map((name) => `./assets/models/${name}.glb`);
 
+/** The loader is given a model's address and finds the file that has already come */
+const unpacked = new Map<string, string>();
+THREE.DefaultLoadingManager.setURLModifier((url) => unpacked.get(url) ?? url);
+
+const crates: Hung = { textures: [], state: 'coming', ready: Promise.resolve() };
+crates.ready = Promise.all(
+  MODELS.map(async (url) => {
+    unpacked.set(url, URL.createObjectURL(await deliver(url)));
+    useGLTF.preload(url);
+  }),
+).then(
+  () => {
+    crates.state = 'there';
+  },
+  (error: unknown) => {
+    crates.state = 'failed';
+    crates.error = error;
+  },
+);
+
 const Delivered: React.FC<React.PropsWithChildren> = ({ children }) => {
   const gl = useThree((s) => s.gl);
   const wall = wallOf(gl);
+  look(crates);
   for (const url of MODELS) useGLTF(url);
   for (const hung of wall.values()) look(hung);
   return <>{children}</>;

@@ -142,5 +142,4 @@ export const BackRoom: React.FC<BackRoomProps> = ({ lampOn, dimmed = false, redu
   );
 };
 
-useGLTF.preload(MODEL_URL);
 preloadPictures(LIGHT_URLS);

@@ -893,6 +893,5 @@ export const DeskEnvironment: React.FC<DeskEnvironmentProps> = ({
   );
 };
 
-useGLTF.preload('./assets/models/desk_environment.glb');
 preloadDeskProps('desk');
 preloadPictures(TABLE_SHADE_URLS, true);

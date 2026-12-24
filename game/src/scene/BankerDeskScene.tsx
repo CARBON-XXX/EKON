@@ -52,6 +52,7 @@ import { Understudies } from './Understudies';
 import { WebGLFallback } from '../components/WebGLFallback';
 import { TutorialSpotlight3D } from './TutorialSpotlight3D';
 import { WhenDelivered } from './tablePictures';
+import { tableIsOrdered, watchDelivery } from '../net/delivery';
 import type {
   CameraPresetId,
   ManualCameraView,
@@ -629,7 +630,7 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
   useEffect(() => {
     if (paused || !webglReady || ready.current) return;
     // A hung request must never leave a player behind the loading screen. A slow line that still delivers may take its
-    // time: every file that arrives starts the wait again.
+    // time: everything that arrives starts the wait again.
     let timer = 0;
     const wait = () => {
       window.clearTimeout(timer);
@@ -640,9 +641,11 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
     wait();
     const arrivals = new PerformanceObserver(wait);
     arrivals.observe({ type: 'resource' });
+    const unwatch = watchDelivery(wait);
     return () => {
       window.clearTimeout(timer);
       arrivals.disconnect();
+      unwatch();
     };
   }, [paused, webglReady]);
 
@@ -1232,3 +1235,6 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
     </CanvasErrorBoundary>
   );
 };
+
+// The files above have asked for everything the table is built from
+tableIsOrdered();

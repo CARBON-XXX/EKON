@@ -4,6 +4,8 @@ import type { AudioMode } from '../audio/AudioDirector';
 import { audioDirector } from '../audio/AudioDirector';
 import { BEAT } from '../audio/BgmEngine';
 import { ARRIVAL, CARD, FILM, type FilmAct, type FilmScript } from '../data/openingFilm';
+import { callOffFilm, fetchFilm, filmSecondsLeft } from '../net/delivery';
+import { useShare } from '../net/useShare';
 import { filmGrain } from './filmGrain';
 import { Photograph } from './Held';
 import { TelegramSheet } from './TelegramSheet';
@@ -29,6 +31,8 @@ export interface OpeningFilmProps {
 
 /** A film that has not arrived by then is left out */
 const VIDEO_LIMIT_SEC = 10;
+/** Should it ever stand still for so long, it is over */
+const STILL_SEC = 3;
 
 /**
  * How near the film's camera is to the telegram when it stops, in units of the photograph (Held.tsx), which was taken from
@@ -91,6 +95,7 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
   const [read, setRead] = useState(false);
   const [hurried, setHurried] = useState(false);
   const [loaded, setLoaded] = useState<'no' | 'yes' | 'failed'>('no');
+  const [film, setFilm] = useState<string | null>(null);
   const [dated, setDated] = useState(true);
   const [words, setWords] = useState('');
   const grain = useMemo(filmGrain, []);
@@ -114,6 +119,23 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
   useEffect(() => calls.current.onAct(act), [act]);
 
   useEffect(() => {
+    if (reducedMotion) return;
+    let gone = false;
+    void fetchFilm().then((url) => {
+      if (gone) return;
+      if (url) setFilm(url);
+      else setLoaded('failed');
+    });
+    return () => {
+      gone = true;
+    };
+  }, [reducedMotion]);
+  // Given up: whatever has not come yet makes way for the rest
+  useEffect(() => {
+    if (act !== 'card' && !film) callOffFilm();
+  }, [act, film]);
+
+  useEffect(() => {
     if (hurried || reducedMotion) return;
     const struck = (text: string, from: number) => [...text].flatMap((letter, i) => (letter === ' ' ? [] : [from + i * step]));
     return audioDirector.playTypedLine([...struck(year, CARD.wait), ...struck(place, placeAt)]);
@@ -133,19 +155,22 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
     else if (loaded === 'yes') setAct('playing');
     else if (loaded === 'failed' || hurried) setAct('holding');
     else {
-      const timer = window.setTimeout(() => setLoaded('failed'), VIDEO_LIMIT_SEC * 1000);
+      const hopeless = !film && filmSecondsLeft() > VIDEO_LIMIT_SEC;
+      const timer = window.setTimeout(() => setLoaded('failed'), hopeless ? 0 : VIDEO_LIMIT_SEC * 1000);
       return () => window.clearTimeout(timer);
     }
   }, [act, paused, drawn, read, hurried, loaded, reducedMotion]);
 
   // Whatever is late says so
-  const waiting = !drawn && ((act === 'card' && (read || hurried)) || act === 'holding');
+  const onCard = act === 'card' && (read || hurried);
+  const waiting = (onCard || act === 'holding') && !drawn ? 'table' : onCard && !film && !reducedMotion ? 'film' : null;
   useEffect(() => {
     setSlow(false);
     if (!waiting || paused) return;
     const timer = window.setTimeout(() => setSlow(true), hurried ? 150 : 700);
     return () => window.clearTimeout(timer);
   }, [waiting, paused, hurried]);
+  const share = useShare(slow ? waiting : null);
 
   // The picture runs on its own; only the words follow its clock
   useEffect(() => {
@@ -154,15 +179,19 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
     const perChar = en ? 0.036 : 0.075;
     let frame = 0;
     let before = '';
+    let moved = { to: -1, at: 0 };
     const tick = () => {
       const t = video.current?.currentTime ?? 0;
+      const now = performance.now();
+      if (t !== moved.to || video.current?.paused) moved = { to: t, at: now };
+      else if (now - moved.at > STILL_SEC * 1000) setAct('holding');
       if (downbeat.current === null && t > FILM.end - 0.2) {
         downbeat.current = performance.now() + (FILM.end - t) * 1000;
         audioDirector.playFilmEnd(FILM.end - t);
       }
       setDated(t < script.from + CARD.linger);
-      const now = t < FILM.paper ? lines.filter((l) => t >= l.at).at(-1) : undefined;
-      const next = now ? now.text.slice(0, Math.floor((t - now.at) / perChar)) : '';
+      const line = t < FILM.paper ? lines.filter((l) => t >= l.at).at(-1) : undefined;
+      const next = line ? line.text.slice(0, Math.floor((t - line.at) / perChar)) : '';
       if (next !== before) {
         if (next.length > before.length) audioDirector.playTypeKey();
         before = next;
@@ -250,14 +279,16 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
         </div>
       )}
       <div className="opening-picture">
-        {!reducedMotion && (
+        {film && (
           <video
             ref={video}
+            src={film}
             playsInline
             preload="auto"
             disablePictureInPicture
             onLoadedMetadata={(e) => {
-              if (e.currentTarget.currentTime < script.from) e.currentTarget.currentTime = script.from;
+              const from = hurried ? FILM.skip : script.from;
+              if (e.currentTarget.currentTime < from) e.currentTarget.currentTime = from;
             }}
             onCanPlay={() => setLoaded((l) => (l === 'no' ? 'yes' : l))}
             onEnded={() => setAct((a) => (a === 'playing' ? 'holding' : a))}
@@ -265,10 +296,7 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
               setLoaded('failed');
               setAct((a) => (a === 'playing' ? 'holding' : a));
             }}
-          >
-            <source src="./assets/film/opening.mp4" type="video/mp4" />
-            <source src="./assets/film/opening.webm" type="video/webm" />
-          </video>
+          />
         )}
         <div className="opening-grain" aria-hidden="true" />
       </div>
@@ -300,7 +328,7 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
       )}
       {slow && waiting && (
         <p className="hud-ui opening-wait" data-testid="battle-loading-curtain">
-          {en ? 'Setting the table' : '正在布置牌桌'}
+          {waiting === 'film' ? (en ? 'Threading the film' : '正在装片') : en ? 'Setting the table' : '正在布置牌桌'} {share}%
         </p>
       )}
     </div>

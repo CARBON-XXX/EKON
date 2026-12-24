@@ -116,7 +116,7 @@ export function useDeskProps(set: PropSet) {
   );
 }
 
+/** Its model is on the list in tablePictures.tsx */
 export function preloadDeskProps(set: PropSet) {
-  useGLTF.preload(modelUrl(set));
   preloadPictures(textureUrls(set));
 }

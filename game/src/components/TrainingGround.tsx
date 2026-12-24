@@ -6,6 +6,7 @@ import { TRAINING_GUIDE } from '../data/trainingGuide';
 import type { CardId, LanguageMode } from '../engine/types';
 import { BankerDeskScene, type ManualCameraView } from '../scene/BankerDeskScene';
 import { getStatueCameraPreset } from '../scene/spatialAnchors';
+import { useShare } from '../net/useShare';
 import type { GraphicsSettings } from '../settings/graphicsSettings';
 import { useActionSequencer } from '../sequencer/useActionSequencer';
 import { CARD_CATALOG } from '../engine/cards';
@@ -45,6 +46,7 @@ export function TrainingGround({lang: mode, onExit, onFinish, onSettings, audioT
   const [resetNonce, setResetNonce] = useState(0);
   const [played, setPlayed] = useState<TrainingId[]>([]);
   const [ready, setReady] = useState(false);
+  const share = useShare(ready ? null : 'table');
   const [entered, setEntered] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [step, setStep] = useState(0);
@@ -67,7 +69,7 @@ export function TrainingGround({lang: mode, onExit, onFinish, onSettings, audioT
     const stamp = window.setTimeout(() => audioDirector.playStampSlam(), reducedMotion ? 0 : STAMP_MS);
     return () => window.clearTimeout(stamp);
   }, [settled,turn.won,reducedMotion]);
-  useEffect(fetchHeldPictures, []);
+  useEffect(() => void fetchHeldPictures(), []);
   const battlePhase = settled ? 'over' : resolving ? 'settle' : 'think';
   useEffect(() => {
     audioDirector.setBattleTension('normal');
@@ -301,7 +303,7 @@ export function TrainingGround({lang: mode, onExit, onFinish, onSettings, audioT
           </Print>
           <PushButton first testId="training-enter" disabled={!ready}
             onPush={() => {setEntered(true); onEntered?.(); audioDirector.playTrainingCue('draw');}}>
-            {ready ? (isEn ? 'Begin' : '开始') : (isEn ? 'Wait…' : '请稍候')}
+            {ready ? (isEn ? 'Begin' : '开始') : `${isEn ? 'Wait' : '请稍候'} ${share}%`}
           </PushButton>
           {!ready && <p className="hud-sr" role="status">{isEn ? 'Laying the table…' : '正在布置牌桌…'}</p>}
         </>}

@@ -90,7 +90,7 @@ export const ExhibitHome: React.FC<ExhibitHomeProps> = ({
   const en = lang === 'en';
   const key = en ? 'en' : 'zh';
 
-  useEffect(fetchHeldPictures, []);
+  useEffect(() => void fetchHeldPictures(), []);
   const close = () => setDialog(null);
 
   const start = { tutorial: onStartTutorial, historical: onOpenCountrySelect, random: onStartRandom };

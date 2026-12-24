@@ -1,5 +1,6 @@
 import type { CardId, StatKey } from '../engine/types';
 import type { CardFlightStyle } from '../sequencer/types';
+import { lineIsFree } from '../net/delivery';
 import {
   BgmEngine,
   LOOP_PAD_SEC,
@@ -570,20 +571,20 @@ export class AudioDirector {
     return request;
   }
 
-  /** The menus' sounds at once; the table's quietly, a few at a time, so they never hold up what is to be seen */
+  /** The menus' sounds at once, the table's when nobody waits for anything else; a few at a time, so they never hold up what is to be seen */
   private warm(): void {
+    const fetchAll = (names: AudioSfxKey[], atOnce: number, priority?: 'low') => {
+      const rest = names.filter((name) => !this.buffers.has(name));
+      const worker = async () => {
+        for (let name = rest.shift(); name; name = rest.shift()) await this.load(name, priority);
+      };
+      for (let i = 0; i < atOnce; i++) void worker();
+    };
     if (!this.warmed) {
       this.warmed = true;
-      for (const name of MENU_CUES) void this.load(name);
+      fetchAll(MENU_CUES, 4);
     }
-    if (this.sceneMode !== 'battle') return;
-    const rest = (Object.keys(CUES) as AudioSfxKey[]).filter((name) => !this.buffers.has(name));
-    const worker = async () => {
-      for (let name = rest.shift(); name; name = rest.shift()) await this.load(name, 'low');
-    };
-    void worker();
-    void worker();
-    void worker();
+    if (this.sceneMode === 'battle') void lineIsFree().then(() => fetchAll(Object.keys(CUES) as AudioSfxKey[], 3, 'low'));
   }
 
   // --- the room ------------------------------------------------------------------------------------------------------
