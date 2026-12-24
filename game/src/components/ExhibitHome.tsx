@@ -127,10 +127,7 @@ export const ExhibitHome: React.FC<ExhibitHomeProps> = ({
           })}
         </nav>
         <footer className="site-foot">
-          <p className="site-name">
-            {en ? 'Economic Kinetics of Nations' : '国家经济动力学'}
-            <span>{en ? 'Offline edition' : '离线版'}</span>
-          </p>
+          <p className="site-name">{en ? 'Economic Kinetics of Nations' : '国家经济动力学'}</p>
           <SiteTools page="home" {...{ lang, audioMode, onToggleLang, onCycleAudio, onOpenSettings }}>
             <button type="button" className="site-word" onClick={() => setDialog('library')} data-testid="menu-btn-library" data-sound="off">
               {en ? 'Card library' : '卡牌库'}

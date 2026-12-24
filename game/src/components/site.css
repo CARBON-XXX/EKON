@@ -91,7 +91,6 @@
 .site-head { top: calc(var(--u) * 0.7); }
 .site-head > .site-word { margin-left: -0.6em; }
 .site-name { font-size: max(14px, calc(var(--u) * 2.05)); font-weight: 600; letter-spacing: 0.1em; color: #a99b8b; }
-.site-name span { margin-left: 1.3em; letter-spacing: 0.04em; color: #75695f; }
 
 /* ---- the cover ---- */
 .cover-enter { position: absolute; inset: 0; width: 100%; }
