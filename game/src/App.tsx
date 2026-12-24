@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Undo2 } from 'lucide-react';
 import {
   getStageConfig,
   CARD_CATALOG,
@@ -23,11 +22,13 @@ import type {
   StatKey,
   TransitionChoice,
 } from './engine/types';
+import { isLastTurn, turnsInStage } from './engine/reducer';
 import { audioDirector, installInterfaceAudio, type AudioMode } from './audio/AudioDirector';
 import { EntryScreen, SceneBoundary } from './components/EntryScreen';
 import { COUNTRY_SCENARIOS, getCountryScenario } from './data/scenarios';
 import { useActionSequencer, type ManualCameraView } from './sequencer';
 import { ExhibitHome } from './components/ExhibitHome';
+import { Grain, SiteBackdrop } from './components/SiteBackdrop';
 import { CountrySelectView } from './components/CountrySelectView';
 import {
   APClipboard,
@@ -45,12 +46,14 @@ import {
 import { RegimeReplaceModal } from './components/RegimeReplaceModal';
 import { PhaseTransitionModal } from './components/PhaseTransitionModal';
 import { OutcomeModal } from './components/OutcomeModal';
-import { SubturnBriefingModal } from './components/SubturnBriefingModal';
-import {
-  QuotaLampOverlay,
-  type QuotaLampExtinguishEvent,
-} from './components/QuotaLampOverlay';
-import { EnemyHqUpcomingOverlay } from './components/EnemyHqUpcomingOverlay';
+import { OpeningFilm } from './components/OpeningFilm';
+import { PauseMenu } from './components/PauseMenu';
+import { TelegramReader } from './components/TelegramReader';
+import { TypedCaption } from './components/TypedCaption';
+import { settlingLoses } from './components/settlingLoses';
+import { CAPITAL, getFilmScript, type FilmAct } from './data/openingFilm';
+import { getHandSlotPose } from './scene/spatialAnchors';
+import type { TelegramText } from './components/telegramFace';
 import { SettingsModal } from './components/SettingsModal';
 import { useBackgroundPause } from './hooks/useBackgroundPause';
 import {
@@ -60,6 +63,9 @@ import {
   type GraphicsQuality,
   type GraphicsSettings,
 } from './settings/graphicsSettings';
+
+/** From the first move over the telegram until its photograph begins to show, in the last moment of the move (LEAN_SEC in scene/CameraRig.tsx) */
+const LEAN_MS = 385;
 
 type AppView = 'start' | 'home' | 'country_select' | 'battle' | 'training';
 type ViewTransitionPhase = 'idle' | 'leaving' | 'entering';
@@ -81,50 +87,51 @@ interface ViewTransitionSpec {
   enterClass: string;
   leaveMs: number;
   enterMs: number;
-  veilMode: 'none' | 'to_table' | 'default';
+  /** What the picture is cut on: brown card between the main menu and the case files, black before and after the table */
+  veilMode: 'none' | 'card' | 'black';
 }
 const VIEW_TRANSITION_SPECS: Record<ViewTransitionKind, ViewTransitionSpec> = {
   start_to_home: {
     leaveClass: 'ekon-tx-start-leave',
     enterClass: 'ekon-tx-home-from-start',
-    leaveMs: 140,
-    enterMs: 300,
+    leaveMs: 90,
+    enterMs: 680,
     veilMode: 'none',
   },
   dossier_forward: {
     leaveClass: 'ekon-tx-dossier-leave-forward',
     enterClass: 'ekon-tx-dossier-enter-forward',
-    leaveMs: 150,
-    enterMs: 290,
-    veilMode: 'none',
+    leaveMs: 430,
+    enterMs: 640,
+    veilMode: 'card',
   },
   dossier_back: {
     leaveClass: 'ekon-tx-dossier-leave-back',
     enterClass: 'ekon-tx-dossier-enter-back',
-    leaveMs: 150,
-    enterMs: 290,
-    veilMode: 'none',
+    leaveMs: 300,
+    enterMs: 620,
+    veilMode: 'card',
   },
   to_table: {
     leaveClass: 'ekon-tx-to-table-leave',
     enterClass: 'ekon-tx-to-table-enter',
-    leaveMs: 160,
+    leaveMs: 460,
     enterMs: 280,
-    veilMode: 'to_table',
+    veilMode: 'black',
   },
   from_table: {
     leaveClass: 'ekon-tx-from-table-leave',
     enterClass: 'ekon-tx-from-table-enter',
-    leaveMs: 140,
-    enterMs: 300,
-    veilMode: 'none',
+    leaveMs: 200,
+    enterMs: 620,
+    veilMode: 'black',
   },
   default: {
     leaveClass: 'ekon-page-leaving',
     enterClass: 'animate-page-enter',
-    leaveMs: 140,
+    leaveMs: 200,
     enterMs: 280,
-    veilMode: 'default',
+    veilMode: 'black',
   },
 };
 function resolveViewTransitionKind(from: AppView, to: AppView): ViewTransitionKind {
@@ -230,7 +237,6 @@ export const App: React.FC = () => {
   const pinnedByUserRef = useRef<boolean>(false);
   pinnedByUserRef.current = pinnedByUser;
   const [isHoveringApBoard, setIsHoveringApBoard] = useState<boolean>(false);
-  const [isHoveringInspector, setIsHoveringInspector] = useState<boolean>(false);
   const [retainedInspect, setRetainedInspect] = useState<RetainedInspectTarget | null>(null);
   const [frozenPlayPreview, setFrozenPlayPreview] = useState<APPreviewProjection | null>(null);
   const [commitFlashNonce, setCommitFlashNonce] = useState<number>(0);
@@ -239,8 +245,6 @@ export const App: React.FC = () => {
   const [zoomOpen, setZoomOpen] = useState<boolean>(false);
   const isHoveringApBoardRef = useRef<boolean>(false);
   isHoveringApBoardRef.current = isHoveringApBoard;
-  const isHoveringInspectorRef = useRef<boolean>(false);
-  isHoveringInspectorRef.current = isHoveringInspector;
   const retainedInspectRef = useRef<RetainedInspectTarget | null>(null);
   retainedInspectRef.current = retainedInspect;
   const lastAutoSwitchedInspectKeyRef = useRef<string | null>(null);
@@ -275,13 +279,34 @@ export const App: React.FC = () => {
   const regimeHighlightTimerRef = useRef<number | null>(null);
   const lastRejectAtRef = useRef<number>(0);
 
+  // The way into a stage: the date while the table is set, a film, its last picture, a telegram, then the table itself
+  const [film, setFilm] = useState<{ id: number; country: CountryId; stage: StageNumber; act: FilmAct } | null>(null);
+  const filmCount = useRef(0);
+  const act = view === 'battle' && film ? film.act : null;
+  /** The table is there, but nobody has seen it yet */
+  const filmRunning = act !== null && act !== 'table';
+  /** Bent over the telegram on the table. A moment later its photograph takes over, and nobody sees the table any more. */
+  const [leaning, setLeaning] = useState(false);
+  const [leant, setLeant] = useState<'no' | 'over' | 'covered'>('no');
+  /** Telegram whose date has been typed across the corner of the picture */
+  const [captioned, setCaptioned] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  /** No WebGL: the flat table has neither lever nor telegram, so the briefing comes back as a sheet over it */
+  const [flat, setFlat] = useState(false);
+  // Before the film and after it, wait until the table has been drawn. In between it stands still.
+  const waitsForTable = act === 'card' || act === 'holding';
+  const tableWatch = useMemo(
+    () => (film && waitsForTable ? { id: `${film.id}-${act}`, thorough: act === 'card' } : null),
+    [film?.id, act, waitsForTable],
+  );
+  const [drawnWatch, setDrawnWatch] = useState('');
+  const tableDrawn = flat ? sceneReady : tableWatch !== null && drawnWatch === tableWatch.id;
   const [manualBriefing, setManualBriefing] = useState(false);
   const [readBriefing, setReadBriefing] = useState('');
-  const [hasEnteredBattleOnce, setHasEnteredBattleOnce] = useState(false);
+  const [trainingEntered, setTrainingEntered] = useState(false);
+  /** The turn the player has ended with the lever */
+  const [settleKey, setSettleKey] = useState<string | null>(null);
 
-  // Post-dispatch Quota Lamp Feedback & Cascaded-Undo Archival Toast state
-  const [quotaLampEvent, setQuotaLampEvent] = useState<QuotaLampExtinguishEvent | null>(null);
-  const quotaLampNonceRef = useRef<number>(0);
   const [undoCascadeNotice, setUndoCascadeNotice] = useState<{
     nonce: number;
     undoneTitleZh: string;
@@ -298,8 +323,6 @@ export const App: React.FC = () => {
     subturn: state.subturn,
     country: state.country,
     mode: state.mode,
-    minionPlaysLeft: state.minionPlaysLeft,
-    policyPlaysLeft: state.policyPlaysLeft,
     turnPlayedActions: state.turnPlayedActions,
   });
 
@@ -366,9 +389,22 @@ export const App: React.FC = () => {
     };
   }, [clearApTimers]);
 
-  // Start GLB preloads while the player reads the dossier.
+  // The case files are laid out while the player looks at the main menu, so that going to them is only a move of the camera
+  const [deskLaid, setDeskLaid] = useState(false);
   useEffect(() => {
-    if (view === 'country_select') void loadDesk().catch(() => {});
+    if (view === 'country_select') setDeskLaid(true);
+    else if (view !== 'home') setDeskLaid(false);
+    else if (viewTransition.phase === 'idle') {
+      const later = window.setTimeout(() => setDeskLaid(true), 150);
+      return () => window.clearTimeout(later);
+    }
+  }, [view, viewTransition.phase]);
+
+  // The table and its models are fetched while the player is still in the menus
+  useEffect(() => {
+    if (view !== 'home' && view !== 'country_select') return;
+    const later = window.setTimeout(() => void loadDesk().catch(() => {}), view === 'home' ? 1200 : 700);
+    return () => window.clearTimeout(later);
   }, [view]);
 
   const navigateToView = useCallback(
@@ -462,8 +498,6 @@ export const App: React.FC = () => {
     }
     isHoveringApBoardRef.current = false;
     setIsHoveringApBoard(false);
-    isHoveringInspectorRef.current = false;
-    setIsHoveringInspector(false);
     retainedInspectRef.current = null;
     setRetainedInspect(null);
     lastAutoSwitchedInspectKeyRef.current = null;
@@ -491,6 +525,9 @@ export const App: React.FC = () => {
       document.documentElement.dataset.reducedMotion = reducedMotion ? 'true' : 'false';
     }
   }, [reducedMotion]);
+  useEffect(() => {
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+  }, [lang]);
 
   const handleChangeQuality = useCallback((quality: GraphicsQuality) => {
     setGraphicsSettings((prev) => {
@@ -526,7 +563,7 @@ export const App: React.FC = () => {
   const sequencer = useActionSequencer({
     truthState: state,
     enabled: view === 'battle',
-    paused: isBackgroundPaused,
+    paused: isBackgroundPaused || menuOpen || filmRunning,
     lang,
     reducedMotion,
     onApCommitFlash: handleApCommitFlash,
@@ -539,41 +576,59 @@ export const App: React.FC = () => {
     ? state : sequencer.presentedState;
   const country = getCountryScenario(presentedState.country)!;
   const briefingKey = [presentedState.country, presentedState.mode, presentedState.stage, presentedState.subturn].join('-');
-  const briefingOpen = view === 'battle' && !isAnimating && presentedState.outcome === 'ongoing' &&
-    (manualBriefing || readBriefing !== briefingKey);
-  const isInitialBriefing = !sceneReady || !hasEnteredBattleOnce;
+  const calm = !isAnimating && presentedState.outcome === 'ongoing';
+  const readingTelegram = view === 'battle' && !flat && !filmRunning && calm && leaning;
+  const sheetOpen = view === 'battle' && flat && !filmRunning && calm && (manualBriefing || readBriefing !== briefingKey);
+  /** Something is held in front of the table */
+  const briefingOpen = filmRunning || readingTelegram || sheetOpen;
   const dismissBriefing = useCallback(() => {
     setManualBriefing(false);
     setReadBriefing(briefingKey);
-    setHasEnteredBattleOnce(true);
   }, [briefingKey]);
-
-  // 4-Track BGM scene mode, briefing low-pass/ducking, and battle tension hooks
   useEffect(() => {
-    const dir = audioDirector as unknown as {
-      setSceneMode?: (mode: 'menu' | 'battle') => void;
+    if (!readingTelegram) return;
+    audioDirector.playTelegramLift();
+    const over = window.setTimeout(() => setLeant('over'), reducedMotion ? 0 : LEAN_MS);
+    const covered = window.setTimeout(() => setLeant('covered'), LEAN_MS + 300);
+    return () => {
+      window.clearTimeout(over);
+      window.clearTimeout(covered);
+      setLeant('no');
+      audioDirector.playTelegramLand(0);
     };
-    dir.setSceneMode?.(view === 'battle' || view === 'training' ? 'battle' : 'menu');
-  }, [view]);
+  }, [readingTelegram, reducedMotion]);
+  const settling = settleKey !== null && (settleKey === briefingKey || isAnimating);
+
+  // The film brings its own sound, and the training entrance is silent
+  const coverSilent = waitsForTable || act === 'playing' || (view === 'training' && !trainingEntered);
+
+  // What the score and the room know about the game.
+  // Order matters: silence first when a cover goes up, scene first when it comes down.
+  useEffect(() => {
+    if (view !== 'training') setTrainingEntered(false);
+    if (coverSilent) audioDirector.setCoverSilence(true);
+    audioDirector.setSceneMode(view === 'battle' || view === 'training' ? 'battle' : 'menu');
+    if (!coverSilent) audioDirector.setCoverSilence(false);
+  }, [view, coverSilent]);
 
   useEffect(() => {
-    const dir = audioDirector as unknown as {
-      setBriefingMuffled?: (active: boolean) => void;
-    };
-    dir.setBriefingMuffled?.(view === 'battle' && briefingOpen);
-  }, [view, briefingOpen]);
+    // Also behind the film's telegram: the score opens up when it goes down
+    audioDirector.setBriefingMuffled(view === 'battle' && (briefingOpen || menuOpen));
+  }, [view, briefingOpen, menuOpen]);
 
+  /** The last turn of the stage, or one bad turn away from losing: the alarm joins the score */
   const highBattleTension =
-    presentedState.stage === 2 ||
-    presentedState.enemyNextAction?.crisisThreshold.status === 'uncontrolled' ||
-    presentedState.boss.power >= presentedState.boss.maxControlP * 0.8;
+    isLastTurn(presentedState) ||
+    Math.min(presentedState.stats.CT, presentedState.stats.FS, presentedState.stats.RO) <= 20;
 
   useEffect(() => {
-    const dir = audioDirector as unknown as {
-      setBattleTension?: (level: 'normal' | 'high') => void;
-    };
-    dir.setBattleTension?.(highBattleTension ? 'high' : 'normal');
-  }, [highBattleTension]);
+    if (view === 'battle') audioDirector.setBattleTension(highBattleTension ? 'high' : 'normal');
+  }, [view, highBattleTension]);
+
+  const battlePhase = filmRunning ? 'arrive' : presentedState.outcome !== 'ongoing' ? 'over' : settling ? 'settle' : 'think';
+  useEffect(() => {
+    if (view === 'battle') audioDirector.setBattlePhase(battlePhase);
+  }, [view, battlePhase]);
 
   // Current subturn's history-focused Thunder Briefing
   const activeBriefing = useMemo(() => {
@@ -592,6 +647,74 @@ export const App: React.FC = () => {
     presentedState.routeBranch,
     presentedState.country,
   ]);
+
+  const telegramText = useMemo<TelegramText>(() => {
+    const { boss, subturn, stage, turnYearLabel } = presentedState;
+    const en = lang === 'en';
+    const headline = activeBriefing.headlineEn;
+    const turns = turnsInStage(presentedState);
+    const place = en ? `${country.name.en}, turn ${subturn} of ${turns}` : `${country.name.zh} · 第 ${subturn}/${turns} 回合`;
+    return {
+      key: `${stageInitNonce}-${stage}-${subturn}`,
+      year: turnYearLabel,
+      place,
+      from: country.name[en ? 'en' : 'zh'],
+      town: CAPITAL[country.id],
+      turn: `${subturn}/${turns}`,
+      headline: activeBriefing.headlineZh,
+      headlineEn: headline.includes(' · ') ? headline.slice(headline.indexOf(' · ') + 3) : headline,
+      body: activeBriefing.bodyZh,
+      bodyEn: activeBriefing.bodyEn,
+      threat: boss.name[en ? 'en' : 'zh'],
+      marks: en ? `contain ≤${boss.targetP}, collapse >${boss.maxControlP}` : `化解 ≤${boss.targetP}　失控 >${boss.maxControlP}`,
+    };
+    // The numbers on it are those of the turn it came with
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBriefing, country, lang, presentedState.stage, presentedState.subturn, presentedState.turnYearLabel, stageInitNonce]);
+  const captionLines = useMemo(
+    () => [{ text: telegramText.year }, { text: lang === 'en' ? telegramText.headlineEn : telegramText.headline }],
+    [telegramText, lang],
+  );
+  const captionDue =
+    view === 'battle' && sceneReady && !flat && film === null && calm && !menuOpen && captioned !== telegramText.key;
+
+  const lethal = !isAnimating && settlingLoses(presentedState);
+
+  const startFilm = useCallback((filmCountry: CountryId, stage: StageNumber) => {
+    filmCount.current += 1;
+    setFilm({ id: filmCount.current, country: filmCountry, stage, act: 'card' });
+    setLeaning(false);
+  }, []);
+  const handleFilmAct = useCallback((next: FilmAct) => {
+    setFilm((f) => f && { ...f, act: next });
+    if (next === 'table') audioDirector.playHouseLights();
+  }, []);
+  const handleFilmGone = useCallback(() => {
+    setFilm(null);
+    // The film has just told where and when this is
+    setCaptioned(telegramText.key);
+  }, [telegramText.key]);
+
+  const openBriefing = useCallback(() => {
+    if (!calm) return;
+    if (flat) setManualBriefing(true);
+    else {
+      setHoveredCardUid(null);
+      setInspectedBoardCardId(null);
+      setInspectedBoardInstanceId(null);
+      setLeaning(true);
+    }
+  }, [calm, flat]);
+  const putTelegramDown = useCallback(() => setLeaning(false), []);
+  useEffect(() => {
+    if (!calm) putTelegramDown();
+  }, [calm, putTelegramDown]);
+
+  const openMenu = useCallback(() => {
+    setHoveredCardUid(null);
+    setMenuOpen(true);
+  }, []);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
   // Reset all transient battle UI state cleanly
   const clearInteraction = useCallback(
@@ -615,8 +738,10 @@ export const App: React.FC = () => {
       setFrozenPlayPreview(null);
       setLastCommitSummary(null);
       setLastCommittedCardMeta(null);
-      setQuotaLampEvent(null);
       setUndoCascadeNotice(null);
+      setSettleKey(null);
+      setMenuOpen(false);
+      setLeaning(false);
       setCameraMode('overview');
       manualTabletopLockRef.current = false;
       prevCameraBeforeUndoRef.current = 'overview';
@@ -628,7 +753,7 @@ export const App: React.FC = () => {
     [clearApTimers, clearRetainedInspect, sequencer],
   );
 
-  // Derive QuotaLampOverlay (incl. POLICY_REFUNDED kill refunds) & cascaded-undo notice strictly from post-dispatch state & newEvents
+  // Tell which later cards an undo took back along with the chosen one
   useEffect(() => {
     const prev = prevEngineSnapRef.current;
     const sameTurnContext =
@@ -647,49 +772,10 @@ export const App: React.FC = () => {
       subturn: state.subturn,
       country: state.country,
       mode: state.mode,
-      minionPlaysLeft: state.minionPlaysLeft,
-      policyPlaysLeft: state.policyPlaysLeft,
       turnPlayedActions: state.turnPlayedActions,
     };
 
     if (view !== 'battle' || newEvents.length === 0) return;
-
-    const cardPlayedEv = newEvents.find((e) => e.type === 'CARD_PLAYED');
-    if (cardPlayedEv) {
-      const cardId = cardPlayedEv.cardId;
-      const def = cardId && cardId !== 'ar2_corralito_gate' ? CARD_CATALOG[cardId] : null;
-      const isMinionCard =
-        def?.category === 'entity_shield' || def?.category === 'entity_auto';
-      const refundCount = newEvents.filter((e) => e.type === 'POLICY_REFUNDED').length;
-      const afterSpendPolicyLeft = isMinionCard
-        ? prev.policyPlaysLeft
-        : Math.max(0, prev.policyPlaysLeft - 1);
-      const refundedIndices: number[] = [];
-      if (refundCount > 0) {
-        for (
-          let idx = Math.max(1, afterSpendPolicyLeft + 1);
-          idx <= Math.min(3, state.policyPlaysLeft);
-          idx++
-        ) {
-          refundedIndices.push(idx);
-        }
-      }
-      const extinguishedIndex = isMinionCard
-        ? 0
-        : refundCount > 0
-          ? -1
-          : Math.max(1, Math.min(3, prev.policyPlaysLeft));
-
-      setQuotaLampEvent({
-        nonce: ++quotaLampNonceRef.current,
-        extinguishedIndex,
-        refundedIndices,
-        refundCount,
-        minionPlaysLeft: state.minionPlaysLeft,
-        policyPlaysLeft: state.policyPlaysLeft,
-        cardTitle: def ? (langRef.current === 'en' ? def.name.en : def.name.zh) : '',
-      });
-    }
 
     const undoEv = newEvents.find((e) => e.type === 'POLICY_UNDONE');
     if (undoEv?.detail?.startsWith('cascaded:')) {
@@ -866,13 +952,12 @@ export const App: React.FC = () => {
           ? (retainedBoardCard?.instanceId ?? null)
           : null;
 
-  // Keep the 3D hand card lifted while hovered, while hovering CardInspectorLeft, or while pinned alongside APClipboard.
-  // Releasing immediately when leaving CardInspectorLeft without pinning prevents stale-hover skipping in HandArc3D.
+  // Keep the 3D hand card lifted while hovered, or while pinned alongside APClipboard.
   const sceneHoveredCardUid =
     briefingOpen || suppressInspectAndAp || isAnimating
       ? null
       : (livePointerCardUid ??
-          (liveBoardCardId === null && (effectiveClipboardOpen || isHoveringInspector)
+          (liveBoardCardId === null && effectiveClipboardOpen
             ? retainedHandUid
             : null));
 
@@ -969,7 +1054,7 @@ export const App: React.FC = () => {
       return;
     }
 
-    if (effectiveClipboardOpen || isHoveringInspector || isHoveringApBoard || zoomOpen) {
+    if (effectiveClipboardOpen || isHoveringApBoard || zoomOpen) {
       if (hoverCloseTimerRef.current !== null) {
         window.clearTimeout(hoverCloseTimerRef.current);
         hoverCloseTimerRef.current = null;
@@ -981,11 +1066,7 @@ export const App: React.FC = () => {
       if (hoverCloseTimerRef.current === null) {
         hoverCloseTimerRef.current = window.setTimeout(() => {
           hoverCloseTimerRef.current = null;
-          if (
-            pinnedByUserRef.current ||
-            isHoveringInspectorRef.current ||
-            isHoveringApBoardRef.current
-          ) {
+          if (pinnedByUserRef.current || isHoveringApBoardRef.current) {
             return;
           }
           retainedInspectRef.current = null;
@@ -1004,7 +1085,6 @@ export const App: React.FC = () => {
     livePointerCardUid,
     liveBoardCardId,
     liveBoardInstanceId,
-    isHoveringInspector,
     isHoveringApBoard,
     zoomOpen,
     validations,
@@ -1012,7 +1092,6 @@ export const App: React.FC = () => {
   ]);
 
   const isPairedWithCard = Boolean(activeInspectedCardId) && effectiveClipboardOpen;
-  const cardPairAligned = effectiveClipboardOpen;
   const effectiveLinkedCardMeta = activeLinkedCardMeta ?? lastCommittedCardMeta;
   const effectiveLinkedCardKey = activeHandInstForInspect
     ? `hand:${activeHandInstForInspect.uid}`
@@ -1021,20 +1100,6 @@ export const App: React.FC = () => {
       : lastCommittedCardMeta
         ? `commit:${commitFlashNonce}:${lastCommittedCardMeta.cardId}`
         : null;
-
-  const handleInspectorPointerEnter = useCallback(() => {
-    if (hoverCloseTimerRef.current !== null) {
-      window.clearTimeout(hoverCloseTimerRef.current);
-      hoverCloseTimerRef.current = null;
-    }
-    isHoveringInspectorRef.current = true;
-    setIsHoveringInspector(true);
-  }, []);
-
-  const handleInspectorPointerLeave = useCallback(() => {
-    isHoveringInspectorRef.current = false;
-    setIsHoveringInspector(false);
-  }, []);
 
   const handleBoardPointerEnter = useCallback(() => {
     if (hoverCloseTimerRef.current !== null) {
@@ -1197,7 +1262,7 @@ export const App: React.FC = () => {
       return;
     }
     if (undoableCards.length === 0) {
-      audioDirector.playDangerPulse();
+      audioDirector.playForbiddenBuzz();
       return;
     }
     audioDirector.playFlipClick();
@@ -1239,7 +1304,6 @@ export const App: React.FC = () => {
       setFrozenPlayPreview(null);
       setLastCommitSummary(null);
       setLastCommittedCardMeta(null);
-      setQuotaLampEvent(null);
       setUndoCascadeNotice(null);
       pinnedByUserRef.current = false;
       setPinnedByUser(false);
@@ -1387,12 +1451,11 @@ export const App: React.FC = () => {
 
       const handIdx = state.hand.findIndex((c) => c.uid === cardUid);
       if (handIdx >= 0) {
-        const offset = handIdx - (state.hand.length - 1) / 2;
-        sequencer.recordHandOrigin([offset * 1.12, 1.38, 6.25], { fallback: true });
+        sequencer.recordHandOrigin(getHandSlotPose(handIdx, state.hand.length).position, { fallback: true });
       }
 
       setUndoCascadeNotice(null);
-      dispatch({ type: 'PLAY_CARD', cardUid, targets });
+      dispatch({ type: 'PLAY_CARD', cardUid, targets, deferCrisisShatter: true });
       setUndoSelecting(false);
       setSelectedCardUid(null);
       setHoveredCardUid(null);
@@ -1569,11 +1632,11 @@ export const App: React.FC = () => {
     audioDirector.unlock();
     navigateToView('battle', () => {
       setSceneReady(false);
-      setHasEnteredBattleOnce(false);
       setStageInitNonce((n) => n + 1);
       dispatch({ type: 'INIT_STAGE', stage, country: countryId, mode,
         seed: mode === 'random' ? Math.floor(Math.random() * 0x100000000) : undefined });
       clearInteraction();
+      startFilm(countryId, stage);
     });
   };
 
@@ -1585,9 +1648,6 @@ export const App: React.FC = () => {
 
   const handleResetStage = useCallback(() => {
     audioDirector.unlock();
-    if (state.stage === 1) {
-      setHasEnteredBattleOnce(false);
-    }
     setStageInitNonce((n) => n + 1);
     dispatch({ type: 'INIT_STAGE', stage: state.stage, mode: state.mode, country: state.country,
       seed: state.mode === 'random' || state.mode === 'free' ? Date.now() >>> 0 : undefined });
@@ -1606,8 +1666,9 @@ export const App: React.FC = () => {
     setPinnedByUser(false);
     clearRetainedInspect();
     setUndoCascadeNotice(null);
+    setSettleKey(briefingKey);
     dispatch({ type: 'END_TURN' });
-  }, [isAnimating, briefingOpen, clearRetainedInspect]);
+  }, [isAnimating, briefingOpen, briefingKey, clearRetainedInspect]);
 
   const handleConfirmTransition = useCallback(
     (choice: TransitionChoice) => {
@@ -1615,15 +1676,16 @@ export const App: React.FC = () => {
       setStageInitNonce((n) => n + 1);
       dispatch({ type: 'TRANSITION_TO_STAGE_2', choice });
       clearInteraction();
+      startFilm(state.country, 2);
     },
-    [clearInteraction],
+    [clearInteraction, startFilm, state.country],
   );
 
   const handleTryRouteB = useCallback(() => {
     audioDirector.unlock();
     navigateToView('battle', () => {
       setStageInitNonce((n) => n + 1);
-      dispatch({ type: 'JUMP_DEMO_POINT', country: 'argentina', stage: 2, subturn: 2, route: 'B' });
+      dispatch({ type: 'JUMP_DEMO_POINT', country: 'argentina', stage: 2, subturn: 3, route: 'B' });
       clearInteraction();
     });
   }, [clearInteraction, navigateToView]);
@@ -1632,7 +1694,30 @@ export const App: React.FC = () => {
     setMacroFocus(focus);
   }, []);
 
-  // Keyboard shortcuts (1-5 cards, Z undo toggle, R reset, Esc cancel, Space skip animation)
+  /** Esc and the right mouse button take back the last thing that was opened. False when there is nothing left to close. */
+  const handleStepBack = useCallback((): boolean => {
+    if (zoomOpen) setZoomOpen(false);
+    else if (undoSelecting) handleCancelUndo();
+    else if (selectedCardUid) setSelectedCardUid(null);
+    else if (effectiveClipboardOpen) handleCloseClipboard();
+    else if (pendingReplace) setPendingReplace(null);
+    else if (cameraMode !== 'overview' && !isAnimating) handleCameraModeChange('overview');
+    else return false;
+    return true;
+  }, [
+    zoomOpen,
+    undoSelecting,
+    handleCancelUndo,
+    selectedCardUid,
+    effectiveClipboardOpen,
+    handleCloseClipboard,
+    pendingReplace,
+    cameraMode,
+    isAnimating,
+    handleCameraModeChange,
+  ]);
+
+  // Keyboard shortcuts (1-5 cards, Z undo, C charts, B telegram, R reset, Esc back or menu, Space skips; E and the arrows live in the scene)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1643,27 +1728,13 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (briefingOpen || settingsOpen || (view === 'battle' && !sceneReady)) return;
+      if (briefingOpen || settingsOpen || menuOpen || (view === 'battle' && !sceneReady)) return;
       if (zoomOpen && e.key !== 'Escape') return;
 
       if (e.key === 'Escape') {
-        if (zoomOpen) {
-          setZoomOpen(false);
-          return;
-        }
-        if (undoSelecting) {
-          handleCancelUndo();
-          return;
-        }
-        if (selectedCardUid) {
-          setSelectedCardUid(null);
-          return;
-        }
-        if (effectiveClipboardOpen) {
-          handleCloseClipboard();
-          return;
-        }
-        setPendingReplace(null);
+        if (e.defaultPrevented || e.repeat || view !== 'battle') return;
+        const covered = showTransitionModal || (presentedState.outcome !== 'ongoing' && !isAnimating);
+        if (!handleStepBack() && !covered) openMenu();
         return;
       }
 
@@ -1698,6 +1769,18 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && calm && !pendingReplace && !showTransitionModal) {
+        if ((e.key === 'c' || e.key === 'C') && !undoSelecting && !selectedCardUid) {
+          audioDirector.playPaperSlide(!pinnedByUserRef.current);
+          handleToggleClipboard();
+          return;
+        }
+        if (e.key === 'b' || e.key === 'B') {
+          openBriefing();
+          return;
+        }
+      }
+
       if (
         !isAnimating &&
         !undoSelecting &&
@@ -1722,19 +1805,22 @@ export const App: React.FC = () => {
     isAnimating,
     briefingOpen,
     settingsOpen,
+    menuOpen,
+    calm,
     sceneReady,
     zoomOpen,
     pendingReplace,
     showTransitionModal,
+    presentedState.outcome,
     state.phase,
     state.outcome,
     undoableCards.length,
     handleClickUndoCard,
-    navigateToView,
-    handleCloseClipboard,
-    effectiveClipboardOpen,
+    handleStepBack,
+    handleToggleClipboard,
+    openBriefing,
+    openMenu,
     undoSelecting,
-    handleCancelUndo,
     selectedCardUid,
     state.hand,
     sequencer,
@@ -1768,12 +1854,22 @@ export const App: React.FC = () => {
     audioDirector.cycleMode();
   }, []);
 
-  const handleExitEnemyHq = useCallback(
-    () => handleCameraModeChange('overview'),
-    [handleCameraModeChange],
-  );
+  const handleReturnHome = useCallback(() => {
+    navigateToView('home', () => {
+      setFilm(null);
+      clearInteraction();
+    });
+  }, [navigateToView, clearInteraction]);
 
   const isEn = lang === 'en';
+  const refundLamp = sequencer.choreography.refundLamp;
+  const notice = refundLamp
+    ? isEn ? `Policy action +1 (${refundLamp} / 3)` : `政策行动 +1（${refundLamp} / 3）`
+    : undoCascadeNotice
+      ? isEn
+        ? `Took back ${undoCascadeNotice.undoneTitleEn || 'the policy'} and ${undoCascadeNotice.cascadedNamesEn.join(', ') || `${undoCascadeNotice.cascadedCount} later cards`}`
+        : `已撤回「${undoCascadeNotice.undoneTitleZh || '政策'}」，连带退回${undoCascadeNotice.cascadedNamesZh.map((n) => `「${n}」`).join('') || ` ${undoCascadeNotice.cascadedCount} 张牌`}`
+      : null;
   const activeTransitionSpec = VIEW_TRANSITION_SPECS[viewTransition.kind];
   const viewTransitionClass =
     reducedMotion || viewTransition.phase === 'idle'
@@ -1781,31 +1877,32 @@ export const App: React.FC = () => {
       : viewTransition.phase === 'leaving'
         ? `${activeTransitionSpec.leaveClass} ekon-tx-lock`
         : `${activeTransitionSpec.enterClass} ekon-tx-lock`;
-  const veilClass = reducedMotion
-    ? 'ekon-veil-none opacity-0 pointer-events-none'
-    : activeTransitionSpec.veilMode === 'to_table'
-      ? viewTransition.phase === 'leaving'
-        ? 'ekon-veil-to-table ekon-veil-active'
-        : 'ekon-veil-to-table opacity-0 pointer-events-none'
-      : activeTransitionSpec.veilMode === 'none'
-        ? 'ekon-veil-none opacity-0 pointer-events-none'
-        : `bg-[#0B1514] transition-opacity duration-[145ms] ease-out ${
-            viewTransition.phase === 'leaving'
-              ? 'opacity-100 pointer-events-auto'
-              : 'opacity-0 pointer-events-none'
-          }`;
+  const onSite = view === 'start' || view === 'home' || view === 'country_select';
 
   return (
     <div
-      className="fixed inset-0 w-screen h-screen overflow-hidden bg-[#0E1A18]"
+      className="fixed inset-0 w-screen h-screen overflow-hidden bg-[#060304]"
       data-page-transition={viewTransition.phase}
       data-transition-kind={viewTransition.kind}
+      data-transition-from={viewTransition.from}
+      data-transition-to={viewTransition.to}
       data-background-paused={isBackgroundPaused ? 'true' : 'false'}
     >
+      {/* The room of the cover and the main menu stays while its pages come and go */}
+      {onSite && (
+        <SiteBackdrop
+          lit={view !== 'start' || viewTransition.phase === 'leaving'}
+          striking={viewTransition.kind === 'start_to_home' && viewTransition.phase !== 'idle'}
+          className={view === 'home' && viewTransition.kind !== 'start_to_home' ? viewTransitionClass : ''}
+        />
+      )}
+      {onSite && <Grain fine={view === 'country_select'} />}
+
       {view === 'start' && (
-        <div key="view-start" className={`fixed inset-0 ${viewTransitionClass}`}>
+        <div key="view-start" className={`site-page fixed inset-0 ${viewTransitionClass}`}>
           <EntryScreen onEnter={() => {
             audioDirector.unlock();
+            audioDirector.playHouseLights();
             navigateToView('home');
           }} />
         </div>
@@ -1819,15 +1916,15 @@ export const App: React.FC = () => {
             audioTier={audioMode} onToggleLang={toggleLang} onCycleAudio={cycleAudio}
             paused={isBackgroundPaused} settingsOpen={settingsOpen}
             graphicsSettings={graphicsSettings} reducedMotion={reducedMotion}
+            onEntered={() => setTrainingEntered(true)}
             onExit={() => navigateToView('home')} onFinish={() => navigateToView('country_select')} />
           </React.Suspense>
           </SceneBoundary>
         </div>
       )}
 
-      {/* Level-1 EKON Solid Matte Archival Main Menu (ZERO live 3D backdrop!) */}
       {view === 'home' && (
-        <div key="view-home" className={`fixed inset-0 ${viewTransitionClass}`}>
+        <div key="view-home" className={`site-page fixed inset-0 ${viewTransitionClass}`}>
           <ExhibitHome
             lang={lang}
             audioMode={audioMode}
@@ -1841,9 +1938,12 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Level-2 EKON Solid Matte Country Dossiers (ZERO live 3D backdrop!) */}
-      {view === 'country_select' && (
-        <div key="view-country" className={`fixed inset-0 ${viewTransitionClass}`}>
+      {(view === 'country_select' || (view === 'home' && deskLaid)) && (
+        <div
+          key="view-country"
+          className={`site-page fixed inset-0 ${view === 'country_select' ? viewTransitionClass : ''}`}
+          {...(view === 'home' ? { inert: '', 'aria-hidden': true, 'data-under': true } : {})}
+        >
           <CountrySelectView
             lang={lang}
             audioMode={audioMode}
@@ -1853,15 +1953,25 @@ export const App: React.FC = () => {
             onBack={() => navigateToView('home')}
             initialCountry={state.country}
             onLaunchScenario={launchBattle}
+            paused={settingsOpen || view !== 'country_select'}
+            arriving={viewTransition.phase !== 'idle'}
           />
         </div>
       )}
 
       {/* In-Battle Live 3D Desk + Non-Reflow HUD + Compact AP Policy Board + Briefing */}
       {view === 'battle' && (
-        <div key="view-battle" data-testid="battle-view" className={`fixed inset-0 ${viewTransitionClass}`}>
+        <div
+          key="view-battle"
+          data-testid="battle-view"
+          className={`fixed inset-0 ${viewTransitionClass}`}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            if (sceneReady && !briefingOpen && !menuOpen && !settingsOpen) handleStepBack();
+          }}
+        >
           <SceneBoundary lang={lang}>
-          <div ref={node => { if (node) node.inert = briefingOpen || !sceneReady; }} className="absolute inset-0">
+          <div ref={node => { if (node) node.inert = briefingOpen || menuOpen || !sceneReady; }} className="absolute inset-0">
           <React.Suspense fallback={null}>
           <BankerDeskScene
             onReady={handleSceneReady}
@@ -1870,6 +1980,8 @@ export const App: React.FC = () => {
             attractMode={false}
             silentInit={!sceneReady}
             initNonce={stageInitNonce}
+            dealHold={film !== null || sheetOpen}
+            arrival={film ? (film.act === 'table' ? 'lit' : 'dark') : null}
             clipboardOpen={effectiveClipboardOpen}
             cameraMode={cameraMode}
             onCameraModeChange={handleCameraModeChange}
@@ -1880,7 +1992,9 @@ export const App: React.FC = () => {
             sequencerSpeed={sequencer.speed}
             reducedMotion={reducedMotion}
             graphicsSettings={graphicsSettings}
-            paused={isBackgroundPaused}
+            paused={isBackgroundPaused || act === 'playing' || act === 'telegram' || (readingTelegram && leant === 'covered')}
+            watch={tableWatch}
+            onDrawn={setDrawnWatch}
             hoveredCardUid={sceneHoveredCardUid}
             selectedCardUid={
               briefingOpen || undoSelecting ? null : selectedCardUid
@@ -1901,75 +2015,63 @@ export const App: React.FC = () => {
             onTargetShield={handleTargetShield}
             onInspectBoardCard={handleInspectBoardCard}
             onStampImpact={sequencer.handleStampImpact}
+            lethal={lethal}
+            settling={settling}
+            onEndTurn={handleEndTurn}
+            telegram={telegramText}
+            leaning={readingTelegram}
+            onPickTelegram={openBriefing}
+            boardCard={liveBoardCardId ? { cardId: liveBoardCardId, instanceId: liveBoardInstanceId } : null}
+            onOpenCharts={effectiveClipboardOpen ? undefined : handleToggleClipboard}
+            onFlat={setFlat}
           />
 
           </React.Suspense>
 
-          <EnemyHqUpcomingOverlay state={presentedState} lang={lang} cameraMode={cameraMode} cameraOverride={sequencer.cameraOverride} isAnimating={isAnimating} reducedMotion={reducedMotion} onInspectBoardCard={handleInspectBoardCard} onExit={handleExitEnemyHq} />
-
           <BattleHudOverlay
             state={presentedState}
             lang={lang}
-            audioTier={audioMode}
             cameraMode={cameraMode}
             isAnimating={isAnimating}
-            sequencerSpeed={sequencer.speed}
-            hoveredCardUid={
-              briefingOpen || suppressInspectAndAp
-                ? null
-                : effectiveHoveredUid
-            }
-            selectedCardUid={
-              briefingOpen || undoSelecting ? null : selectedCardUid
-            }
-            inspectedBoardCardId={
-              briefingOpen || suppressInspectAndAp
-                ? null
-                : effectiveBoardCardId
-            }
-            inspectedBoardInstanceId={
-              briefingOpen || suppressInspectAndAp
-                ? null
-                : effectiveBoardInstanceId
-            }
+            hoveredCardUid={briefingOpen || suppressInspectAndAp ? null : effectiveHoveredUid}
+            selectedCardUid={briefingOpen || undoSelecting ? null : selectedCardUid}
             validations={validations}
+            lethal={lethal}
             enemySpotlight={sequencer.choreography.enemySpotlight}
-            apClipboardOpen={effectiveClipboardOpen}
-            pairAligned={cardPairAligned}
-            hasActiveApPreview={Boolean(activeApPreview)}
-            paused={isBackgroundPaused}
-            reducedMotion={reducedMotion}
             lockedRejectFeedback={lockedRejectFeedback}
+            notice={notice}
             undoSelecting={undoSelecting}
             undoableCount={undoableCards.length}
             undoableCards={undoableCards}
+            flat={flat}
+            away={film !== null}
             onClickUndoCard={handleClickUndoCard}
             onSelectUndoPolicy={handleSelectUndoPolicy}
             onCancelUndo={handleCancelUndo}
-            onReturnHome={() => {
-              navigateToView('home', () => {
-                setHasEnteredBattleOnce(false);
-                clearInteraction();
-              });
-            }}
-            onOpenBriefing={() => setManualBriefing(true)}
-            onOpenSettings={handleOpenSettings}
-            onToggleLang={toggleLang}
-            onCycleAudio={cycleAudio}
+            onOpenMenu={openMenu}
+            onOpenBriefing={openBriefing}
+            onToggleCharts={handleToggleClipboard}
             onSelectCameraMode={handleCameraModeChange}
-            onToggleSpeed={() => sequencer.setSpeed(sequencer.speed === 1 ? 2 : 1)}
-            onSkipAnimation={sequencer.skipAll} onDismissSpotlight={sequencer.dismissSpotlight}
-            onResetStage={handleResetStage}
+            onSkipAnimation={sequencer.skipAll}
+            onDismissSpotlight={sequencer.dismissSpotlight}
             onEndTurn={handleEndTurn}
             onCancelSelection={() => setSelectedCardUid(null)}
             onTargetEnemy={handleTargetEnemy}
             onTargetBoss={handleTargetBoss}
             onTargetShield={handleTargetShield}
-            onInspectBoardCard={handleInspectBoardCard}
-            onToggleApClipboard={handleToggleClipboard}
-            onInspectorPointerEnter={handleInspectorPointerEnter}
-            onInspectorPointerLeave={handleInspectorPointerLeave}
           />
+
+          {captionDue && (
+            <TypedCaption
+              key={telegramText.key}
+              lines={captionLines}
+              hold={2.2}
+              instant={reducedMotion}
+              className="hud-turn-caption"
+              testId="turn-caption"
+              onDone={() => setCaptioned(telegramText.key)}
+            />
+          )}
 
           {/* Compact Same-Height Zero-Scroll AP Economic Policy Board ("变化单") */}
           <div hidden={isAnimating || suppressInspectAndAp}>
@@ -1988,6 +2090,7 @@ export const App: React.FC = () => {
             commitFlashNonce={commitFlashNonce}
             lastCommitSummary={lastCommitSummary}
             onToggleCollapse={handleToggleClipboard}
+            pullTab={flat}
             onClose={handleCloseClipboard}
             onTabChange={handleClipboardTabChange}
             onMacroFocusChange={handleMacroFocusChange}
@@ -1998,73 +2101,50 @@ export const App: React.FC = () => {
           />
 
           </div>
-          {/* Keep the center clear for the card and subsequent reactions. */}
-          <QuotaLampOverlay event={quotaLampEvent} lang={lang} reducedMotion={reducedMotion} />
-
-          {/* Archival Cascaded-Undo Toast when retracting an earlier policy also retracts dependent later cards */}
-          {undoCascadeNotice && (
-            <div
-              key={undoCascadeNotice.nonce}
-              role="status"
-              aria-live="polite"
-              data-testid="undo-cascade-toast"
-              data-cascaded-count={undoCascadeNotice.cascadedCount}
-              className={`pointer-events-none fixed top-[68px] left-1/2 -translate-x-1/2 z-30 max-w-[min(92vw,580px)] px-4 py-2 rounded bg-[#0F1C1E] border border-[#C8AA7A] text-[#F5EFE2] shadow-[0_14px_36px_rgba(0,0,0,0.88)] flex items-center gap-2.5 ${
-                reducedMotion ? '' : 'animate-page-enter'
-              }`}
-            >
-              <Undo2 className="w-4 h-4 text-[#DFB96B] shrink-0" />
-              <div className="font-songti text-xs sm:text-sm font-bold leading-snug">
-                {isEn ? (
-                  <>
-                    Retracted{' '}
-                    {undoCascadeNotice.undoneTitleEn ? `"${undoCascadeNotice.undoneTitleEn}"` : 'policy'}
-                    {' · '}
-                    <span className="text-[#F2D593]">
-                      {undoCascadeNotice.cascadedCount} dependent later{' '}
-                      {undoCascadeNotice.cascadedCount === 1 ? 'policy' : 'policies'} also returned to hand
-                    </span>
-                    {undoCascadeNotice.cascadedNamesEn.length > 0 && (
-                      <span className="text-[#C7D3D0] font-normal">
-                        {' '}
-                        ({undoCascadeNotice.cascadedNamesEn.join(', ')})
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    已撤回
-                    {undoCascadeNotice.undoneTitleZh ? `「${undoCascadeNotice.undoneTitleZh}」` : '政策'}
-                    ，
-                    <span className="text-[#F2D593]">
-                      连带退回 {undoCascadeNotice.cascadedCount} 张依赖后续牌至手牌
-                    </span>
-                    {undoCascadeNotice.cascadedNamesZh.length > 0 && (
-                      <span className="text-[#C7D3D0] font-normal">
-                        （{undoCascadeNotice.cascadedNamesZh.join('、')}）
-                      </span>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-
           </div>
-          <SubturnBriefingModal
-            key={briefingKey}
-            open={briefingOpen}
-            ready={sceneReady}
-            isInitialLoad={isInitialBriefing}
-            briefing={activeBriefing}
-            country={country}
-            state={presentedState}
+          <TelegramReader
+            open={flat ? sheetOpen : readingTelegram && leant !== 'no'}
+            text={telegramText}
             lang={lang}
-            paused={isBackgroundPaused}
-            onDismiss={dismissBriefing}
+            flat={flat}
+            onPutDown={flat ? dismissBriefing : putTelegramDown}
           />
 
           </SceneBoundary>
+
+          {film && (
+            <OpeningFilm
+              key={film.id}
+              script={getFilmScript(film.country, film.stage)}
+              lang={lang}
+              drawn={tableDrawn}
+              paused={isBackgroundPaused || settingsOpen}
+              audioMode={audioMode}
+              reducedMotion={reducedMotion}
+              flat={flat}
+              telegram={telegramText}
+              onAct={handleFilmAct}
+              onGone={handleFilmGone}
+            />
+          )}
+
+          <PauseMenu
+            open={menuOpen}
+            lang={lang}
+            place={`${telegramText.place}　${telegramText.year}`}
+            audioTier={audioMode}
+            speed={sequencer.speed}
+            inert={settingsOpen}
+            onClose={closeMenu}
+            onOpenBriefing={calm ? () => { closeMenu(); openBriefing(); } : undefined}
+            onOpenCharts={calm ? () => { closeMenu(); if (!effectiveClipboardOpen) handleToggleClipboard(); } : undefined}
+            onReset={() => { closeMenu(); handleResetStage(); }}
+            onCycleAudio={cycleAudio}
+            onToggleLang={toggleLang}
+            onToggleSpeed={() => sequencer.setSpeed(sequencer.speed === 1 ? 2 : 1)}
+            onOpenSettings={handleOpenSettings}
+            onReturnHome={handleReturnHome}
+          />
 
           {/* Fullscreen 4-Chart Analytical Modal */}
           <ChartZoomModal
@@ -2116,15 +2196,9 @@ export const App: React.FC = () => {
             onReplayStage={handleResetStage}
             onProceedStage2={() => setShowTransitionModal(true)}
             onTryRouteB={handleTryRouteB}
-            onReturnHome={() => {
-              navigateToView('home', () => {
-                setHasEnteredBattleOnce(false);
-                clearInteraction();
-              });
-            }}
+            onReturnHome={handleReturnHome}
             onReturnCountrySelect={() => {
               navigateToView('country_select', () => {
-                setHasEnteredBattleOnce(false);
                 clearInteraction();
               });
             }}
@@ -2147,16 +2221,14 @@ export const App: React.FC = () => {
         onChangeReducedMotion={setReducedMotion}
       />
 
-      {/* Subtle Vault-Emerald Architectural Crossfade Veil during View Transitions */}
+      {/* What the pages are cut on (components/site.css) */}
       <div
         aria-hidden="true"
         data-testid="page-transition-veil"
-        className={`fixed inset-0 z-[70] flex items-center justify-center ${veilClass}`}
-      >
-        {activeTransitionSpec.veilMode === 'default' && (
-          <div className="w-40 h-[1.5px] bg-gradient-to-r from-transparent via-[#C4A675] to-transparent" />
-        )}
-      </div>
+        className="ekon-veil fixed inset-0 z-[70]"
+        data-veil={reducedMotion ? 'none' : activeTransitionSpec.veilMode}
+        data-active={(!reducedMotion && viewTransition.phase === 'leaving') || undefined}
+      />
     </div>
   );
 };

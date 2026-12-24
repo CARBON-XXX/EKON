@@ -1,19 +1,24 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, ThreeEvent } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import type { CardId, LanguageMode, MinionInstance } from '../engine/types';
 import type { CardActivationTone } from '../sequencer/types';
 import { getOrCreateCardTexture } from './CardTextureCache';
+import type { CardFlight } from './handDeal';
 
 let cachedSoftHaloTex: THREE.CanvasTexture | null = null;
 const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
 const HAND_EMISSIVE_INTENSITY = 0.3;
 const HAND_EMISSIVE_COLOR = '#FFF8EC';
-const DISABLED_HAND_EMISSIVE_INTENSITY = 0.08;
-const DISABLED_HAND_EMISSIVE_COLOR = '#B4BAC2';
-const DISABLED_FRONT_TINT = '#868B91';
-const DISABLED_EDGE_TINT = '#3A3E44';
+/** Black metal neither scatters nor mirrors the lamps: only the card's own light is left */
+const OWN_LIGHT_TINT = '#000000';
+// Unavailable (Undo with nothing to take back): ~62% of the normal on-screen brightness, still fully readable
+const DISABLED_HAND_EMISSIVE_INTENSITY = 0.2;
+const DISABLED_HAND_EMISSIVE_COLOR = '#F2F0EC';
+const DISABLED_FRONT_TINT = '#CDCFD1';
+const DISABLED_EDGE_TINT = '#777B80';
+const DISABLED_ENV_INTENSITY = 0.3;
 
 interface SharedCardPlaneResources {
   hitboxGeo: THREE.PlaneGeometry;
@@ -262,10 +267,14 @@ export interface Card3DProps {
   rejectNonce?: number;
   /** Bright warm local surface lift strictly for bottom hand cards (Req #1) */
   isHandCard?: boolean;
+  /** For a card read close to the lens: it shines by this much itself and hardly takes the lamps, which would bleach it */
+  ownLight?: number;
   /** Faster smoothing lambda for snappy hover fan response */
   smoothLambda?: number;
   /** Disable raycasting on the visual card mesh when driven by a stationary external hitbox */
   disableRaycast?: boolean;
+  /** Carries the card along a path of its own; `position`, `rotation` and `scale` take over where it lets go */
+  flight?: CardFlight;
   onClick?: (e: ThreeEvent<MouseEvent>) => void;
   onPointerDown?: (e: ThreeEvent<PointerEvent>) => void;
   onPointerOver?: (e: ThreeEvent<PointerEvent>) => void;
@@ -308,8 +317,10 @@ export const Card3D: React.FC<Card3DProps> = ({
   isIntl = false,
   rejectNonce = 0,
   isHandCard = false,
+  ownLight,
   smoothLambda = 12,
   disableRaycast = false,
+  flight,
   onClick,
   onPointerDown,
   onPointerOver,
@@ -329,6 +340,7 @@ export const Card3D: React.FC<Card3DProps> = ({
     envMapIntensity: number;
   } | null>(null);
   const lockOverlayRef = useRef<THREE.Object3D | null>(null);
+  const shadowRef = useRef<THREE.Mesh>(null);
   const haloRef = useRef<THREE.Mesh>(null);
   const activationWaveRef = useRef<THREE.Mesh>(null);
   const sharedPlanes = useMemo(() => getSharedCardPlaneResources(), []);
@@ -462,7 +474,8 @@ export const Card3D: React.FC<Card3DProps> = ({
     }
   }, [rejectNonce]);
 
-  useEffect(() => {
+  // The model comes with its chains on and nothing printed on it: all of this has to be done before it is first drawn
+  useLayoutEffect(() => {
     let clonedFrontMat: THREE.MeshStandardMaterial | null = null;
     let originalFrontMat: THREE.Material | THREE.Material[] | null = null;
     let frontMesh: THREE.Mesh | null = null;
@@ -527,23 +540,23 @@ export const Card3D: React.FC<Card3DProps> = ({
           mat.clearcoatRoughness = 1;
         }
         mat.map = baseTexture;
-        mat.color.set(incapacitated ? '#94979C' : disabled ? DISABLED_FRONT_TINT : '#FFFFFF');
+        mat.color.set(incapacitated ? '#94979C' : disabled ? DISABLED_FRONT_TINT : ownLight ? OWN_LIGHT_TINT : '#FFFFFF');
         if (isHandCard) {
           mat.emissiveMap = baseTexture;
           mat.emissive.set(disabled ? DISABLED_HAND_EMISSIVE_COLOR : HAND_EMISSIVE_COLOR);
           mat.emissiveIntensity = disabled
             ? DISABLED_HAND_EMISSIVE_INTENSITY
-            : HAND_EMISSIVE_INTENSITY;
+            : (ownLight ?? HAND_EMISSIVE_INTENSITY);
           mat.roughness = incapacitated ? 0.86 : disabled ? 0.92 : 0.55;
-          mat.metalness = disabled ? 0 : 0.03;
-          mat.envMapIntensity = disabled ? 0.14 : 0.45;
+          mat.metalness = ownLight ? 1 : disabled ? 0 : 0.03;
+          mat.envMapIntensity = disabled ? DISABLED_ENV_INTENSITY : 0.45;
         } else {
           mat.emissiveMap = null;
           mat.emissive.set('#000000');
           mat.emissiveIntensity = 0;
           mat.roughness = incapacitated ? 0.86 : disabled ? 0.92 : 0.48;
           mat.metalness = disabled ? 0 : 0.04;
-          mat.envMapIntensity = disabled ? 0.14 : 0.48;
+          mat.envMapIntensity = disabled ? DISABLED_ENV_INTENSITY : 0.48;
         }
         mat.needsUpdate = true;
         obj.material = mat;
@@ -574,7 +587,7 @@ export const Card3D: React.FC<Card3DProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardScene]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (frontMeshRef.current) {
       frontMeshRef.current.castShadow = !isHandCard;
     }
@@ -582,7 +595,7 @@ export const Card3D: React.FC<Card3DProps> = ({
       frontMatRef.current.map = baseTexture;
       frontMatRef.current.emissiveMap = isHandCard ? baseTexture : null;
       frontMatRef.current.color.set(
-        incapacitated ? '#94979C' : disabled ? DISABLED_FRONT_TINT : '#FFFFFF',
+        incapacitated ? '#94979C' : disabled ? DISABLED_FRONT_TINT : ownLight ? OWN_LIGHT_TINT : '#FFFFFF',
       );
       frontMatRef.current.roughness = incapacitated
         ? 0.86
@@ -591,15 +604,15 @@ export const Card3D: React.FC<Card3DProps> = ({
           : isHandCard
             ? 0.55
             : 0.48;
-      frontMatRef.current.metalness = disabled ? 0 : isHandCard ? 0.03 : 0.04;
-      frontMatRef.current.envMapIntensity = disabled ? 0.14 : isHandCard ? 0.45 : 0.48;
+      frontMatRef.current.metalness = ownLight ? 1 : disabled ? 0 : isHandCard ? 0.03 : 0.04;
+      frontMatRef.current.envMapIntensity = ownLight ? 0 : disabled ? DISABLED_ENV_INTENSITY : isHandCard ? 0.45 : 0.48;
       if (isHandCard) {
         frontMatRef.current.emissive.set(
           disabled ? DISABLED_HAND_EMISSIVE_COLOR : HAND_EMISSIVE_COLOR,
         );
         frontMatRef.current.emissiveIntensity = disabled
           ? DISABLED_HAND_EMISSIVE_INTENSITY
-          : HAND_EMISSIVE_INTENSITY;
+          : (ownLight ?? HAND_EMISSIVE_INTENSITY);
       } else {
         frontMatRef.current.emissive.set('#000000');
         frontMatRef.current.emissiveIntensity = 0;
@@ -620,9 +633,9 @@ export const Card3D: React.FC<Card3DProps> = ({
       }
       edgeMatRef.current.needsUpdate = true;
     }
-  }, [baseTexture, isHandCard, incapacitated, disabled]);
+  }, [baseTexture, isHandCard, ownLight, incapacitated, disabled]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lockOverlayRef.current) {
       lockOverlayRef.current.visible = isLocked;
     }
@@ -783,6 +796,15 @@ export const Card3D: React.FC<Card3DProps> = ({
     );
     grp.scale.setScalar(currentBaseScale.current * addScale);
 
+    const flying = flight?.(grp) ?? false;
+    if (flying) {
+      currentBasePos.current.copy(grp.position);
+      currentBaseRot.current.copy(grp.rotation);
+      currentBaseScale.current = grp.scale.x;
+    }
+    // It lies right behind the card and would cover its back
+    if (shadowRef.current) shadowRef.current.visible = !flying;
+
     const actPalette = isActivating ? getActivationTonePalette(activationToneRef.current) : null;
     const actInten = Math.min(1.4, Math.max(0.65, activationIntensityRef.current));
 
@@ -816,7 +838,7 @@ export const Card3D: React.FC<Card3DProps> = ({
       const baseEmissive = isHandCard
         ? disabled
           ? DISABLED_HAND_EMISSIVE_INTENSITY
-          : HAND_EMISSIVE_INTENSITY
+          : (ownLight ?? HAND_EMISSIVE_INTENSITY)
         : 0;
       const baseEmissiveColor = disabled ? DISABLED_HAND_EMISSIVE_COLOR : HAND_EMISSIVE_COLOR;
       if (incapacitateTimer.current > 0) {
@@ -845,11 +867,12 @@ export const Card3D: React.FC<Card3DProps> = ({
       } else if (isActivating && actPalette) {
         frontMatRef.current.emissive.set(actPalette.emissive);
         frontMatRef.current.emissiveIntensity =
-          baseEmissive + actRiseEnv * (reducedMotionRef.current ? 0.34 : 0.54) * actInten;
+          baseEmissive + actRiseEnv * 0.2 * actInten;
       } else if (pulseTimer.current > 0) {
         const f = Math.sin((pulseTimer.current / 0.36) * Math.PI);
         frontMatRef.current.emissive.set(isIntl ? '#4E86B5' : '#C9A45A');
-        frontMatRef.current.emissiveIntensity = baseEmissive + f * 0.42;
+        // A brightening, not a veil: the card has to stay readable while it is being shown
+        frontMatRef.current.emissiveIntensity = baseEmissive + f * 0.12;
       } else if (isHandCard) {
         frontMatRef.current.emissive.set(baseEmissiveColor);
         frontMatRef.current.emissiveIntensity = baseEmissive;
@@ -880,7 +903,7 @@ export const Card3D: React.FC<Card3DProps> = ({
           targetHaloOpacity = 0.36 + pulse * 0.16;
         }
       }
-      const haloK = 1 - Math.exp(-Math.min(smoothLambda * 1.4, 8) * dt);
+      const haloK = 1 - Math.exp(-Math.min(smoothLambda * 1.4, 16) * dt);
       haloOpacityRef.current = THREE.MathUtils.lerp(haloOpacityRef.current, targetHaloOpacity, haloK);
       const nextHex =
         isActivating && actPalette
@@ -935,6 +958,7 @@ export const Card3D: React.FC<Card3DProps> = ({
 
       {/* Grounded contact shadow directly beneath borderless card */}
       <mesh
+        ref={shadowRef}
         position={[0.02, -0.02, -0.024]}
         geometry={sharedPlanes.shadowGeo}
         material={sharedPlanes.shadowMat}

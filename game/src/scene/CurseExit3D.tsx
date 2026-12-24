@@ -2,15 +2,17 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { PracticeView } from '../data/practiceDesk';
-import type { LanguageMode } from '../engine/types';
-import type { CurseExit } from '../sequencer/types';
+import type { CardId, LanguageMode } from '../engine/types';
+import type { CurseEntry, CurseExit } from '../sequencer/types';
 import { CARD_CATALOG } from '../engine/cards';
 import { Card3D } from './Card3D';
 import { getOrCreateCardTexture } from './CardTextureCache';
+import { getParticleSystem } from './fx/ParticleSystem3D';
+import { ANCHOR_POSITIONS, getHandSlotPose, HAND_REST_SCALE } from './spatialAnchors';
 
 type Props = { effect: CurseExit; lang: LanguageMode; practice?: PracticeView; reducedMotion?: boolean };
 
-// Shared vertical-strip paper-shred / Inscryption incineration boundary controlling both face & ash motes.
+// Shared vertical-strip paper-shred / Inscryption incineration boundary controlling the card face.
 // `burnProgress` runs 0 -> 1 over the crisp <=400ms incineration window after initial card lift.
 const front = `
   uniform float burnProgress;
@@ -76,9 +78,58 @@ const paper = front + `
   }
 `;
 
+const paperVertex = `
+  varying vec2 coord;
+  void main(){coord=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
+`;
+
+/** One of each material that a curse brings along (Understudies.tsx) */
+export const createCurseSamples = (map: THREE.Texture): THREE.Material[] => [
+  new THREE.MeshBasicMaterial({ map, toneMapped: false }),
+  new THREE.ShaderMaterial({
+    uniforms: { face: { value: map }, burnProgress: { value: 0 }, ash: { value: false }, reduced: { value: false } },
+    vertexShader: paperVertex,
+    fragmentShader: paper,
+    toneMapped: false,
+  }),
+];
+
+const CARD_PLANE: [number, number] = [1.2, 1.8];
+
+/** The rest of the fan, drawn exactly where the live hand leaves it. */
+function HandAround({
+  hand, skip, slotCount, lang, practice,
+}: { hand: CardId[]; skip: number; slotCount: number; lang: LanguageMode; practice?: PracticeView }) {
+  return (
+    <>
+      {hand.map((id, i) => {
+        if (i === skip) return null;
+        const pose = getHandSlotPose(i, slotCount);
+        return (
+          <Card3D
+            key={i}
+            cardId={id}
+            lang={lang}
+            practiceFace={practice?.faces[id]}
+            isHandCard
+            position={pose.position}
+            rotation={pose.rotation}
+            scale={HAND_REST_SCALE}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * Burns a curse where it sits in the hand. The sheet never leaves its slot: it swells slightly as it
+ * catches, chars from the bottom edge up, and the shared particle system lifts embers and dark ash off it.
+ */
 export function CurseExit3D({ effect, lang, practice, reducedMotion }: Props) {
   const group = useRef<THREE.Group>(null);
   const elapsed = useRef(0);
+  const ignited = useRef(false);
   const ash = effect.action === 'cleanse';
   const practiceFace = practice?.faces[effect.cardId];
 
@@ -94,132 +145,148 @@ export function CurseExit3D({ effect, lang, practice, reducedMotion }: Props) {
 
   useEffect(() => {
     elapsed.current = 0;
+    ignited.current = false;
     uniforms.burnProgress.value = 0;
   }, [effect.nonce, uniforms]);
 
-  const motes = useMemo(() => {
-    const count = ash ? 960 : 520;
-    const positions = new Float32Array(count * 3);
-    // Deterministic seeded distribution for crisp strip-aligned ash & ember motes
-    let s = ((effect.nonce * 2654435761) >>> 0) || 1;
-    const rand = () => {
-      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-      return s / 0xffffffff;
-    };
-    for (let i = 0; i < positions.length; i++) positions[i] = rand();
-    return positions;
-  }, [ash, effect.nonce]);
-
-  const mid = (effect.hand.length - 1) / 2;
+  // The live hand keeps a permanent undo card at its right end outside practice mode.
+  const slotCount = effect.hand.length + (practice ? 0 : 1);
+  const pose = getHandSlotPose(effect.slot, slotCount);
   const burnStart = THREE.MathUtils.clamp(
     effect.burnStartRatio ?? (effect.action === 'retain' ? 0.44 : 0.22),
     0.1,
     0.55,
   );
-  const burnEnd = effect.action === 'retain' ? 0.94 : 0.90;
+  const burnEnd = effect.action === 'retain' ? 0.94 : 0.9;
 
   useFrame((_, rawDelta) => {
     if (!group.current) return;
-    const dt = Math.min(rawDelta, 0.05);
-    elapsed.current += dt * 1000;
+    elapsed.current += Math.min(rawDelta, 0.05) * 1000;
     const dur = Math.max(240, effect.durationMs);
     const t = Math.min(1, elapsed.current / dur);
-    const liftWindow = Math.min(burnStart, 0.24);
-    const lift = reducedMotion ? 1 : THREE.MathUtils.smoothstep(t, 0, liftWindow);
-    const x0 = (effect.slot - mid) * 0.9;
     const burnU = THREE.MathUtils.clamp((t - burnStart) / Math.max(0.05, burnEnd - burnStart), 0, 1);
 
-    // Subtle crisp shudder right as ignition catches, zero bouncy overshoot
-    const ignitionJitter =
-      !reducedMotion && burnU > 0 && burnU < 0.22
-        ? Math.sin(burnU * 140) * 0.014 * (1 - burnU / 0.22)
-        : 0;
+    if (burnU > 0 && !ignited.current) {
+      ignited.current = true;
+      if (!reducedMotion) {
+        getParticleSystem().curseIncinerate(
+          [pose.position[0], pose.position[1], pose.position[2] + 0.04],
+          CARD_PLANE[0] * HAND_REST_SCALE,
+          CARD_PLANE[1] * HAND_REST_SCALE,
+          dur * (burnEnd - burnStart),
+          0,
+          ash,
+        );
+      }
+    }
 
-    group.current.position.set(x0 * (1 - lift) + ignitionJitter, 1.27 + 0.5 * lift, 5.82 + 0.38 * lift);
-    group.current.scale.setScalar(0.65 + 0.35 * lift);
-    uniforms.burnProgress.value = burnU;
+    const swell = reducedMotion ? 0 : THREE.MathUtils.smoothstep(t, 0, burnStart) * 0.05;
+    const shudder =
+      !reducedMotion && burnU > 0 && burnU < 0.22 ? Math.sin(burnU * 140) * 0.01 * (1 - burnU / 0.22) : 0;
+    group.current.position.set(pose.position[0] + shudder, pose.position[1], pose.position[2] + 0.03);
+    group.current.scale.setScalar(HAND_REST_SCALE * (1 + swell));
     group.current.visible = t < 1;
+    uniforms.burnProgress.value = burnU;
   });
 
   return (
     <>
-      {effect.hand.map((id, i) =>
-        i === effect.slot ? null : (
-          <Card3D
-            key={i}
-            cardId={id}
-            lang={lang}
-            practiceFace={practice?.faces[id]}
-            isHandCard
-            position={[(i - mid) * 0.9, 1.03 - 0.04 * (i - mid) ** 2, 5.54]}
-            rotation={[-0.3, 0, -0.065 * (i - mid)]}
-            scale={0.7}
-          />
-        ),
-      )}
-      <group ref={group} rotation={[-0.36, 0, 0]}>
+      <HandAround hand={effect.hand} skip={effect.slot} slotCount={slotCount} lang={lang} practice={practice} />
+      <group ref={group} rotation={pose.rotation}>
         <mesh renderOrder={20}>
-          <planeGeometry args={[1.36, 2.04]} />
+          <planeGeometry args={CARD_PLANE} />
           <shaderMaterial
             transparent={Boolean(reducedMotion)}
             uniforms={uniforms}
             toneMapped={false}
-            vertexShader={`
-              varying vec2 coord;
-              void main(){coord=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
-            `}
+            vertexShader={paperVertex}
             fragmentShader={paper}
           />
         </mesh>
-        {!reducedMotion && (
-          <points frustumCulled={false} renderOrder={22}>
-            <bufferGeometry>
-              <bufferAttribute attach="attributes-position" args={[motes, 3]} />
-            </bufferGeometry>
-            <shaderMaterial
-              transparent
-              depthWrite={false}
-              toneMapped={false}
-              uniforms={uniforms}
-              vertexShader={
-                front +
-                `
-                varying float alpha;
-                varying float seed;
-                void main(){
-                  seed = position.z;
-                  float age = burnProgress - stripBoundary(position.xy);
-                  float a = clamp(age / (0.18 + 0.22 * seed), 0.0, 1.0);
-                  alpha = step(0.0, age) * (1.0 - a) * (1.0 - smoothstep(0.88, 1.0, burnProgress));
-                  vec2 p = (position.xy - 0.5) * vec2(1.36, 2.04);
-                  if (ash) {
-                    p.x += (0.28 + seed * 0.95) * a * a;
-                    p.y += a * (0.48 + 0.52 * seed + 0.12 * sin(7.0 * a + seed * 18.0));
-                  } else {
-                    p.x += a * (0.14 * sin(seed * 48.0 + 7.0 * a) + (seed - 0.5) * 0.32);
-                    p.y += a * (0.42 + seed * 0.96);
-                  }
-                  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 0.035 + 0.28 * a * seed, 1.0);
-                  gl_PointSize = (1.0 - 0.55 * a) * (ash ? 1.8 + seed * 3.4 : 1.2 + seed * 2.8);
-                }
-              `
-              }
-              fragmentShader={`
-                uniform bool ash;
-                varying float alpha;
-                varying float seed;
-                void main(){
-                  float r = length(gl_PointCoord - 0.5);
-                  vec3 ashCol = mix(vec3(0.24, 0.21, 0.18), vec3(0.62, 0.58, 0.52), seed);
-                  vec3 emberCol = mix(vec3(0.18, 0.14, 0.11), vec3(0.95, 0.22, 0.04), step(0.45, seed));
-                  vec3 color = ash ? ashCol : emberCol;
-                  gl_FragColor = vec4(color, alpha * (1.0 - smoothstep(0.24, 0.5, r)));
-                  #include <colorspace_fragment>
-                }
-              `}
-            />
-          </points>
-        )}
+      </group>
+    </>
+  );
+}
+
+/** Point on the hand close-up's view axis where the curse is held up to be read. */
+const ENTRY_HOLD: readonly [number, number, number] = [0, 2.24, 7.12];
+
+type EntryProps = { effect: CurseEntry; lang: LanguageMode; practice?: PracticeView; reducedMotion?: boolean };
+
+/** A curse arriving: thrown from the enemy desk, held up close in dark red mist, then dropped into its slot. */
+export function CurseEntry3D({ effect, lang, practice, reducedMotion }: EntryProps) {
+  const group = useRef<THREE.Group>(null);
+  const elapsed = useRef(0);
+  const misted = useRef(false);
+  const practiceFace = practice?.faces[effect.cardId];
+  const slotCount = effect.hand.length + (practice ? 0 : 1);
+  const pose = getHandSlotPose(effect.slot, slotCount);
+  const map = useMemo(
+    () => getOrCreateCardTexture({ cardId: effect.cardId, lang, practiceFace }),
+    [effect.cardId, lang, practiceFace],
+  );
+  const geometry = useMemo(() => {
+    const g = new THREE.PlaneGeometry(CARD_PLANE[0], CARD_PLANE[1]);
+    const uv = g.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));
+    return g;
+  }, []);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  useEffect(() => {
+    elapsed.current = 0;
+    misted.current = false;
+  }, [effect.nonce]);
+
+  useFrame((_, rawDelta) => {
+    const g = group.current;
+    if (!g) return;
+    elapsed.current += Math.min(rawDelta, 0.05) * 1000;
+    const t = Math.min(1, elapsed.current / Math.max(240, effect.durationMs));
+    const { holdStartRatio: a, holdEndRatio: b } = effect;
+    const [hx, hy, hz] = ENTRY_HOLD;
+    if (t < a) {
+      const u = reducedMotion ? 1 : 1 - Math.pow(1 - t / a, 3);
+      const [fx, fy, fz] = ANCHOR_POSITIONS.enemyHqBeam;
+      g.position.set(
+        THREE.MathUtils.lerp(fx, hx, u),
+        THREE.MathUtils.lerp(fy + 0.4, hy, u) + Math.sin(u * Math.PI) * 0.7,
+        THREE.MathUtils.lerp(fz, hz, u),
+      );
+      g.rotation.set(THREE.MathUtils.lerp(-1.2, -0.36, u), 0, (1 - u) * 0.5);
+      g.scale.setScalar(THREE.MathUtils.lerp(0.55, 1, u));
+    } else if (t < b) {
+      if (!misted.current) {
+        misted.current = true;
+        getParticleSystem().curseMist([hx, hy, hz], effect.durationMs * (b - a));
+      }
+      const u = (t - a) / (b - a);
+      g.position.set(hx, hy + (reducedMotion ? 0 : Math.sin(u * Math.PI) * 0.035), hz);
+      g.rotation.set(-0.36, 0, 0);
+      g.scale.setScalar(1 + (reducedMotion ? 0 : 0.045 * Math.sin(u * Math.PI)));
+    } else {
+      const u = (t - b) / Math.max(0.01, 1 - b);
+      const e = u * u * (3 - 2 * u);
+      g.position.set(
+        THREE.MathUtils.lerp(hx, pose.position[0], e),
+        THREE.MathUtils.lerp(hy, pose.position[1], e),
+        THREE.MathUtils.lerp(hz, pose.position[2] + 0.03, e),
+      );
+      g.rotation.set(
+        THREE.MathUtils.lerp(-0.36, pose.rotation[0], e),
+        pose.rotation[1] * e,
+        pose.rotation[2] * e,
+      );
+      g.scale.setScalar(THREE.MathUtils.lerp(1, HAND_REST_SCALE, e));
+    }
+  });
+
+  return (
+    <>
+      <HandAround hand={effect.hand} skip={effect.slot} slotCount={slotCount} lang={lang} practice={practice} />
+      <group ref={group} position={[ENTRY_HOLD[0], -20, ENTRY_HOLD[2]]}>
+        <mesh geometry={geometry} renderOrder={20}>
+          <meshBasicMaterial map={map} toneMapped={false} />
+        </mesh>
       </group>
     </>
   );

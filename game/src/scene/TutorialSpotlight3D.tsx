@@ -124,12 +124,12 @@ export const TutorialSpotlight3D: React.FC<TutorialSpotlight3DProps> = ({
     if (outerRingRef.current) {
       outerRingRef.current.rotation.z = t * 0.28;
       outerRingRef.current.scale.setScalar(curRadius.current * (1 + pulse * 0.04));
-      outerMat.opacity = curOpacity.current * (0.48 + pulse * 0.24);
+      outerMat.opacity = curOpacity.current * (0.20 + pulse * 0.12);
     }
     if (innerRingRef.current) {
       innerRingRef.current.rotation.z = -t * 0.42;
       innerRingRef.current.scale.setScalar(curRadius.current * 0.88);
-      innerMat.opacity = curOpacity.current * (0.34 + pulse * 0.18);
+      innerMat.opacity = curOpacity.current * (0.10 + pulse * 0.06);
     }
   });
 
@@ -142,7 +142,7 @@ export const TutorialSpotlight3D: React.FC<TutorialSpotlight3DProps> = ({
         raycast={NOOP_RAYCAST}
         renderOrder={7}
       >
-        <ringGeometry args={[0.93, 1.0, 48]} />
+        <ringGeometry args={[0.972, 1.0, 72]} />
       </mesh>
       <mesh
         ref={innerRingRef}
@@ -151,7 +151,7 @@ export const TutorialSpotlight3D: React.FC<TutorialSpotlight3DProps> = ({
         raycast={NOOP_RAYCAST}
         renderOrder={7}
       >
-        <ringGeometry args={[0.96, 0.99, 48]} />
+        <ringGeometry args={[0.982, 0.994, 72]} />
       </mesh>
     </group>
   );

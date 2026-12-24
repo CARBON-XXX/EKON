@@ -4,6 +4,7 @@ import type {
   ChartSocialImpact,
   GameState,
 } from './types';
+import { isLastTurn } from './reducer';
 
 function analyzeMoneyMarket(
   state: GameState,
@@ -163,7 +164,7 @@ function analyzeTAccount(
   const prefixZh = preview ? '预计：' : '';
   const prefixEn = preview ? 'Projected: ' : '';
 
-  if (state.country === 'zimbabwe' && state.stage === 2 && state.subturn < 3) {
+  if (state.country === 'zimbabwe' && state.stage === 2 && !isLastTurn(state)) {
     return {
       titleZh: '外币现金与银行存款',
       titleEn: 'Foreign Cash & Deposits',

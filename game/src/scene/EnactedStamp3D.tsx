@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { useDeskProps } from './deskProps';
 import { ANCHOR_POSITIONS } from './spatialAnchors';
 import type { StampTrigger } from '../sequencer/types';
 
@@ -16,15 +16,14 @@ const REST_POS = new THREE.Vector3(...ANCHOR_POSITIONS.stampRest);
 const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
 
 /**
- * V3.4 Synchronized Physical Wood-and-Brass ENACTED Stamp (`enacted_stamp.glb`):
+ * The ENACTED stamp (`stamp` in scripts/props_desk.py): wood on iron, resting in its ink tin.
  * - Consumes sequencer-computed `durationMs`, `impactRatio`, and `speed` directly
  *   so the downward slam lands on the EXACT single frame as `beat.onImpact` audio/shake
  *   at both 1x and 2x (P0-1: zero double-stamp!).
  * - Snaps cleanly back to `REST_POS` whenever `trigger` clears (zero replay/ghosting).
  */
 export const EnactedStamp3D: React.FC<EnactedStamp3DProps> = ({ trigger, onImpact }) => {
-  const gltf = useGLTF('./assets/models/enacted_stamp.glb');
-  const stampScene = useMemo(() => gltf.scene.clone(true), [gltf.scene]);
+  const { material, part } = useDeskProps('desk');
 
   const groupRef = useRef<THREE.Group>(null);
   const inkRingRef = useRef<THREE.Mesh>(null);
@@ -40,16 +39,6 @@ export const EnactedStamp3D: React.FC<EnactedStamp3DProps> = ({ trigger, onImpac
   });
   const onImpactRef = useRef(onImpact);
   onImpactRef.current = onImpact;
-
-  useEffect(() => {
-    stampScene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.raycast = NOOP_RAYCAST;
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-      }
-    });
-  }, [stampScene]);
 
   useEffect(() => {
     if (!trigger || trigger.nonce === 0) {
@@ -173,7 +162,7 @@ export const EnactedStamp3D: React.FC<EnactedStamp3DProps> = ({ trigger, onImpac
         rotation={[0, -0.25, 0]}
         scale={0.85}
       >
-        <primitive object={stampScene} />
+        <mesh geometry={part('stamp')} material={material} castShadow receiveShadow raycast={NOOP_RAYCAST} />
       </group>
 
       {/* Matte Archival Ink Imprint Ring (Crimson domestic / Prussian Blue INTL) */}
@@ -196,5 +185,3 @@ export const EnactedStamp3D: React.FC<EnactedStamp3DProps> = ({ trigger, onImpac
     </group>
   );
 };
-
-useGLTF.preload('./assets/models/enacted_stamp.glb');

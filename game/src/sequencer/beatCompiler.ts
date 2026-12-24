@@ -12,8 +12,9 @@ import type {
   Stats,
 } from '../engine/types';
 import { CARD_CATALOG } from '../engine/cards';
+import { replayTurnPlays } from '../engine/reducer';
 import { audioDirector } from '../audio/AudioDirector';
-import { computeDialRollDurationMs } from '../scene/PedestalCanvasTexture';
+import { computeDialRollDurationMs } from '../scene/dialRoll';
 import {
   ANCHOR_POSITIONS,
   PARCHMENT_LEDGER_BOUNDS,
@@ -24,6 +25,8 @@ import {
   getPlayerOngoingAnchor,
   getPlayerSlotPos,
   getStagedPolicyAnchor,
+  getSettlementZonesAt,
+  type SettlementZone,
   getStatueCameraPreset,
   resolveEntityWorldPos,
 } from '../scene/spatialAnchors';
@@ -32,9 +35,11 @@ import {
   type BeatRuntimeContext,
   type CardActivationTrigger,
   type CardFlightStyle,
+  type CardLandingKind,
   type ChoreographyBeat,
   type ChoreographyBeatKind,
   type CurseExit,
+  type ParticleBurst,
   type StagedPolicyVanishItem,
   type StagedPolicyVanishReason,
 } from './types';
@@ -49,6 +54,20 @@ const CONDUIT_CRIMSON: readonly [string, string] = ['#8E1E1A', '#4A0D0B'];
 const CONDUIT_GOLD: readonly [string, string] = ['#B59352', '#6B5329'];
 const CONDUIT_PRUSSIAN: readonly [string, string] = ['#2B5878', '#19354B'];
 
+/** Top of the split-flap clock, where the gold hologram drops in. */
+const HQ_CLOCK_MOUTH: [number, number, number] = [
+  ANCHOR_POSITIONS.enemyHq[0] - 0.46,
+  1.02,
+  ANCHOR_POSITIONS.enemyHq[2] + 0.12,
+];
+
+/** Where floating Crisis Pressure labels rise from: the clock's left shoulder, clear of the gold figure and of the two plates. */
+const HQ_LABEL_POS: [number, number, number] = [
+  ANCHOR_POSITIONS.enemyHq[0] - 1.24,
+  1.12,
+  ANCHOR_POSITIONS.enemyHq[2],
+];
+
 const SHOCK_POLICY_IDS = new Set<string>([
   'ar1_rodrigazo_adjust',
   'ar1_plan_bonex',
@@ -61,6 +80,16 @@ let nextEnemyHqFlapNonce = 0;
 let nextEnemyHqNixieNonce = 0;
 let nextTriggerNonceSeq = 0;
 const allocTriggerNonce = (): number => ++nextTriggerNonceSeq;
+
+/** Adds particle bursts for this frame; the scene emits each id exactly once. */
+function fireParticleBursts(ctx: BeatRuntimeContext, bursts: Omit<ParticleBurst, 'id'>[]): void {
+  if (bursts.length === 0) return;
+  const stamped = bursts.map((b) => ({ ...b, id: `burst_${allocTriggerNonce()}` }));
+  ctx.updateChoreography((p) => ({
+    ...p,
+    particleBursts: [...(p.particleBursts ?? []).slice(-12), ...stamped],
+  }));
+}
 
 function fireCardActivation(
   ctx: BeatRuntimeContext,
@@ -107,8 +136,14 @@ function buildStagedPolicyVanishItems(
 /** Extra close-up reaction hold after every enemy death animation finishes (0.5s at 1x) */
 const DEATH_POST_HOLD_MS = 500;
 
-/** Crisp staggered launch interval between cards in a cohesive multi-card enemy drop wave (ms @ 1x) */
-const ENEMY_WAVE_STAGGER_MS = 160;
+/**
+ * The machine throws the enemy's cards face down, one every `shotMs`, then he turns them over one by one (ms @ 1x). It needs
+ * `leadMs` to wake up and turn. The first card is open `turnMs` after the last one was thrown, each of the others as soon as
+ * the same hand, or his other one, can have seen to it.
+ */
+const ENEMY_DEAL = { leadMs: 420, shotMs: 270, turnMs: 1410, sameHandMs: 1060, otherHandMs: 620, tailMs: 310 } as const;
+/** With reduced motion the cards just appear in their places */
+const ENEMY_DEAL_REDUCED = { leadMs: 0, shotMs: 0, turnMs: 146, sameHandMs: 100, otherHandMs: 100, tailMs: 174 } as const;
 
 /** Dedicated rotating spotlight reading time for each newly dropped enemy card (2s @ 1x) */
 const ENEMY_SPOTLIGHT_DURATION_MS = 2000;
@@ -124,21 +159,8 @@ function isPierceCardId(cardId: CardId | undefined): boolean {
   return Boolean(CARD_CATALOG[cardId]?.pierceTaunt);
 }
 
-/** Dignified localized 3D floating delta labels (P0-3: zero raw "+10 SHIELD" / "-6 P" / "HQ -9") */
-function formatStatDelta(stat: StatKey, amt: number, lang: LanguageMode): string {
-  const sign = amt > 0 ? `+${amt}` : `${amt}`;
-  if (lang === 'en') {
-    const label = stat === 'CT' ? 'Inflation Control' : stat === 'FS' ? 'Financial Stability' : 'Real Output';
-    return `${label} ${sign}`;
-  }
-  const label = stat === 'CT' ? '通胀控制' : stat === 'FS' ? '金融稳定' : '实体产出';
-  return `${label} ${sign}`;
-}
-
-function formatCrisisDelta(amt: number, lang: LanguageMode): string {
-  const sign = amt > 0 ? `+${amt}` : `${amt}`;
-  return lang === 'en' ? `Crisis ${sign}` : `危机压力 ${sign}`;
-}
+/** A gauge and the clock carry their own names: over them the figure is enough */
+const signed = (amt: number): string => (amt > 0 ? `+${amt}` : `${amt}`);
 
 function formatShieldDelta(amt: number, blocked: boolean, lang: LanguageMode): string {
   if (blocked) {
@@ -259,6 +281,14 @@ function upsertMinionFromTruth(
   return next;
 }
 
+/** An enemy's attack grows; its health stays as shown, since any healing later this turn has a beat of its own */
+function growEnemyFromTruth(prev: GameState, truth: GameState, instanceId?: string, cardId?: CardId): GameState {
+  const hp = prev.enemyMinions.find((m) => m.instanceId === instanceId)?.hp;
+  const next = upsertMinionFromTruth(prev, truth, 'enemy', instanceId, cardId);
+  if (hp === undefined) return next;
+  return { ...next, enemyMinions: next.enemyMinions.map((m) => (m.instanceId === instanceId ? { ...m, hp } : m)) };
+}
+
 function patchMinionHp(
   prev: GameState,
   side: 'player' | 'enemy',
@@ -363,6 +393,40 @@ function groupEventsByCausality(events: GameEvent[]): GameEvent[][] {
   return groups;
 }
 
+/**
+ * Fixed running order of a turn settlement. Beats are stably sorted by phase, so an enemy's attack and
+ * the pressure it adds to the HQ can come from one event group and still land in their own steps.
+ */
+const PHASE = {
+  OPENING: 0,
+  PLAYED_CARDS: 5,
+  CURSE_BURN: 22,
+  ENEMY_UNITS: 40,
+  STAGED_CLEANUP: 60,
+  STATUES: 70,
+  ENEMY_TO_HQ: 75,
+  HQ_CLOCK: 80,
+  SHATTER: 85,
+  WAVE_COUNTER: 88,
+  NEW_ENEMIES: 90,
+  CURSE_ENTRY: 95,
+  OUTCOME: 100,
+} as const;
+
+const PHASE_BY_KIND: Partial<Record<ChoreographyBeatKind, number>> = {
+  CURSE_EXILE: PHASE.CURSE_BURN,
+  STAGED_POLICY_SETTLE: PHASE.STAGED_CLEANUP,
+  STAGED_POLICY_VANISH: PHASE.STAGED_CLEANUP,
+  STATUE_SETTLE_CONS: PHASE.STATUES,
+  STATUE_SETTLE_GAINS: PHASE.STATUES,
+  ENEMY_SETTLE_PAUSE: PHASE.STATUES,
+  ENEMY_HQ_FLAP_SETTLE: PHASE.HQ_CLOCK,
+  BOSS_SHATTER: PHASE.SHATTER,
+  ENEMY_HQ_NIXIE_ADVANCE: PHASE.WAVE_COUNTER,
+  CURSE_DROP: PHASE.CURSE_ENTRY,
+  OUTCOME_REVEAL: PHASE.OUTCOME,
+};
+
 function getTurnEndGroupPriority(
   group: GameEvent[],
   hasTurnStarted: boolean,
@@ -374,12 +438,14 @@ function getTurnEndGroupPriority(
     !hasSequenceOutcome &&
     group.some((e) => e.type === 'ENEMY_CARD_DROP_IN' && e.phase === 'turn_start')
   ) {
-    return 0;
+    return PHASE.OPENING;
   }
   // 1. 我方政策 (player ongoing regimes / 2-step projects)
   if (group.some((e) => e.phase === 'player_ongoing_tick')) return 15;
   // 2. 我方单位 (player institutions: auto-strike, healing)
   if (group.some((e) => e.phase === 'player_minion_tick')) return 20;
+  // 2.2 手牌区诅咒牌就地焚化（属于「所有牌结算」）
+  if (group.some((e) => e.phase === 'hand_cleanup')) return PHASE.CURSE_BURN;
   // 2.5 统一敌方退场清算 (all player-action + project + institution kills liquidated together before enemy turn!)
   if (
     group.some(
@@ -391,11 +457,10 @@ function getTurnEndGroupPriority(
   ) {
     return 25;
   }
-  // 3. 敌方政策 (retained enemy curses / enemy ongoing effects)
+  // 3. 敌方政策 (enemy ongoing effects)
   if (
     group.some(
       (e) =>
-        e.phase === 'hand_cleanup' ||
         e.source?.kind === 'enemy_ongoing' ||
         e.target?.kind === 'enemy_ongoing',
     )
@@ -403,14 +468,14 @@ function getTurnEndGroupPriority(
     return 30;
   }
   // 4. 敌方单位 (surviving enemy minions & tutorial direct crisis attack)
-  if (group.some((e) => e.phase === 'enemy_minion_attack')) return 40;
+  if (group.some((e) => e.phase === 'enemy_minion_attack')) return PHASE.ENEMY_UNITS;
   if (group.some((e) => e.phase === 'boss_attack')) return 45;
   // 4.5 反击退场清算 (shield-retaliation kills liquidated together with full close-ups after enemy attacks)
   if (group.some((e) => e.phase === 'incapacitated_cleanup')) return 47;
   // 7a. Next turn start & incoming wave drop-in (strictly after Step 5 Statues & Step 6 Enemy HQ Close-Up)
-  if (group.some((e) => e.type === 'TURN_STARTED' || e.phase === 'turn_start')) return 70;
+  if (group.some((e) => e.type === 'TURN_STARTED' || e.phase === 'turn_start')) return PHASE.NEW_ENEMIES;
   // 7b. Final resolution / outcome
-  if (group.some((e) => e.phase === 'resolution' || e.type === 'OUTCOME_REACHED')) return 80;
+  if (group.some((e) => e.phase === 'resolution' || e.type === 'OUTCOME_REACHED')) return PHASE.OUTCOME;
   return 50;
 }
 
@@ -427,6 +492,72 @@ function orderTurnEndGroups(
     }))
     .sort((a, b) => a.priority - b.priority || a.idx - b.idx)
     .map((item) => item.group);
+}
+
+/** Longest settlement (at 1x, close-ups excluded) that plays at full length. */
+const SETTLEMENT_SOFT_CAP_MS = 36000;
+
+const UNCOMPRESSED_KINDS = new Set<ChoreographyBeatKind>([
+  'ENEMY_CARD_SPOTLIGHT',
+  'ENEMY_CARD_DROP_IN',
+  'ENEMY_DEATH',
+  'STAGED_POLICY_VANISH',
+  'ENEMY_HQ_FLAP_SETTLE',
+  'ENEMY_HQ_NIXIE_ADVANCE',
+  'CURSE_DROP',
+]);
+
+/** Phases in which one event group is one card doing its thing. */
+const isCardPhase = (phase: number): boolean =>
+  (phase > PHASE.OPENING && phase <= PHASE.CURSE_BURN) ||
+  (phase >= 30 && phase <= 45) || // enemy regimes, units, tutorial attack
+  phase === PHASE.ENEMY_TO_HQ;
+
+/**
+ * Puts the beats into the locked settlement order. Within a phase the engine's order is kept, and each
+ * card's beats stay together: they share one camera frame and end with a guaranteed short pause.
+ */
+function orderSettlementBeats(
+  beats: ChoreographyBeat[],
+  groupMarks: ReadonlyArray<{ from: number; phase: number }>,
+  phaseByBeatId: ReadonlyMap<string, number>,
+): ChoreographyBeat[] {
+  const runs = new Map<string, ChoreographyBeat[]>();
+  let markIdx = 0;
+  const ordered = beats
+    .map((beat, idx) => {
+      while (markIdx + 1 < groupMarks.length && groupMarks[markIdx + 1].from <= idx) markIdx += 1;
+      const phase =
+        phaseByBeatId.get(beat.id) ?? PHASE_BY_KIND[beat.kind] ?? groupMarks[markIdx].phase;
+      // Every replayed play is a card of its own although they share one mark
+      const runKey = `${beat.kind === 'PLAYED_CARD_SETTLE' ? beat.id : markIdx}:${phase}`;
+      const run = runs.get(runKey);
+      if (run) run.push(beat);
+      else runs.set(runKey, [beat]);
+      return { beat, idx, phase };
+    })
+    .sort((a, b) => a.phase - b.phase || a.idx - b.idx);
+
+  for (const [key, run] of runs) {
+    if (isCardPhase(Number(key.slice(key.indexOf(':') + 1)))) run[run.length - 1].settlesCard = true;
+    const framed = run.filter((b) => b.cameraHint === 'action_demo');
+    const zones = [...new Set(framed.flatMap((b) => b.affectedZones ?? []))];
+    if (zones.length > 0) for (const b of framed) b.affectedZones = zones;
+  }
+
+  // While cards settle, a quick statue-only beat widens the current frame instead of whipping over to the
+  // statues and back: their own close-up comes right after the last card.
+  let frame: SettlementZone[] = ['player_board'];
+  for (const { beat, phase } of ordered) {
+    const zones = beat.affectedZones;
+    if (beat.cameraHint !== 'action_demo' || !zones || zones.length === 0 || !isCardPhase(phase)) continue;
+    if (zones.length === 1 && zones[0] === 'statues') {
+      beat.affectedZones = frame.includes('statues') ? frame : [...frame, 'statues'];
+    } else {
+      frame = zones;
+    }
+  }
+  return ordered.map(({ beat }) => beat);
 }
 
 export interface CompileSequenceResult {
@@ -467,7 +598,9 @@ export function compileChoreographyBeats(
       e.phase === 'player_minion_tick' ||
       e.phase === 'hand_cleanup' ||
       e.phase === 'turn_start' ||
-      e.type === 'TURN_STARTED',
+      e.type === 'TURN_STARTED' ||
+      // P was already 0 when the player signed off: the finale is the whole settlement
+      (e.type === 'BOSS_SHATTERED' && e.phase === 'resolution'),
   );
   const hasTurnStarted = newEvents.some((e) => e.type === 'TURN_STARTED');
   const hasSequenceOutcome =
@@ -499,16 +632,10 @@ export function compileChoreographyBeats(
   const simStateForPos = shallowCloneState(preState);
   const simStats: Stats = { ...initialPresented.stats };
 
-  // Accumulators strictly for new deltas emitted in THIS run (end-of-turn ongoing/minion ticks,
-  // retained curses, enemy/boss attacks, or fatal/winning play-card outcomes).
-  const accPlayerCons: Stats = createZeroStats();
-  const accPlayerGains: Stats = createZeroStats();
-  const accEnemyCons: Stats = createZeroStats();
-  const enemyHitSources = new Map<StatKey, [number, number, number]>();
-  const playerConsSources = new Map<StatKey, [number, number, number]>();
-  const playerGainsSources = new Map<StatKey, [number, number, number]>();
-  let playerSettlementsEmitted = false;
-  let enemySettlementEmitted = false;
+  // Everything each statue loses in THIS run (costs, ongoing drains, retained curses, enemy attacks).
+  // Gains are whatever is left between that low point and the engine's final value.
+  const statLosses: Stats = createZeroStats();
+  let statueSettlementEmitted = false;
   let enemyHqCloseUpEmitted = false;
   let hadEnemyActionThisRun = false;
   let bossShatterEmitted = false;
@@ -518,23 +645,54 @@ export function compileChoreographyBeats(
   let pendingOutcomeEv: GameEvent | null = null;
   let ledgerSwept = false;
 
-  // Pre-scan enemy/crisis & player-side stat changes in this run so Settlement ② reconciles cleanly
-  const totalEnemyEventsNet: Stats = createZeroStats();
-  const playerPhaseEventsNet: Stats = createZeroStats();
-  if (settlesStatsThisRun) {
-    for (const ev of newEvents) {
-      if (ev.type !== 'STAT_CHANGE' || !ev.stat || !ev.amount) continue;
-      if (
-        ev.phase === 'player_play' ||
-        ev.phase === 'player_ongoing_tick' ||
-        ev.phase === 'player_minion_tick'
-      ) {
-        playerPhaseEventsNet[ev.stat] += ev.amount;
-      } else {
-        totalEnemyEventsNet[ev.stat] += ev.amount;
-      }
+  // Crisis Pressure settles in two legs: enemy cards push it up, then the player's total pulls it down.
+  const hqStartP = Math.round(turnStartBossPower ?? preState.boss.power);
+  const hqFinalP = Math.round(truthState.boss.power);
+  const hqUpTotal = Math.max(
+    hqFinalP - hqStartP,
+    newEvents.reduce((sum, e) => sum + (e.type === 'BOSS_POWER_UP' ? (e.amount ?? 0) : 0), 0),
+  );
+  const hqPeakP = hqStartP + hqUpTotal;
+
+  /**
+   * Player damage to the HQ while the clock is held: the gold hologram takes it (and shows it), the
+   * clock itself only moves in the two-leg settlement.
+   */
+  const accrueHqDamage = (ctx: BeatRuntimeContext, amount: number): void => {
+    if (amount <= 0) return;
+    ctx.updateChoreography((p) => ({
+      ...p,
+      bossDamageNonce: p.bossDamageNonce + 1,
+      pendingHqDelta: deferEnemyHqVisuals
+        ? (p.pendingHqDelta ?? Math.round(preState.boss.power) - hqStartP) - amount
+        : p.pendingHqDelta,
+    }));
+    if (!deferEnemyHqVisuals && hasEnemyHqVisible) {
+      ctx.emitFloatingNumber(HQ_LABEL_POS, signed(-amount), 'boss_down');
     }
+  };
+
+  // Curses the enemy put straight into the next hand: hidden until their entry close-up has played.
+  const claimedCurseUids = new Set<string>();
+  const curseEntries = new Map<GameEvent, { uid: string; order: number }>();
+  for (const ev of newEvents) {
+    if (ev.type !== 'CURSE_INJECTED' || truthState.outcome !== 'ongoing') continue;
+    const inst = truthState.hand.find(
+      (c) =>
+        c.cardId === ev.cardId &&
+        !claimedCurseUids.has(c.uid) &&
+        !preState.hand.some((h) => h.uid === c.uid),
+    );
+    if (!inst) continue;
+    claimedCurseUids.add(inst.uid);
+    curseEntries.set(ev, { uid: inst.uid, order: curseEntries.size });
   }
+  const curseUidsInOrder = [...claimedCurseUids];
+  /** Truth hand as the player may see it once the first `revealed` curse entries have finished. */
+  const visibleTruthHand = (truth: GameState, revealed = 0): GameState['hand'] => {
+    const hidden = curseUidsInOrder.slice(revealed);
+    return hidden.length === 0 ? [...truth.hand] : truth.hand.filter((c) => !hidden.includes(c.uid));
+  };
 
   // Non-numerical tabletop statue contact feedback: conduits arrive -> statue vibrates + 3D prop reacts!
   // All attack beams, impact shakes, and statue recoil animations complete strictly inside overview (`action_demo`).
@@ -568,6 +726,7 @@ export function compileChoreographyBeats(
       durationMs: reducedMotion ? 300 : 540,
       impactRatio: 0.42,
       cameraHint: 'action_demo',
+      affectedZones: getSettlementZonesAt(entries.map(([, v]) => v.sourcePos), ['statues']),
       onStart: (ctx) => {
         for (const [s, info] of entries) {
           const isLoss = info.amount < 0;
@@ -599,7 +758,7 @@ export function compileChoreographyBeats(
           if (opts.showFloating !== false) {
             ctx.emitFloatingNumber(
               STATUE_LAYOUT[s].floatPos,
-              formatStatDelta(s, info.amount, lang),
+              signed(info.amount),
               info.amount < 0 ? 'stat_loss' : opts.isIntl ? 'intl' : 'stat_gain',
             );
           }
@@ -608,49 +767,31 @@ export function compileChoreographyBeats(
     });
   };
 
-  // Unified Statue Close-Up Wheel Settlement beat (1 of the 3 turn settlements: player cons / player gains / enemy cons)
-  // Pure numerical presentation: all conduit beams, hit shakes, and statue recoil already finished in overview (`action_demo`).
-  const emitUnifiedWheelSettlement = (opts: {
-    idPrefix: string;
-    kind: Extract<
-      ChoreographyBeatKind,
-      'STATUE_SETTLE_CONS' | 'STATUE_SETTLE_GAINS' | 'STATUE_SETTLE_ENEMY'
-    >;
-    targetValues: Partial<Stats>;
-    displayDeltas: Partial<Stats>;
-    sources: Map<StatKey, [number, number, number]>;
-    defaultSource: [number, number, number];
-    positiveTone: readonly [string, string];
-    isLossBatch: boolean;
-    triggerShakeOnImpact?: boolean;
-  }): boolean => {
+  // One leg of the statue settlement: every affected wheel rolls together, all down or all up.
+  // Beams, hit shakes and statue recoil have already played while the cards settled.
+  const emitWheelLeg = (
+    kind: Extract<ChoreographyBeatKind, 'STATUE_SETTLE_CONS' | 'STATUE_SETTLE_GAINS'>,
+    targetValues: Partial<Stats>,
+  ): boolean => {
     const entries: Array<{ stat: StatKey; delta: number; afterValue: number }> = [];
     let maxAbsDelta = 0;
     for (const s of ['CT', 'FS', 'RO'] as const) {
-      const targetVal = opts.targetValues[s];
+      const targetVal = targetValues[s];
       if (targetVal === undefined) continue;
-      const actualDelta = targetVal - simStats[s];
-      const shownDelta = opts.displayDeltas[s] ?? actualDelta;
-      if (actualDelta === 0 && shownDelta === 0) continue;
-      entries.push({ stat: s, delta: shownDelta !== 0 ? shownDelta : actualDelta, afterValue: targetVal });
-      maxAbsDelta = Math.max(maxAbsDelta, Math.abs(actualDelta || shownDelta));
+      const delta = targetVal - simStats[s];
+      if (delta === 0) continue;
+      entries.push({ stat: s, delta, afterValue: targetVal });
+      maxAbsDelta = Math.max(maxAbsDelta, Math.abs(delta));
       simStats[s] = targetVal;
     }
     if (entries.length === 0) return false;
 
     const focusStats = entries.map((e) => e.stat);
-    const isEnemySettlement = opts.kind === 'STATUE_SETTLE_ENEMY';
-    // Snappy camera frame-in lead (paired with inter-beat buffer -> ~520ms total glide at 1x, ~99% settled before dial rolls)
-    const cameraLeadMs = reducedMotion ? 160 : 320;
+    // Together with the pause before it the camera has 480ms to get there; these beats run in real time (see pacing.ts)
+    const cameraLeadMs = reducedMotion ? 160 : 180;
     const wheelMs = reducedMotion ? 0 : computeDialRollDurationMs(Math.max(1, maxAbsDelta));
-    // Extra +500ms savor hold right after enemy settlement wheels lock so the player can absorb enemy impacts
-    const postLatchHoldMs = reducedMotion
-      ? isEnemySettlement
-        ? 520
-        : 260
-      : isEnemySettlement
-        ? 1080
-        : 580;
+    // Losses get the longer hold so the player can absorb them before the recovery leg starts
+    const postLatchHoldMs = reducedMotion ? 300 : kind === 'STATUE_SETTLE_CONS' ? 400 : 340;
     const totalMs = cameraLeadMs + wheelMs + postLatchHoldMs;
     const impactRatio = cameraLeadMs / totalMs;
     const camPreset = reducedMotion ? 'action_demo' : getStatueCameraPreset(focusStats);
@@ -658,17 +799,18 @@ export function compileChoreographyBeats(
     for (const e of entries) patchMap[e.stat] = e.afterValue;
 
     beats.push({
-      id: nextId(opts.idPrefix),
-      kind: opts.kind,
+      id: nextId(kind === 'STATUE_SETTLE_CONS' ? 'settle_statue_losses' : 'settle_statue_gains'),
+      kind,
       durationMs: totalMs,
       impactRatio,
       cameraHint: camPreset,
+      affectedZones: ['statues'],
       statueTargets: focusStats,
       onImpact: (ctx) => {
         for (const e of entries) {
           ctx.emitFloatingNumber(
             STATUE_LAYOUT[e.stat].floatPos,
-            formatStatDelta(e.stat, e.delta, lang),
+            signed(e.delta),
             e.delta < 0 ? 'stat_loss' : 'stat_gain',
           );
         }
@@ -678,112 +820,26 @@ export function compileChoreographyBeats(
     return true;
   };
 
-  // Flush Settlement ① (玩家牌 cons) and Settlement ② (玩家牌 gains) right before enemy attacks!
-  const flushPlayerSettlements = () => {
-    if (playerSettlementsEmitted) return;
-    playerSettlementsEmitted = true;
+  // 雕像两段式结算：先结算全部下降，再结算全部上升。
+  const flushStatueSettlements = () => {
+    if (statueSettlementEmitted) return;
+    statueSettlementEmitted = true;
 
-    // ① 玩家端负向结算（回合末持续体制/机构负向触发或致胜/致败出牌）
-    const consTargets: Partial<Stats> = {};
-    const consDeltas: Partial<Stats> = {};
+    const lows: Partial<Stats> = {};
+    const finals: Partial<Stats> = {};
     for (const s of ['CT', 'FS', 'RO'] as const) {
-      if (accPlayerCons[s] < 0) {
-        const raw = simStats[s] + accPlayerCons[s];
-        const netAfterPlayer = preState.stats[s] + playerPhaseEventsNet[s];
-        // Prevent surviving stats from falsely flashing 0 mid-settlement when gains offset costs
-        const minFloor =
-          raw <= 0 && netAfterPlayer >= 1
-            ? 1
-            : preState.mode === 'tutorial'
-              ? 0
-              : Math.min(raw, 0);
-        const clamped = raw <= 0 ? Math.max(minFloor, raw) : raw;
-        const finalTarget = Math.min(100, clamped);
-        if (finalTarget !== simStats[s]) {
-          consTargets[s] = finalTarget;
-          consDeltas[s] = finalTarget - simStats[s];
-        }
-      }
+      const start = simStats[s];
+      const final = truthState.stats[s];
+      let low = Math.min(start + statLosses[s], final, start);
+      // A stat that survives the turn must never flash 0 between the two legs
+      if (low <= 0 && final >= 1) low = 1;
+      lows[s] = low;
+      finals[s] = final;
     }
-    emitUnifiedWheelSettlement({
-      idPrefix: 'settle_player_cons',
-      kind: 'STATUE_SETTLE_CONS',
-      targetValues: consTargets,
-      displayDeltas: consDeltas,
-      sources: playerConsSources,
-      defaultSource: ANCHOR_POSITIONS.centerPolicyCast,
-      positiveTone: CONDUIT_GOLD,
-      isLossBatch: true,
-      triggerShakeOnImpact: true,
-    });
-
-    // ② 玩家端增益结算（与回合末持续体制/机构触发精确对齐，无回跳）
-    const gainsTargets: Partial<Stats> = {};
-    const gainsDeltas: Partial<Stats> = {};
-    for (const s of ['CT', 'FS', 'RO'] as const) {
-      const rawAfterPlayer = preState.stats[s] + playerPhaseEventsNet[s];
-      const exactAfterPlayer =
-        preState.mode === 'tutorial'
-          ? Math.max(0, Math.min(100, rawAfterPlayer))
-          : Math.min(100, rawAfterPlayer);
-      if (accPlayerGains[s] > 0) {
-        const expected =
-          totalEnemyEventsNet[s] === 0 ? truthState.stats[s] : exactAfterPlayer;
-        if (expected !== simStats[s]) {
-          gainsTargets[s] = expected;
-          gainsDeltas[s] = expected - simStats[s];
-        }
-      } else if (totalEnemyEventsNet[s] === 0 && simStats[s] !== truthState.stats[s]) {
-        gainsTargets[s] = truthState.stats[s];
-        gainsDeltas[s] = truthState.stats[s] - simStats[s];
-      } else if (simStats[s] !== exactAfterPlayer) {
-        gainsTargets[s] = exactAfterPlayer;
-        gainsDeltas[s] = exactAfterPlayer - simStats[s];
-      }
-    }
-    emitUnifiedWheelSettlement({
-      idPrefix: 'settle_player_gains',
-      kind: 'STATUE_SETTLE_GAINS',
-      targetValues: gainsTargets,
-      displayDeltas: gainsDeltas,
-      sources: playerGainsSources,
-      defaultSource: ANCHOR_POSITIONS.centerPolicyCast,
-      positiveTone: CONDUIT_GOLD,
-      isLossBatch: false,
-    });
-  };
-
-  // Flush Settlement ③ (敌人牌 cons) right after enemy/Boss/curse impacts!
-  const flushEnemySettlement = () => {
-    if (!playerSettlementsEmitted) flushPlayerSettlements();
-    if (enemySettlementEmitted) return;
-    enemySettlementEmitted = true;
-
-    const enemyTargets: Partial<Stats> = {};
-    const enemyDeltas: Partial<Stats> = {};
-    for (const s of ['CT', 'FS', 'RO'] as const) {
-      const actualDiff = truthState.stats[s] - simStats[s];
-      if (actualDiff !== 0) {
-        enemyTargets[s] = truthState.stats[s];
-        enemyDeltas[s] = actualDiff;
-      } else if (accEnemyCons[s] < 0 && truthState.stats[s] !== simStats[s]) {
-        enemyTargets[s] = truthState.stats[s];
-        enemyDeltas[s] = accEnemyCons[s];
-      }
-    }
-    const emittedEnemyWheel = emitUnifiedWheelSettlement({
-      idPrefix: 'settle_enemy_cons',
-      kind: 'STATUE_SETTLE_ENEMY',
-      targetValues: enemyTargets,
-      displayDeltas: enemyDeltas,
-      sources: enemyHitSources,
-      defaultSource: ANCHOR_POSITIONS.playerHqConduitPort,
-      positiveTone: CONDUIT_GOLD,
-      isLossBatch: true,
-      triggerShakeOnImpact: true,
-    });
+    const lost = emitWheelLeg('STATUE_SETTLE_CONS', lows);
+    const gained = emitWheelLeg('STATUE_SETTLE_GAINS', finals);
     // Even if shields absorbed 100% of enemy damage (zero wheel change), pause briefly when no Enemy HQ close-up follows
-    if (!emittedEnemyWheel && hadEnemyActionThisRun && !deferEnemyHqVisuals) {
+    if (!lost && !gained && hadEnemyActionThisRun && !deferEnemyHqVisuals) {
       beats.push({
         id: nextId('enemy_settle_pause'),
         kind: 'ENEMY_SETTLE_PAUSE',
@@ -795,79 +851,143 @@ export function compileChoreographyBeats(
   };
 
   /**
-   * Step 6 (敌方大本营特写): Dedicated close-up framing the swapped V4.2 Enemy HQ instrument.
-   * Strictly plays ONE overall turn-start -> turn-end Left Solari Split-Flap waterfall + SFX FIRST,
-   * followed by an unmistakable ~820ms dramatic pause,
-   * then Right Half-Enclosed Burroughs Nixie slot-machine sweep & HV ignition + SFX SECOND!
+   * 敌台两段式翻牌：先按敌方牌向上加翻，再由金色全息数值落入机械、向下减翻。
+   * A leg with nothing to settle is skipped; if neither moves, the clock gives one light mechanical check.
    */
   const emitEnemyHqCloseUpBeats = () => {
     if (!deferEnemyHqVisuals || enemyHqCloseUpEmitted) return;
     enemyHqCloseUpEmitted = true;
 
-    const fromP = Math.max(0, Math.min(99, Math.round(turnStartBossPower ?? preState.boss.power)));
-    const toP = Math.max(0, Math.min(99, Math.round(truthState.boss.power)));
-    const deltaP = toP - fromP;
+    const clampP = (p: number) => Math.max(0, Math.min(99, p));
+    const fromP = clampP(hqStartP);
+    const peakP = clampP(hqPeakP);
+    const toP = clampP(hqFinalP);
+    const pulledDown = hqPeakP - hqFinalP;
     const camPreset = reducedMotion ? 'action_demo' : 'enemy_hq_closeup';
 
-    // 6a. LEFT MODULE — Authentic Forward-Only Solari Split-Flap Waterfall + SFX (先翻页钟)
-    const flapLeadMs = reducedMotion ? 160 : 420;
-    const fromT = Math.floor(fromP / 10);
-    const toT = Math.floor(toP / 10);
-    const fromO = fromP % 10;
-    const toO = toP % 10;
-    const forwardDT = (toT - fromT + 10) % 10;
-    const forwardDO = (toO - fromO + 10) % 10;
-    const onesCards =
-      deltaP === 0
-        ? 0
-        : forwardDO === 0
-          ? 10
-          : Math.abs(deltaP) >= 10 && forwardDO < 5
-            ? 10 + forwardDO
-            : forwardDO;
-    const cardSteps = Math.max(forwardDT, onesCards);
-    const flapWindowMs = reducedMotion
-      ? 200
-      : deltaP === 0
-        ? 380
-        : Math.min(1780, Math.max(1150, 420 + cardSteps * 105));
-    const flapPostHoldMs = reducedMotion ? 180 : 480;
-    const flapTotalMs = flapLeadMs + flapWindowMs + flapPostHoldMs;
+    const flapWindowFor = (a: number, b: number): number => {
+      const step = b >= a ? 1 : -1;
+      const digitSteps = (x: number, y: number) => ((y - x) * step + 10) % 10;
+      const tens = digitSteps(Math.floor(a / 10), Math.floor(b / 10));
+      const ones = digitSteps(a % 10, b % 10);
+      const onesCards =
+        ones === 0 ? 10 : Math.abs(b - a) >= 10 && ones < 5 ? 10 + ones : ones;
+      return reducedMotion ? 200 : Math.min(1500, Math.max(760, 380 + Math.max(tens, onesCards) * 92));
+    };
+    const fireFlap = (
+      ctx: BeatRuntimeContext,
+      from: number,
+      to: number,
+      windowMs: number,
+      direction?: 'up' | 'down',
+    ) => {
+      const nonce = ++nextEnemyHqFlapNonce;
+      const durationMs = Math.max(160, Math.round(windowMs / ctx.getBeatTiming().speed));
+      ctx.updateChoreography((p) => ({
+        ...p,
+        enemyHqFlap: {
+          nonce,
+          fromPower: from,
+          toPower: to,
+          durationMs,
+          checkPulseOnly: from === to,
+          direction,
+        },
+      }));
+    };
+    const cameraLeadMs = reducedMotion ? 160 : 420;
 
-    beats.push({
-      id: nextId('enemy_hq_flap_settle'),
-      kind: 'ENEMY_HQ_FLAP_SETTLE',
-      durationMs: flapTotalMs,
-      impactRatio: flapLeadMs / flapTotalMs,
-      cameraHint: camPreset,
-      onImpact: (ctx) => {
-        const timing = ctx.getBeatTiming();
-        const scaledFlapMs = Math.max(
-          160,
-          Math.round(flapWindowMs / timing.speed),
-        );
-        const flapNonce = ++nextEnemyHqFlapNonce;
-        ctx.updateChoreography((p) => ({
-          ...p,
-          enemyHqFlap: {
-            nonce: flapNonce,
-            fromPower: fromP,
-            toPower: toP,
-            durationMs: scaledFlapMs,
-            checkPulseOnly: deltaP === 0,
-          },
-        }));
-      },
-      applyToPresented: (prev, truth) => {
+    if (hqUpTotal > 0) {
+      const windowMs = flapWindowFor(fromP, peakP);
+      const totalMs = cameraLeadMs + windowMs + (reducedMotion ? 140 : 340);
+      beats.push({
+        id: nextId('enemy_hq_flap_up'),
+        kind: 'ENEMY_HQ_FLAP_SETTLE',
+        durationMs: totalMs,
+        impactRatio: cameraLeadMs / totalMs,
+        cameraHint: camPreset,
+        affectedZones: ['enemy_hq'],
+        onStart: (ctx) => {
+          // From here on the hologram holds exactly what the second leg will take off
+          ctx.updateChoreography((p) => ({ ...p, pendingHqDelta: -pulledDown }));
+        },
+        onImpact: (ctx) => {
+          audioDirector.playDangerPulse();
+          fireFlap(ctx, fromP, peakP, windowMs, 'up');
+        },
+        applyToPresented: (prev, truth) => {
+          const next = shallowCloneState(prev);
+          next.boss.power = truth.boss.power + pulledDown;
+          return next;
+        },
+      });
+    }
+
+    if (pulledDown > 0) {
+      const leadMs = hqUpTotal > 0 ? 0 : cameraLeadMs;
+      const dropMs = reducedMotion ? 120 : 460;
+      const windowMs = flapWindowFor(peakP, toP);
+      const totalMs = leadMs + dropMs + windowMs + (reducedMotion ? 160 : 420);
+      const settle = (prev: GameState, truth: GameState): GameState => {
         const next = shallowCloneState(prev);
         next.boss.power = truth.boss.power;
         return next;
-      },
-    });
+      };
+      beats.push({
+        id: nextId('enemy_hq_flap_down'),
+        kind: 'ENEMY_HQ_FLAP_SETTLE',
+        durationMs: totalMs,
+        impactRatio: (leadMs + dropMs) / totalMs,
+        cameraHint: camPreset,
+        affectedZones: ['enemy_hq'],
+        onStart: (ctx) => {
+          ctx.updateChoreography((p) => ({ ...p, pendingHqDelta: -pulledDown }));
+        },
+        staggeredImpacts: [
+          {
+            offsetMs: leadMs,
+            onImpact: (ctx) => {
+              const nonce = allocTriggerNonce();
+              const durationMs = Math.max(90, Math.round(dropMs / ctx.getBeatTiming().speed));
+              audioDirector.playPaperSlide(false);
+              ctx.updateChoreography((p) => ({ ...p, enemyHqHologramDrop: { nonce, durationMs } }));
+            },
+          },
+          {
+            offsetMs: leadMs + dropMs,
+            onImpact: (ctx) => {
+              audioDirector.playComboChime('gold');
+              ctx.triggerShake(0.07, 110, 0.5);
+              fireParticleBursts(ctx, [{ kind: 'hologram', pos: HQ_CLOCK_MOUTH }]);
+              ctx.updateChoreography((p) => ({ ...p, pendingHqDelta: 0 }));
+              fireFlap(ctx, peakP, toP, windowMs, 'down');
+            },
+            applyToPresented: settle,
+          },
+        ],
+        applyToPresented: settle,
+      });
+    }
+
+    if (hqUpTotal <= 0 && pulledDown <= 0) {
+      const totalMs = cameraLeadMs + (reducedMotion ? 380 : 760);
+      beats.push({
+        id: nextId('enemy_hq_flap_check'),
+        kind: 'ENEMY_HQ_FLAP_SETTLE',
+        durationMs: totalMs,
+        impactRatio: cameraLeadMs / totalMs,
+        cameraHint: camPreset,
+        affectedZones: ['enemy_hq'],
+        onImpact: (ctx) => fireFlap(ctx, toP, toP, 380),
+      });
+    }
+
+    // P reached 0: the clock goes straight into the crisis-shatter finale
+    if (pendingBossShatter || newEvents.some((e) => e.type === 'BOSS_SHATTERED')) return;
 
     // 6b. RIGHT MODULE — Burroughs IN-18 Wave Nixie Slot-Machine Sweep & HV Ignition + SFX (后辉光管动画)
     // Dramatic stillness between split-flap latch lock and Nixie relay ignition:
-    // flapPostHoldMs (480ms) + tightBufferMs (220ms) + nixieLeadMs (120ms) = 820ms!
+    // flap tail (420ms) + tightBufferMs (220ms) + nixieLeadMs (120ms)
     const fromSub = preState.subturn;
     const toSub = truthState.subturn;
     const subturnChanged = toSub !== fromSub;
@@ -883,6 +1003,7 @@ export function compileChoreographyBeats(
       impactRatio: nixieLeadMs / nixieTotalMs,
       tightBufferMs: reducedMotion ? 80 : 220,
       cameraHint: camPreset,
+      affectedZones: ['enemy_hq'],
       onImpact: (ctx) => {
         const timing = ctx.getBeatTiming();
         const scaledNixieMs = Math.max(
@@ -937,6 +1058,7 @@ export function compileChoreographyBeats(
       impactRatio: 0.25,
       tightBufferMs: reducedMotion ? 24 : 45,
       cameraHint: 'action_demo',
+      affectedZones: ['player_board'],
       staggeredImpacts: stagedList.map((staged, idx) => {
         const anchor = getStagedPolicyAnchor(idx, total);
         const intl = isIntlCardId(staged.cardId);
@@ -976,6 +1098,7 @@ export function compileChoreographyBeats(
       impactRatio: 0.14,
       tightBufferMs: reducedMotion ? 20 : 36,
       cameraHint: 'action_demo',
+      affectedZones: ['player_board'],
       onStart: (ctx) => {
         const timing = ctx.getBeatTiming();
         const timeScale = vanishTotalMs > 0 ? timing.durationMs / vanishTotalMs : 1 / timing.speed;
@@ -1005,13 +1128,10 @@ export function compileChoreographyBeats(
     });
   };
 
-  /**
-   * Flushes Waiting-Area Settle/Vanish (in `action_demo`), followed by Step 5 (我方3雕像)
-   * and Step 6 (敌方大本营特写: 先翻页钟，后辉光管).
-   */
+  /** Emits whatever part of the finale is still missing: staged cards, statues, then the enemy HQ. */
   const flushTurnEndFinale = () => {
     emitStagedPolicySettleAndVanishBeats();
-    if (settlesStatsThisRun) flushEnemySettlement();
+    if (settlesStatsThisRun) flushStatueSettlements();
     if (deferEnemyHqVisuals) emitEnemyHqCloseUpBeats();
   };
 
@@ -1070,6 +1190,7 @@ export function compileChoreographyBeats(
       impactRatio: 0.14,
       tightBufferMs: opts.tightBufferMs,
       cameraHint: camPreset,
+      affectedZones: ['enemy_cards'],
       onStart: (ctx) => {
         audioDirector.playEnemyReveal(tauntBoss);
         const spotlightNonce = allocTriggerNonce();
@@ -1123,6 +1244,249 @@ export function compileChoreographyBeats(
       }
     }
     return inSim;
+  };
+
+  /** Beats that leave their event group's place in the running order (keyed by beat id). */
+  const phaseByBeatId = new Map<string, number>();
+
+  /**
+   * One card's effect on the enemy HQ, as a stream of light. During settlement, pressure an enemy card
+   * adds waits for its own step (after the statues); player damage goes straight to the hologram total.
+   */
+  const emitHqBeamBeat = (
+    idPrefix: string,
+    srcPos: [number, number, number],
+    delta: number,
+    positiveTone: readonly [string, string] = CONDUIT_GOLD,
+  ) => {
+    if (delta === 0) return;
+    const isUp = delta > 0;
+    const tone = isUp ? CONDUIT_CRIMSON : positiveTone;
+    const id = nextId(idPrefix);
+    if (isUp) phaseByBeatId.set(id, PHASE.ENEMY_TO_HQ);
+    beats.push({
+      id,
+      kind: 'CARD_TO_CARD_LINK',
+      durationMs: reducedMotion ? 220 : isUp ? 460 : 300,
+      impactRatio: 0.55,
+      tightBufferMs: 22,
+      cameraHint: 'action_demo',
+      affectedZones: getSettlementZonesAt([srcPos], ['enemy_hq']),
+      onStart: (ctx) => {
+        ctx.emitConduit(
+          srcPos,
+          ANCHOR_POSITIONS.enemyHqBeam,
+          tone[0],
+          tone[1],
+          isUp ? 290 : 210,
+          isUp ? 'attack_beam' : 'golden_surge',
+        );
+      },
+      onImpact: (ctx) => {
+        if (isUp) {
+          audioDirector.playFlipClick();
+          fireParticleBursts(ctx, [
+            { kind: 'hit', pos: ANCHOR_POSITIONS.enemyHqBeam, color: CONDUIT_CRIMSON[0], intensity: 0.8 },
+          ]);
+          if (hasEnemyHqVisible) {
+            ctx.emitFloatingNumber(HQ_LABEL_POS, signed(delta), 'boss_up');
+          }
+        } else {
+          audioDirector.playComboChime('gold');
+          accrueHqDamage(ctx, -delta);
+        }
+      },
+      applyToPresented: (prev) => applyBossPowerForBeat(prev, delta),
+    });
+  };
+
+  /**
+   * Step 4: every card still standing this turn gets its stamp, then its causes and effects play out.
+   * The numbers were already previewed while the cards were played, so these beats change no state.
+   */
+  const emitPlayedCardSettlements = () => {
+    if (!isTurnSequence) return;
+    const staged = preState.stagedPolicyCards ?? [];
+    for (const play of replayTurnPlays(preState)) {
+      const unit = preState.playerMinions.find((m) => m.playedThisTurnPlayId === play.playId);
+      const regime = preState.playerOngoing.find((o) => o.playedThisTurnPlayId === play.playId);
+      const stagedIdx = staged.findIndex((c) => c.playId === play.playId);
+      const cardPos = unit
+        ? getPlayerSlotPos(unit.slotIndex, 0.16)
+        : regime
+          ? getPlayerOngoingAnchor(regime.slotIndex, 0.16)
+          : stagedIdx >= 0
+            ? getStagedPolicyAnchor(stagedIdx, staged.length)
+            : null;
+      // Purged curses burned in the hand; a regime replaced later this turn is no longer on the desk
+      if (!cardPos) continue;
+
+      const isIntl = isIntlCardId(play.cardId);
+      const isShock = SHOCK_POLICY_IDS.has(play.cardId);
+      const gainTone = isIntl ? CONDUIT_PRUSSIAN : CONDUIT_GOLD;
+      const enemyHits = new Map<string, { pos: [number, number, number]; lethal: boolean }>();
+      const shielded: Array<[number, number, number]> = [];
+      const statDeltas: Stats = createZeroStats();
+      let hqDelta = 0;
+      for (const e of play.events) {
+        if (
+          (e.type === 'MINION_DAMAGED' || e.type === 'MINION_INCAPACITATED') &&
+          e.target?.kind === 'enemy_minion' &&
+          e.targetId
+        ) {
+          const lethal =
+            e.type === 'MINION_INCAPACITATED' || Boolean(enemyHits.get(e.targetId)?.lethal);
+          enemyHits.set(e.targetId, { pos: resolvePos(e.target), lethal });
+        } else if (e.type === 'SHIELD_FORTIFIED') {
+          shielded.push(resolvePos(e.target));
+        } else if (e.type === 'STAT_CHANGE' && e.stat) {
+          statDeltas[e.stat] += e.amount ?? 0;
+        } else if (e.type === 'BOSS_DAMAGED') {
+          hqDelta -= e.amount ?? 0;
+        } else if (e.type === 'BOSS_POWER_UP') {
+          hqDelta += e.amount ?? 0;
+        }
+      }
+      const statEntries = (['CT', 'FS', 'RO'] as const)
+        .filter((s) => statDeltas[s] !== 0)
+        .map((s) => ({ stat: s, delta: statDeltas[s], afterValue: simStats[s] }));
+      const hits = [...enemyHits.entries()];
+
+      const durationMs = reducedMotion ? 420 : 740;
+      const impactRatio = 0.4;
+      const stampMs = Math.round(durationMs * impactRatio);
+      const arriveMs = stampMs + (reducedMotion ? 110 : 230);
+      const flightMs = arriveMs - stampMs + 40;
+
+      beats.push({
+        id: nextId('played_card_settle'),
+        kind: 'PLAYED_CARD_SETTLE',
+        durationMs,
+        impactRatio,
+        hitstopMs: isShock ? 75 : undefined,
+        cameraHint: 'action_demo',
+        affectedZones: getSettlementZonesAt(
+          [cardPos, ...hits.map(([, h]) => h.pos), ...shielded],
+          [
+            ...(hqDelta !== 0 && hasEnemyHqVisible ? (['enemy_hq'] as const) : []),
+            ...(statEntries.length > 0 ? (['statues'] as const) : []),
+          ],
+        ),
+        onStart: (ctx) => {
+          const timing = ctx.getBeatTiming();
+          ctx.updateChoreography((p) => ({
+            ...p,
+            shockDimNonce: isShock ? p.shockDimNonce + 1 : p.shockDimNonce,
+            stampTrigger: {
+              nonce: allocTriggerNonce(),
+              targetPos: [cardPos[0], 0.08, cardPos[2]],
+              durationMs: timing.durationMs,
+              impactRatio: timing.impactRatio,
+              speed: timing.speed,
+              isIntl,
+            },
+          }));
+        },
+        staggeredImpacts: [
+          {
+            offsetMs: stampMs,
+            onImpact: (ctx) => {
+              audioDirector.playStampSlam();
+              if (isShock) ctx.triggerHitstop(75);
+              ctx.triggerShake(isShock ? 0.2 : 0.06, isShock ? 210 : 95, isShock ? 1.8 : 0.3);
+              ctx.updateChoreography((p) => ({
+                ...p,
+                dustBurst: {
+                  nonce: allocTriggerNonce(),
+                  pos: [cardPos[0], 0.07, cardPos[2]],
+                  mode: isShock ? 'crimson_ink' : isIntl ? 'prussian_ink' : 'paper_dust',
+                  inkWave: isShock,
+                },
+              }));
+              fireCardActivation(ctx, {
+                zone: unit ? 'player_minion' : regime ? 'player_ongoing' : 'staged_policy',
+                targetId: unit?.instanceId ?? regime?.instanceId ?? play.playId,
+                pos: [cardPos[0], unit || regime ? 0.045 : cardPos[1] + 0.012, cardPos[2]],
+                tone: isShock ? 'crimson' : isIntl ? 'prussian' : unit ? 'emerald' : 'gold',
+                compact: !unit && !regime,
+                intensity: isShock ? 1.2 : 1.05,
+                durationMs: reducedMotion ? 240 : 520,
+              });
+              for (const [, hit] of hits) {
+                ctx.emitConduit(cardPos, hit.pos, gainTone[0], gainTone[1], flightMs, 'golden_surge');
+              }
+              for (const pos of shielded) {
+                ctx.emitConduit(cardPos, pos, gainTone[0], gainTone[1], flightMs, 'card_link');
+              }
+              for (const { stat, delta } of statEntries) {
+                const statue = STATUE_LAYOUT[stat].anchorPos;
+                // A cost is drawn out of the statue into the card; a gain flows from the card to it
+                if (delta < 0) {
+                  ctx.emitConduit(statue, cardPos, CONDUIT_CRIMSON[0], CONDUIT_CRIMSON[1], flightMs, 'card_link');
+                } else {
+                  ctx.emitConduit(cardPos, statue, gainTone[0], gainTone[1], flightMs, 'card_link');
+                }
+              }
+              if (hqDelta !== 0 && hasEnemyHqVisible) {
+                const tone = hqDelta < 0 ? gainTone : CONDUIT_CRIMSON;
+                ctx.emitConduit(
+                  cardPos,
+                  ANCHOR_POSITIONS.enemyHqBeam,
+                  tone[0],
+                  tone[1],
+                  flightMs,
+                  hqDelta < 0 ? 'golden_surge' : 'attack_beam',
+                );
+              }
+            },
+          },
+          {
+            offsetMs: arriveMs,
+            onImpact: (ctx) => {
+              const bursts: Omit<ParticleBurst, 'id'>[] = [
+                ...hits.map(([, h]) => ({
+                  kind: 'hit' as const,
+                  pos: h.pos,
+                  intensity: h.lethal ? 1.35 : 1,
+                })),
+                ...shielded.map((pos) => ({ kind: 'shield' as const, pos })),
+                ...statEntries
+                  .filter((e) => e.delta > 0)
+                  .map((e) => ({
+                    kind: 'recover' as const,
+                    pos: STATUE_LAYOUT[e.stat].anchorPos,
+                    color: gainTone[0],
+                  })),
+              ];
+              if (hits.length > 0) {
+                audioDirector.playHitImpact(hits[0][1].pos[0]);
+                ctx.triggerShake(hits.some(([, h]) => h.lethal) ? 0.1 : 0.065, 110, 0.5);
+              }
+              if (shielded.length > 0) audioDirector.playShieldBlock(false, shielded[0][0]);
+              for (const e of statEntries) audioDirector.playStatueTouch(e.stat, e.delta < 0);
+              if (hqDelta !== 0 && hasEnemyHqVisible) {
+                if (hqDelta < 0) audioDirector.playComboChime('gold');
+                bursts.push({
+                  kind: 'hit',
+                  pos: ANCHOR_POSITIONS.enemyHqBeam,
+                  color: hqDelta < 0 ? gainTone[0] : CONDUIT_CRIMSON[0],
+                });
+              }
+              fireMultiStatuePulses(ctx, statEntries);
+              ctx.updateChoreography((p) => ({
+                ...p,
+                bossDamageNonce: hqDelta < 0 ? p.bossDamageNonce + 1 : p.bossDamageNonce,
+                minionHit:
+                  hits.length > 0
+                    ? { nonce: allocTriggerNonce(), instanceId: hits[0][0], damage: 0 }
+                    : p.minionHit,
+              }));
+              fireParticleBursts(ctx, bursts);
+            },
+          },
+        ],
+      });
+    }
   };
 
   const rawGroups = groupEventsByCausality(newEvents);
@@ -1207,15 +1571,11 @@ export function compileChoreographyBeats(
         ctx.triggerShake(action === 'retain' ? 0.065 : 0.042, action === 'retain' ? 95 : 72);
       },
       applyToPresented: (prev, truth) =>
-        action === 'cleanse' ? { ...prev, hand: [...truth.hand] } : prev,
+        action === 'cleanse' ? { ...prev, hand: visibleTruthHand(truth) } : prev,
     });
   }
 
-  const emitOverkillSplashBeat = (
-    srcPos: [number, number, number],
-    amt: number,
-    applyBossDelta = true,
-  ) => {
+  const emitOverkillSplashBeat = (srcPos: [number, number, number], amt: number) => {
     if (amt <= 0) return;
     beats.push({
       id: nextId('overkill_splash'),
@@ -1225,6 +1585,7 @@ export function compileChoreographyBeats(
       hitstopMs: 42,
       tightBufferMs: 22,
       cameraHint: 'action_demo',
+      affectedZones: getSettlementZonesAt([srcPos], ['enemy_hq']),
       onStart: (ctx) => {
         ctx.emitConduit(
           srcPos,
@@ -1239,72 +1600,98 @@ export function compileChoreographyBeats(
         ctx.triggerHitstop(42);
         ctx.triggerShake(0.135, 155, 1.2);
         audioDirector.playComboChime('gold');
-        ctx.updateChoreography((p) => ({
-          ...p,
-          bossDamageNonce: p.bossDamageNonce + 1,
-          dustBurst: {
-            nonce: allocTriggerNonce(),
-            pos: ANCHOR_POSITIONS.enemyHqBeam,
-            mode: 'crimson_ink',
-            dark: true,
-            inkWave: true,
-          },
-        }));
-        ctx.emitFloatingNumber(
-          [ANCHOR_POSITIONS.enemyHq[0], 1.22, ANCHOR_POSITIONS.enemyHq[2]],
-          applyBossDelta
-            ? lang === 'en'
-              ? `Overkill P −${amt}`
-              : `溢出溅射 危机压力 −${amt}`
-            : lang === 'en'
-              ? 'Overkill Shock'
-              : '溢出余波',
-          'boss_down',
-        );
+        accrueHqDamage(ctx, amt);
+        fireParticleBursts(ctx, [
+          { kind: 'hit', pos: ANCHOR_POSITIONS.enemyHqBeam, color: '#FF7A2E', intensity: 1.3 },
+        ]);
       },
-      applyToPresented: applyBossDelta ? (prev) => applyBossPowerForBeat(prev, -amt) : undefined,
+      applyToPresented: (prev) => applyBossPowerForBeat(prev, -amt),
     });
   };
 
-  const emitDamageReclaimBeats = (
-    reclaims: GameEvent[],
-    fallbackOrigin: [number, number, number],
-    isIntl: boolean,
-  ) => {
-    for (const rc of reclaims) {
-      if (!rc.stat || !rc.amount || rc.amount <= 0) continue;
-      const stat = rc.stat;
-      const amt = rc.amount;
-      const srcPos = rc.source ? resolvePos(rc.source) : fallbackOrigin;
-      const statNameZh = stat === 'CT' ? '通胀控制' : stat === 'FS' ? '金融稳定' : '实体产出';
+  /**
+   * The enemy hands over a curse. If it ends up in the player's hand it gets the entry close-up:
+   * flies in, is held up to be read, then drops into its slot. Otherwise it is flung at the draw pile.
+   */
+  const emitCurseInjectBeat = (cEv: GameEvent) => {
+    const cardId = cEv.cardId ?? 'curse_black_fx';
+    const entry = curseEntries.get(cEv);
+    if (!entry) {
+      const dest = (cEv.detail as 'hand' | 'draw_top' | 'discard') ?? 'hand';
+      const id = nextId('curse_fling');
+      // Not in the player's next hand: this stays part of the enemy card's own turn
+      phaseByBeatId.set(id, PHASE.ENEMY_UNITS);
       beats.push({
-        id: nextId('damage_reclaim'),
-        kind: 'DAMAGE_RECLAIM',
-        durationMs: reducedMotion ? 200 : 300,
-        impactRatio: 0.48,
-        tightBufferMs: 22,
+        id,
+        kind: 'CURSE_DROP',
+        durationMs: reducedMotion ? 220 : 340,
+        impactRatio: 0.56,
+        tightBufferMs: 28,
         cameraHint: 'action_demo',
+        affectedZones: ['enemy_hq', 'player_board'],
         onStart: (ctx) => {
-          ctx.emitConduit(
-            srcPos,
-            STATUE_LAYOUT[stat].anchorPos,
-            isIntl ? CONDUIT_PRUSSIAN[0] : '#A8522E',
-            isIntl ? CONDUIT_PRUSSIAN[1] : CONDUIT_GOLD[0],
-            240,
-            'card_link',
-          );
+          const { durationMs } = ctx.getBeatTiming();
+          audioDirector.playCardTheme(cardId);
+          ctx.updateChoreography((p) => ({
+            ...p,
+            bossCurseNonce: p.bossCurseNonce + 1,
+            bossCurseFling: {
+              nonce: allocTriggerNonce(),
+              cardId,
+              targetPos:
+                dest === 'hand'
+                  ? ANCHOR_POSITIONS.defaultHandOrigin
+                  : ANCHOR_POSITIONS.deckDiscardCorner,
+              dest,
+              durationMs,
+            },
+          }));
         },
         onImpact: (ctx) => {
-          audioDirector.playDamageRecovery();
-          fireMultiStatuePulses(ctx, [{ stat, delta: amt, afterValue: truthState.stats[stat] }]);
-          ctx.emitFloatingNumber(
-            STATUE_LAYOUT[stat].floatPos,
-            lang === 'en' ? `Reclaim ${stat} +${amt}` : `回流 ${statNameZh} +${amt}`,
-            isIntl ? 'intl' : 'stat_gain',
-          );
+          audioDirector.playCardDeploy('curse');
+          ctx.triggerShake(0.055, 80);
         },
+        applyToPresented: (prev, truth) => ({ ...prev, hand: visibleTruthHand(truth) }),
       });
+      return;
     }
+
+    const flyMs = reducedMotion ? 80 : 300;
+    const holdMs = reducedMotion ? 650 : 760;
+    const dropMs = reducedMotion ? 80 : 260;
+    const totalMs = flyMs + holdMs + dropMs;
+    const handAfter = visibleTruthHand(truthState, entry.order + 1);
+    beats.push({
+      id: nextId('curse_entry'),
+      kind: 'CURSE_DROP',
+      durationMs: totalMs,
+      impactRatio: (flyMs + holdMs) / totalMs,
+      tightBufferMs: 90,
+      cameraHint: 'tutorial_hand_hq',
+      onStart: (ctx) => {
+        const { durationMs } = ctx.getBeatTiming();
+        audioDirector.playCardTheme(cardId);
+        ctx.updateChoreography((p) => ({
+          ...p,
+          bossCurseNonce: p.bossCurseNonce + 1,
+          bossCurseFling: null,
+          curseEntry: {
+            nonce: allocTriggerNonce(),
+            cardId,
+            hand: handAfter.map((c) => c.cardId),
+            slot: Math.max(0, handAfter.findIndex((c) => c.uid === entry.uid)),
+            durationMs,
+            holdStartRatio: flyMs / totalMs,
+            holdEndRatio: (flyMs + holdMs) / totalMs,
+          },
+        }));
+      },
+      onImpact: () => audioDirector.playCardDeploy('curse'),
+      applyToPresented: (prev, truth) => ({
+        ...prev,
+        hand: visibleTruthHand(truth, entry.order + 1),
+      }),
+    });
   };
 
   const emitBossShatterBeat = (originPos?: [number, number, number]) => {
@@ -1325,7 +1712,9 @@ export function compileChoreographyBeats(
       durationMs: reducedMotion ? 520 : 1080,
       impactRatio: 0.30,
       hitstopMs: 85,
+      tightBufferMs: isTurnSequence ? 0 : undefined,
       cameraHint: reducedMotion ? 'action_demo' : 'boss_loom',
+      affectedZones: ['enemy_cards', 'enemy_hq'],
       onStart: (ctx) => {
         ctx.updateChoreography((p) => ({
           ...p,
@@ -1417,7 +1806,7 @@ export function compileChoreographyBeats(
       truthState.victoryReason === 'CRISIS_SHATTERED' ||
       groupHasBossShatter;
     emitStagedPolicySettleAndVanishBeats();
-    if (settlesStatsThisRun) flushEnemySettlement();
+    if (settlesStatsThisRun) flushStatueSettlements();
     if (deferEnemyHqVisuals) emitEnemyHqCloseUpBeats();
     if (isCrisisShattered) {
       emitBossShatterBeat();
@@ -1715,10 +2104,10 @@ export function compileChoreographyBeats(
           ctx.triggerHitstop(hitstopMs);
           if (isCollapsedToken) {
             ctx.triggerShake(0.09, 130, 0.65);
-            audioDirector.playChainBreak('spawned', dominoIdx);
+            audioDirector.playChainBreak('spawned', dominoIdx, targetPos[0]);
           } else if (variant === 'overkill' || variant === 'boss_shatter') {
             ctx.triggerShake(0.165, 210, 1.65);
-            audioDirector.playOverkillSlam(overkillDamage || 6);
+            audioDirector.playOverkillSlam(overkillDamage || 6, targetPos[0]);
           } else if (variant === 'chain_break') {
             ctx.triggerShake(
               rawRole === 'spawner' ? 0.135 : 0.12,
@@ -1731,7 +2120,7 @@ export function compileChoreographyBeats(
                 : rawRole === 'spawner'
                   ? 'spawner'
                   : 'guard';
-            audioDirector.playChainBreak(breakRole, seqIdx);
+            audioDirector.playChainBreak(breakRole, seqIdx, targetPos[0]);
             if (rawRole === 'booster') {
               for (const ePos of survivingEnemyPositions) {
                 ctx.emitConduit(
@@ -1746,10 +2135,10 @@ export function compileChoreographyBeats(
             }
           } else if (variant === 'multi_sweep') {
             ctx.triggerShake(0.105, 155, 0.78);
-            audioDirector.playKillImpact(sweepIdx);
+            audioDirector.playKillImpact(sweepIdx, targetPos[0]);
           } else {
             ctx.triggerShake(0.09, 155, 0.6);
-            audioDirector.playKillImpact(undefined);
+            audioDirector.playKillImpact(undefined, targetPos[0]);
           }
 
           ctx.updateChoreography((p) => ({
@@ -1785,7 +2174,16 @@ export function compileChoreographyBeats(
     return lastPos;
   };
 
+  /** Where each event group's beats start, with the group's own place in the running order. */
+  const groupMarks: Array<{ from: number; phase: number }> = [];
+  groupMarks.push({ from: 0, phase: PHASE.PLAYED_CARDS });
+  emitPlayedCardSettlements();
+
   for (const group of groups) {
+    groupMarks.push({
+      from: beats.length,
+      phase: getTurnEndGroupPriority(group, hasTurnStarted, hasSequenceOutcome),
+    });
     const hasIncapacitatedCleanup = group.some(
       (e) =>
         e.type === 'MINION_KILLED' &&
@@ -1855,7 +2253,7 @@ export function compileChoreographyBeats(
 
       // Emit any overkill splash / bonus P / stat deltas actually emitted inside this cleanup group AFTER all death close-ups finish
       for (const ov of overkillEvents) {
-        emitOverkillSplashBeat(resolvePos(ov.source), ov.amount ?? 0, true);
+        emitOverkillSplashBeat(resolvePos(ov.source), ov.amount ?? 0);
       }
 
       const totalBonusP = cleanupBossDmgs.reduce((acc, ev) => acc + (ev.amount ?? 0), 0);
@@ -1868,6 +2266,7 @@ export function compileChoreographyBeats(
           hitstopMs: 45,
           tightBufferMs: 28,
           cameraHint: 'action_demo',
+          affectedZones: ['enemy_cards', 'enemy_hq'],
           onStart: (ctx) => {
             ctx.emitConduit(
               lastKillPos,
@@ -1882,21 +2281,8 @@ export function compileChoreographyBeats(
             ctx.triggerHitstop(45);
             ctx.triggerShake(isMultiKillBlock ? 0.14 : 0.10, 175, isMultiKillBlock ? 1.2 : 0.8);
             audioDirector.playComboChime('gold');
-            ctx.updateChoreography((p) => ({
-              ...p,
-              bossDamageNonce: p.bossDamageNonce + 1,
-              dustBurst: {
-                nonce: allocTriggerNonce(),
-                pos: ANCHOR_POSITIONS.enemyHqBeam,
-                mode: 'paper_dust',
-                inkWave: isMultiKillBlock || totalBonusP >= 10,
-              },
-            }));
-            ctx.emitFloatingNumber(
-              [ANCHOR_POSITIONS.enemyHq[0], 1.18, ANCHOR_POSITIONS.enemyHq[2]],
-              formatCrisisDelta(-totalBonusP, lang),
-              'boss_down',
-            );
+            accrueHqDamage(ctx, totalBonusP);
+            fireParticleBursts(ctx, [{ kind: 'hit', pos: ANCHOR_POSITIONS.enemyHqBeam }]);
           },
           applyToPresented: (prev) => applyBossPowerForBeat(prev, -totalBonusP),
         });
@@ -1904,15 +2290,7 @@ export function compileChoreographyBeats(
 
       if (cleanupStats.length > 0) {
         for (const sc of cleanupStats) {
-          const s = sc.stat!;
-          const amt = sc.amount ?? 0;
-          if (amt > 0) {
-            accPlayerGains[s] += amt;
-            playerGainsSources.set(s, resolvePos(sc.source));
-          } else if (amt < 0) {
-            accPlayerCons[s] += amt;
-            playerConsSources.set(s, resolvePos(sc.source));
-          }
+          statLosses[sc.stat!] += Math.min(0, sc.amount ?? 0);
         }
         emitStatueFeedbackBeat({
           idPrefix: 'kill_bonus_stat',
@@ -1952,7 +2330,12 @@ export function compileChoreographyBeats(
         (e) => e.type === 'MINION_SUMMONED' && e.target?.kind === 'player_minion',
       );
       const installEv = group.find((e) => e.type === 'REGIME_INSTALLED');
-      const removedRegimes = group.filter((e) => e.type === 'REGIME_REMOVED');
+      // Whatever makes room on a full desk: a regime, or an institution that this card replaces
+      const removedRegimes = group.filter(
+        (e) =>
+          e.type === 'REGIME_REMOVED' ||
+          (e.type === 'MINION_KILLED' && e.detail === 'replaced' && e.target?.kind === 'player_minion'),
+      );
       const purgedCurses = group.filter(
         (e) => e.type === 'CURSE_PURGED' || e.type === 'CURSE_EXHAUSTED',
       );
@@ -1960,7 +2343,6 @@ export function compileChoreographyBeats(
 
       const isUnit = Boolean(summonEv);
       const isRegime = Boolean(installEv);
-      const positiveConduit = isIntl ? CONDUIT_PRUSSIAN : CONDUIT_GOLD;
       const stagedCountTruth = truthState.stagedPolicyCards?.length ?? 0;
       const stagedCountPre = preState.stagedPolicyCards?.length ?? 0;
       const landedInStagedZone = !isUnit && !isRegime && stagedCountTruth > stagedCountPre;
@@ -2009,31 +2391,18 @@ export function compileChoreographyBeats(
           : isOrderlyRetract
             ? 'orderly_retract'
             : 'wax_fracture';
-        const linkTone = isOrderlyRetract
-          ? CONDUIT_PRUSSIAN
-          : isViolentUnchain
-            ? CONDUIT_CRIMSON
-            : CONDUIT_GOLD;
 
         beats.push({
           id: nextId('regime_replace'),
           kind: 'CARD_TO_CARD_LINK',
           durationMs: isViolentUnchain ? 340 : 260,
           impactRatio: 0.5,
-          hitstopMs: isViolentUnchain ? 65 : 0,
           cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            ctx.emitConduit(lastHandOrigin, remPos, linkTone[0], linkTone[1], 240, 'card_link');
-          },
           onImpact: (ctx) => {
             if (isOrderlyRetract) {
               audioDirector.playFlipClick();
             } else {
               audioDirector.playWaxCrack(true);
-            }
-            if (isViolentUnchain) {
-              ctx.triggerHitstop(65);
-              ctx.triggerShake(0.17, 165, 1.55);
             }
             ctx.updateChoreography((p) => ({
               ...p,
@@ -2044,19 +2413,6 @@ export function compileChoreographyBeats(
                 mode: exitMode,
                 isIntl: isOrderlyRetract,
               },
-              paperShatter: isViolentUnchain
-                ? { nonce: allocTriggerNonce(), pos: remPos, metallic: true }
-                : p.paperShatter,
-              dustBurst: {
-                nonce: allocTriggerNonce(),
-                pos: remPos,
-                mode: isOrderlyRetract
-                  ? 'prussian_ink'
-                  : isViolentUnchain
-                    ? 'crimson_ink'
-                    : 'ash',
-                dark: !isOrderlyRetract,
-              },
             }));
           },
           applyToPresented: (prev) => removePersistent(prev, rem.targetId),
@@ -2065,11 +2421,9 @@ export function compileChoreographyBeats(
 
       // Self-purging is a normal paid play, followed by the curse burning.
       {
-        // 3) Main Card Play using strict KARDS x Inscryption Physical Grammar:
-        //    - SHOCK: ambient dip -> hover tension -> direct heavy tabletop slam (skip stamp, 75ms hitstop + FOV pulse + crimson ink wave)
-        //    - UNIT: low heavy damped slide (easeOutQuart) -> landing thud (skip wood stamp!)
-        //    - REGIME: flat tabletop slide into right slot -> latch click + wax seal
-        //    - POLICY: center 0.25s display -> drop -> single synchronized wood stamp -> matte paper dust (pierceTaunt uses high arched trajectory)
+        // Play phase shows weight only: how the card lands. Stamps, beams, hits and shakes wait for the
+        // settlement, so a play stays quick and undo never has to take a big effect back.
+        const landing: CardLandingKind = isUnit ? 'unit' : isRegime ? 'regime' : 'instant';
         const flightStyle: CardFlightStyle = isShock
           ? 'shock'
           : isUnit
@@ -2079,26 +2433,22 @@ export function compileChoreographyBeats(
               : isPierce
                 ? 'pierce'
                 : 'policy';
-        const useWoodStamp = !isShock && !isUnit && !isCursePurgePlay;
         const baseDuration = isCursePurgePlay
           ? reducedMotion
             ? 160
             : 180
-          : isShock
-            ? 560
-            : isUnit
-              ? 360
-              : isRegime
-                ? 400
-                : 400;
-        const impactRatio = isShock ? 0.58 : isCursePurgePlay ? 0.45 : 0.54;
+          : isUnit
+            ? 440
+            : isRegime
+              ? 400
+              : 380;
+        const impactRatio = isCursePurgePlay ? 0.45 : isUnit ? 0.62 : 0.54;
 
         beats.push({
           id: nextId('play_card'),
           kind: 'PLAYER_CARD_CAST',
           durationMs: baseDuration,
           impactRatio,
-          hitstopMs: isShock ? 75 : isCursePurgePlay ? 18 : isUnit ? 26 : 38,
           cameraHint: isCursePurgePlay ? 'tutorial_hand_hq' : 'action_demo',
           onStart: (ctx) => {
             const timing = ctx.getBeatTiming();
@@ -2107,7 +2457,6 @@ export function compileChoreographyBeats(
             audioDirector.playCardTheme(cardId);
             ctx.updateChoreography((p) => ({
               ...p,
-              shockDimNonce: isShock ? p.shockDimNonce + 1 : p.shockDimNonce,
               cardFlight: isCursePurgePlay
                 ? null
                 : {
@@ -2115,97 +2464,31 @@ export function compileChoreographyBeats(
                     cardId,
                     fromPos: lastHandOrigin,
                     toPos: destPos,
-                    dwellMs: isShock ? 180 : isUnit ? 30 : isRegime ? 60 : 140,
                     durationMs: timing.durationMs,
                     impactRatio: timing.impactRatio,
                     speed: timing.speed,
                     flightStyle,
                     isIntl,
+                    landing,
                   },
-              stampTrigger: useWoodStamp
-                ? {
-                    nonce: allocTriggerNonce(),
-                    targetPos: [destPos[0], 0.08, destPos[2]],
-                    durationMs: timing.durationMs,
-                    impactRatio: timing.impactRatio,
-                    speed: timing.speed,
-                    isIntl,
-                  }
-                : null,
+              stampTrigger: null,
             }));
           },
           onImpact: (ctx) => {
-            if (isShock) {
-              // P2-1 Shock Slam: 75ms hitstop + FOV pulse + heavy sub-slam + dark crimson ink wave
-              ctx.triggerHitstop(75);
-              ctx.triggerShake(0.21, 220, 2.15);
-              audioDirector.playStampSlam(true, true);
-              audioDirector.playDangerPulse();
-              ctx.updateChoreography((p) => ({
-                ...p,
-                dustBurst: {
-                  nonce: allocTriggerNonce(),
-                  pos: [destPos[0], 0.1, destPos[2]],
-                  mode: 'crimson_ink',
-                  dark: true,
-                  inkWave: true,
-                },
-              }));
-            } else if (isCursePurgePlay) {
-              // Purged curse: crisp dry wax snap (no ENACTED wood stamp); hands immediately into CurseExit3D burn
-              ctx.triggerShake(0.04, 70);
-              audioDirector.playWaxCrack(true);
-            } else if (isUnit) {
-              // P1 UNIT: KARDS heavy damped thud, zero wood stamp
-              ctx.triggerHitstop(26);
-              ctx.triggerShake(0.068, 92, 0.55);
-              audioDirector.playFlipClick();
-              ctx.updateChoreography((p) => ({
-                ...p,
-                dustBurst: {
-                  nonce: allocTriggerNonce(),
-                  pos: [destPos[0], 0.08, destPos[2]],
-                  mode: isIntl ? 'prussian_ink' : 'paper_dust',
-                },
-              }));
-              // Passive/shield unit thin bronze anchor thread to guarded statue
-              const guardStat = cardDef?.minionSpec?.guardStat;
-              if (guardStat) {
-                ctx.emitConduit(
-                  destPos,
-                  STATUE_LAYOUT[guardStat].anchorPos,
-                  positiveConduit[0],
-                  positiveConduit[1],
-                  280,
-                  'card_link',
-                );
-              }
-            } else if (isRegime) {
-              // P1 REGIME: crisp latch + wax seal
-              ctx.triggerHitstop(40);
-              ctx.triggerShake(cardId === 'ar2_currency_board' ? 0.12 : 0.085, 115, 0.8);
-              audioDirector.playStampSlam(true);
-              audioDirector.playGoldClink(true);
-              ctx.updateChoreography((p) => ({
-                ...p,
-                dustBurst: {
-                  nonce: allocTriggerNonce(),
-                  pos: [destPos[0], 0.09, destPos[2]],
-                  mode: isIntl ? 'prussian_ink' : 'paper_dust',
-                  inkWave: cardId === 'ar2_currency_board',
-                },
-              }));
+            if (isCursePurgePlay) {
+              // The curse burns where it sits in the hand; nothing lands on the desk
+              audioDirector.playCurseExit(false);
             } else {
-              // P1 POLICY: synchronized single stamp impact + matte paper dust
-              ctx.triggerHitstop(38);
-              ctx.triggerShake(0.088, 108, 0.65);
-              audioDirector.playStampSlam(true);
+              audioDirector.playCardLanding(landing, destPos[0]);
+              if (landing === 'unit') ctx.triggerShake(0.06, 130, 0, 'vertical');
+              else if (landing === 'regime') ctx.triggerShake(0.036, 105, 0, 'vertical');
               ctx.updateChoreography((p) => ({
                 ...p,
                 dustBurst: {
                   nonce: allocTriggerNonce(),
-                  pos: [destPos[0], 0.1, destPos[2]],
-                  mode: isIntl ? 'prussian_ink' : 'paper_dust',
+                  pos: [destPos[0], destPos[1] > 0.1 ? 0.07 : destPos[1], destPos[2]],
+                  mode: 'paper_dust',
+                  landing: landing === 'unit' ? 'heavy' : landing === 'regime' ? 'medium' : 'light',
                 },
               }));
             }
@@ -2288,17 +2571,8 @@ export function compileChoreographyBeats(
         });
       }
 
-      // Track player cons/gains for ceremonial End-Turn replay; skip slow statue-beam feedback beats during snappy play!
-      const statChanges = group.filter((e) => e.type === 'STAT_CHANGE' && e.stat && e.amount);
-      const costStatChanges = statChanges.filter((e) => (e.amount ?? 0) < 0);
-      const gainStatChanges = statChanges.filter((e) => (e.amount ?? 0) > 0);
-      for (const sc of costStatChanges) {
-        accPlayerCons[sc.stat!] += sc.amount!;
-        playerConsSources.set(sc.stat!, destPos);
-      }
-      for (const sc of gainStatChanges) {
-        accPlayerGains[sc.stat!] += sc.amount!;
-        playerGainsSources.set(sc.stat!, destPos);
+      for (const sc of group) {
+        if (sc.type === 'STAT_CHANGE' && sc.stat) statLosses[sc.stat] += Math.min(0, sc.amount ?? 0);
       }
 
       if (isCursePurgePlay) {
@@ -2309,7 +2583,33 @@ export function compileChoreographyBeats(
         });
       }
 
-      // 5) Shield fortifies inside card play (matte brass heraldic guard frame!)
+      // 敌台上数值变化：the hologram above the HQ picks up this card's whole effect on P at once
+      const hqDelta = group.reduce(
+        (sum, e) =>
+          e.type === 'BOSS_DAMAGED'
+            ? sum - (e.amount ?? 0)
+            : e.type === 'BOSS_POWER_UP'
+              ? sum + (e.amount ?? 0)
+              : sum,
+        0,
+      );
+      if (hqDelta !== 0) {
+        beats.push({
+          id: nextId('hq_pending_preview'),
+          kind: 'CARD_TO_CARD_LINK',
+          durationMs: 200,
+          impactRatio: 0.1,
+          tightBufferMs: 10,
+          cameraHint: 'action_demo',
+          onImpact: () => {
+            if (hqDelta < 0) audioDirector.playComboChime('gold');
+            else audioDirector.playFlipClick();
+          },
+          applyToPresented: (prev) => patchBossPower(prev, hqDelta),
+        });
+      }
+
+      // 5) Shield fortifies inside card play
       const fortifies = group.filter((e) => e.type === 'SHIELD_FORTIFIED');
       for (const fEv of fortifies) {
         const shieldPos = resolvePos(fEv.target);
@@ -2317,30 +2617,12 @@ export function compileChoreographyBeats(
         beats.push({
           id: nextId('shield_fortify'),
           kind: 'SHIELD_FORTIFY',
-          durationMs: 320,
-          impactRatio: 0.45,
+          durationMs: 240,
+          impactRatio: 0.3,
+          tightBufferMs: 14,
           cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            ctx.emitConduit(
-              destPos,
-              shieldPos,
-              positiveConduit[0],
-              positiveConduit[1],
-              220,
-              'card_link',
-            );
-          },
           onImpact: (ctx) => {
-            audioDirector.playGoldClink(true);
-            ctx.triggerShake(0.045, 75, 0.35);
-            ctx.updateChoreography((p) => ({
-              ...p,
-              shieldFortify: {
-                nonce: allocTriggerNonce(),
-                pos: shieldPos,
-                amount: amt,
-              },
-            }));
+            audioDirector.playShieldBlock(false, shieldPos[0]);
             if (fEv.targetId) {
               fireCardActivation(ctx, {
                 zone: 'player_minion',
@@ -2378,89 +2660,36 @@ export function compileChoreographyBeats(
         const amt = dmgEv.amount ?? 0;
         const isIncap = lethalIncapHits.get(dmgEv.targetId) === dmgEv;
 
-        if (isIncap) {
-          beats.push({
-            id: nextId('incapacitate_enemy'),
-            kind: 'MINION_INCAPACITATE',
-            durationMs: reducedMotion ? 260 : 420,
-            impactRatio: 0.34,
-            hitstopMs: 52,
-            cameraHint: 'action_demo',
-            onStart: (ctx) => {
-              ctx.emitConduit(
-                destPos,
-                targetPos,
-                positiveConduit[0],
-                positiveConduit[1],
-                220,
-                'attack_beam',
-              );
-            },
-            onImpact: (ctx) => {
-              ctx.triggerHitstop(52);
-              ctx.triggerShake(0.115, 145, 0.78);
-              audioDirector.playIncapacitateImpact();
-              ctx.updateChoreography((p) => ({
-                ...p,
-                minionHit: null,
-                minionIncapacitate: dmgEv.targetId
-                  ? {
-                      nonce: allocTriggerNonce(),
-                      instanceId: dmgEv.targetId,
-                    }
-                  : null,
-                dustBurst: {
-                  nonce: allocTriggerNonce(),
-                  pos: targetPos,
-                  mode: 'ash',
-                  dark: true,
-                },
-              }));
-              ctx.emitFloatingNumber(
-                [targetPos[0], targetPos[1] + 0.9, targetPos[2]],
-                lang === 'en' ? 'Incapacitated' : '失能',
-                'damage',
-              );
-            },
-            applyToPresented: (prev) => incapacitateMinion(prev, dmgEv.targetId),
-          });
-          continue;
-        }
-
         beats.push({
-          id: nextId('clash_enemy'),
-          kind: 'MINION_CLASH',
-          durationMs: 320,
-          impactRatio: 0.36,
-          hitstopMs: 36,
+          id: nextId(isIncap ? 'incapacitate_enemy' : 'clash_enemy'),
+          kind: isIncap ? 'MINION_INCAPACITATE' : 'MINION_CLASH',
+          durationMs: isIncap ? 300 : 220,
+          impactRatio: 0.2,
+          tightBufferMs: 14,
           cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            ctx.emitConduit(
-              destPos,
-              targetPos,
-              positiveConduit[0],
-              positiveConduit[1],
-              240,
-              'attack_beam',
-            );
-          },
           onImpact: (ctx) => {
-            ctx.triggerHitstop(36);
-            ctx.triggerShake(0.085, 105, 0.6);
-            audioDirector.playHitImpact();
+            if (isIncap) audioDirector.playIncapacitateImpact(targetPos[0]);
+            else audioDirector.playHitImpact(targetPos[0]);
+            const nonce = allocTriggerNonce();
             ctx.updateChoreography((p) => ({
               ...p,
-              minionHit: dmgEv.targetId
-                ? { nonce: allocTriggerNonce(), instanceId: dmgEv.targetId, damage: amt }
-                : null,
+              minionHit:
+                !isIncap && dmgEv.targetId
+                  ? { nonce, instanceId: dmgEv.targetId, damage: amt }
+                  : null,
+              minionIncapacitate:
+                isIncap && dmgEv.targetId ? { nonce, instanceId: dmgEv.targetId } : null,
             }));
             ctx.emitFloatingNumber(
               [targetPos[0], targetPos[1] + 0.9, targetPos[2]],
-              formatMinionDmg(amt, lang),
+              isIncap ? (lang === 'en' ? 'Incapacitated' : '失能') : formatMinionDmg(amt, lang),
               'damage',
             );
           },
-          applyToPresented: (prev) => patchMinionHp(prev, 'enemy', dmgEv.targetId, -amt),
+          applyToPresented: (prev) =>
+            isIncap
+              ? incapacitateMinion(prev, dmgEv.targetId)
+              : patchMinionHp(prev, 'enemy', dmgEv.targetId, -amt),
         });
       }
 
@@ -2474,28 +2703,20 @@ export function compileChoreographyBeats(
       );
       motherCollapseIncaps.forEach((mcEv, mcIdx) => {
         const tokPos = resolvePos(mcEv.target);
-        const motherPos = mcEv.source ? resolvePos(mcEv.source) : destPos;
         beats.push({
           id: nextId('play_mother_collapse'),
           kind: 'MINION_INCAPACITATE',
-          durationMs: reducedMotion ? 180 : 250,
-          impactRatio: 0.42,
-          hitstopMs: 28,
-          tightBufferMs: 18,
+          durationMs: 220,
+          impactRatio: 0.25,
+          tightBufferMs: 14,
           cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            ctx.emitConduit(motherPos, tokPos, CONDUIT_CRIMSON[0], CONDUIT_GOLD[0], 190, 'lightning');
-          },
           onImpact: (ctx) => {
-            ctx.triggerHitstop(28);
-            ctx.triggerShake(0.075, 95, 0.5);
-            audioDirector.playChainBreak('spawned', mcIdx);
+            audioDirector.playChainBreak('spawned', mcIdx, tokPos[0]);
             ctx.updateChoreography((p) => ({
               ...p,
               minionIncapacitate: mcEv.targetId
                 ? { nonce: allocTriggerNonce(), instanceId: mcEv.targetId }
                 : p.minionIncapacitate,
-              dustBurst: { nonce: allocTriggerNonce(), pos: tokPos, mode: 'ash', dark: true },
             }));
             ctx.emitFloatingNumber(
               [tokPos[0], tokPos[1] + 0.88, tokPos[2]],
@@ -2506,22 +2727,6 @@ export function compileChoreographyBeats(
           applyToPresented: (prev) => incapacitateMinion(prev, mcEv.targetId),
         });
       });
-
-      // 6b) Damage-to-Recovery (`打击回流`: crimson/amber or Prussian filament curving back to healed statue)
-      const reclaims = group.filter((e) => e.type === 'DAMAGE_RECLAIMED');
-      if (reclaims.length > 0) {
-        const lastHitPos =
-          damagedEnemies.length > 0
-            ? resolvePos(damagedEnemies[damagedEnemies.length - 1].target)
-            : destPos;
-        emitDamageReclaimBeats(reclaims, lastHitPos, isIntl);
-      }
-
-      // 6c) Overkill Splash if emitted during player action
-      const playOverkills = group.filter((e) => e.type === 'OVERKILL_SPLASH');
-      for (const ov of playOverkills) {
-        emitOverkillSplashBeat(resolvePos(ov.source), ov.amount ?? 0, true);
-      }
 
       // 6d) Project advance on play (e.g. Chile Float +1 step on peg exit)
       const playProjAdv = group.filter((e) => e.type === 'PROJECT_ADVANCED');
@@ -2563,7 +2768,7 @@ export function compileChoreographyBeats(
             }
           },
           onImpact: (ctx) => {
-            audioDirector.playGoldClink(true);
+            audioDirector.playProjectStep(projPos[0]);
             ctx.emitFloatingNumber(
               [projPos[0], projPos[1] + 0.88, projPos[2]],
               stepLabel,
@@ -2582,135 +2787,16 @@ export function compileChoreographyBeats(
           durationMs: i === 0 ? 540 : 380, impactRatio: i === 0 ? .38 : .2,
           cameraHint: 'policy_refund',
           onImpact: ctx => {
-            audioDirector.playComboChime('gold');
+            audioDirector.playFlipClick();
             ctx.updateChoreography(p => ({...p, refundLamp: count}));
           },
           applyToPresented: prev => ({...prev, policyPlaysLeft: count}),
         });
       });
 
-      // 7) Boss damage surge beam to Enemy HQ (exclude overkill_splash already rendered by 6c!)
-      const bossDmgs = group.filter(
-        (e) => e.type === 'BOSS_DAMAGED' && e.detail !== 'overkill_splash',
-      );
-      for (const bdEv of bossDmgs) {
-        const srcPos =
-          bdEv.detail === 'minion_kill_bonus' && bdEv.source
-            ? resolvePos(bdEv.source)
-            : destPos;
-        const amt = bdEv.amount ?? 0;
-        if (amt <= 0) continue;
-        beats.push({
-          id: nextId('boss_surge'),
-          kind: 'CARD_TO_CARD_LINK',
-          durationMs: 320,
-          impactRatio: 0.45,
-          cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            ctx.emitConduit(
-              srcPos,
-              ANCHOR_POSITIONS.enemyHqBeam,
-              positiveConduit[0],
-              positiveConduit[1],
-              230,
-              'golden_surge',
-            );
-          },
-          onImpact: (ctx) => {
-            audioDirector.playComboChime('gold');
-            ctx.triggerShake(amt >= 10 ? 0.105 : 0.08, 105, amt >= 10 ? 0.9 : 0.55);
-            ctx.updateChoreography((p) => ({
-              ...p,
-              bossDamageNonce: p.bossDamageNonce + 1,
-              dustBurst: {
-                nonce: allocTriggerNonce(),
-                pos: ANCHOR_POSITIONS.enemyHqBeam,
-                mode: isIntl ? 'prussian_ink' : 'paper_dust',
-                inkWave: amt >= 10,
-              },
-            }));
-            ctx.emitFloatingNumber(
-              [ANCHOR_POSITIONS.enemyHq[0], 1.15, ANCHOR_POSITIONS.enemyHq[2]],
-              formatCrisisDelta(-amt, lang),
-              isIntl ? 'intl' : 'boss_down',
-            );
-          },
-          applyToPresented: (prev) => patchBossPower(prev, -amt),
-        });
-      }
-
-      // 8) Boss power up from card side-effect
-      const bossUps = group.filter((e) => e.type === 'BOSS_POWER_UP');
-      for (const buEv of bossUps) {
-        const amt = buEv.amount ?? 0;
-        if (amt <= 0) continue;
-        beats.push({
-          id: nextId('boss_up'),
-          kind: 'CARD_TO_CARD_LINK',
-          durationMs: 300,
-          impactRatio: 0.45,
-          cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            ctx.emitConduit(
-              destPos,
-              ANCHOR_POSITIONS.enemyHqBeam,
-              CONDUIT_CRIMSON[0],
-              CONDUIT_CRIMSON[1],
-              220,
-              'attack_beam',
-            );
-          },
-          onImpact: (ctx) => {
-            audioDirector.playFlipClick();
-            ctx.emitFloatingNumber(
-              [ANCHOR_POSITIONS.enemyHq[0], 1.15, ANCHOR_POSITIONS.enemyHq[2]],
-              formatCrisisDelta(amt, lang),
-              'boss_up',
-            );
-          },
-          applyToPresented: (prev) => patchBossPower(prev, amt),
-        });
-      }
-
       // 10) Curse injected inside card play
-      const curses = group.filter((e) => e.type === 'CURSE_INJECTED');
-      for (const cEv of curses) {
-        const dest = (cEv.detail as 'hand' | 'draw_top' | 'discard') ?? 'hand';
-        const targetPos =
-          dest === 'hand'
-            ? ANCHOR_POSITIONS.defaultHandOrigin
-            : ANCHOR_POSITIONS.deckDiscardCorner;
-        beats.push({
-          id: nextId('curse_fling'),
-          kind: 'CURSE_DROP',
-          durationMs: 380,
-          impactRatio: 0.6,
-          cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            const timing = ctx.getBeatTiming();
-            audioDirector.playCardTheme(cEv.cardId ?? 'curse_black_fx');
-            ctx.updateChoreography((p) => ({
-              ...p,
-              bossCurseNonce: p.bossCurseNonce + 1,
-              bossCurseFling: {
-                nonce: allocTriggerNonce(),
-                cardId: cEv.cardId ?? 'curse_black_fx',
-                targetPos,
-                dest,
-                durationMs: timing.durationMs,
-              },
-            }));
-          },
-          onImpact: (ctx) => {
-            audioDirector.playCardDeploy('curse');
-            ctx.triggerShake(0.06, 90);
-          },
-          applyToPresented: (prev, truth) => {
-            const next = shallowCloneState(prev);
-            next.hand = [...truth.hand];
-            return next;
-          },
-        });
+      for (const cEv of group) {
+        if (cEv.type === 'CURSE_INJECTED') emitCurseInjectBeat(cEv);
       }
 
       // 11) Immediate Boss Shatter (P <= 0 early victory during player turn!)
@@ -2731,8 +2817,6 @@ export function compileChoreographyBeats(
     // =========================================================================
     if (hasEnemyAttack) {
       hadEnemyActionThisRun = true;
-      // During turn-end sequences, keep tabletop uninterrupted through Steps 1-4; statues flush together in Step 5!
-      if (settlesStatsThisRun && !isTurnSequence) flushPlayerSettlements();
       const bossAtk = group.find((e) => e.type === 'BOSS_ATTACK');
       const minionAtk = group.find((e) => e.type === 'ENEMY_MINION_ATTACK');
       const attackerPos = bossAtk
@@ -2788,6 +2872,7 @@ export function compileChoreographyBeats(
             impactRatio: 0.44,
             hitstopMs: isBroken ? 54 : 36,
             cameraHint: 'action_demo',
+            affectedZones: getSettlementZonesAt([attackerPos, shieldPos]),
             onStart: (ctx) => {
               if (i === 0) {
                 if (bossAtk) {
@@ -2821,8 +2906,7 @@ export function compileChoreographyBeats(
             onImpact: (ctx) => {
               ctx.triggerHitstop(isBroken ? 54 : 36);
               ctx.triggerShake(isBroken ? 0.12 : 0.075, isBroken ? 120 : 90, isBroken ? 0.95 : 0.45);
-              audioDirector.playGoldClink(true);
-              if (isBroken) audioDirector.playWaxCrack(true);
+              audioDirector.playShieldBlock(isBroken, shieldPos[0]);
               ctx.updateChoreography((p) => ({
                 ...p,
                 shieldRipple: {
@@ -2880,6 +2964,10 @@ export function compileChoreographyBeats(
               hitstopMs: 26,
               tightBufferMs: 22,
               cameraHint: 'action_demo',
+              affectedZones: getSettlementZonesAt(
+                [shieldPos, retTargetPos],
+                linkedBossDmg ? ['enemy_hq'] : [],
+              ),
               onStart: (ctx) => {
                 if (sb.targetId && !isBroken) {
                   ctx.updateChoreography((p) => ({
@@ -2922,8 +3010,8 @@ export function compileChoreographyBeats(
               onImpact: (ctx) => {
                 ctx.triggerHitstop(26);
                 ctx.triggerShake(0.072, 90, 0.5);
-                audioDirector.playInstitutionStrike(true);
-                if (retIncap) audioDirector.playIncapacitateImpact();
+                audioDirector.playInstitutionStrike(true, retTargetPos[0]);
+                if (retIncap) audioDirector.playIncapacitateImpact(retTargetPos[0]);
                 ctx.updateChoreography((p) => ({
                   ...p,
                   minionHit:
@@ -2934,10 +3022,6 @@ export function compileChoreographyBeats(
                     retIncap && retTargetId
                       ? { nonce: allocTriggerNonce(), instanceId: retTargetId }
                       : p.minionIncapacitate,
-                  bossDamageNonce:
-                    linkedBossDmg && (linkedBossDmg.amount ?? 0) > 0
-                      ? p.bossDamageNonce + 1
-                      : p.bossDamageNonce,
                   dustBurst: {
                     nonce: allocTriggerNonce(),
                     pos: retTargetPos,
@@ -2960,13 +3044,7 @@ export function compileChoreographyBeats(
                         : `反击 −${retAmt}`,
                   'shield',
                 );
-                if (linkedBossDmg && (linkedBossDmg.amount ?? 0) > 0) {
-                  ctx.emitFloatingNumber(
-                    [ANCHOR_POSITIONS.enemyHq[0], 1.15, ANCHOR_POSITIONS.enemyHq[2]],
-                    formatCrisisDelta(-(linkedBossDmg.amount ?? 0), lang),
-                    'boss_down',
-                  );
-                }
+                accrueHqDamage(ctx, linkedBossDmg?.amount ?? 0);
               },
               applyToPresented: (prev) => {
                 let next = retIncap
@@ -3005,31 +3083,14 @@ export function compileChoreographyBeats(
         for (const kb of retalKillBonusBossDmgs) {
           const amt = kb.amount ?? 0;
           if (amt <= 0) continue;
-          const kbPos = kb.source ? resolvePos(kb.source) : attackerPos;
-          beats.push({
-            id: nextId('retal_kill_bonus_p'),
-            kind: 'CARD_TO_CARD_LINK',
-            durationMs: reducedMotion ? 200 : 280,
-            impactRatio: 0.45,
-            tightBufferMs: 22,
-            cameraHint: 'action_demo',
-            onStart: (ctx) => {
-              ctx.emitConduit(kbPos, ANCHOR_POSITIONS.enemyHqBeam, CONDUIT_GOLD[0], CONDUIT_GOLD[1], 210, 'golden_surge');
-            },
-            onImpact: (ctx) => {
-              audioDirector.playComboChime('gold');
-              ctx.updateChoreography((p) => ({ ...p, bossDamageNonce: p.bossDamageNonce + 1 }));
-              ctx.emitFloatingNumber(
-                [ANCHOR_POSITIONS.enemyHq[0], 1.16, ANCHOR_POSITIONS.enemyHq[2]],
-                formatCrisisDelta(-amt, lang),
-                'boss_down',
-              );
-            },
-            applyToPresented: (prev) => applyBossPowerForBeat(prev, -amt),
-          });
+          emitHqBeamBeat(
+            'retal_kill_bonus_p',
+            kb.source ? resolvePos(kb.source) : attackerPos,
+            -amt,
+          );
         }
         for (const ov of retalOverkills) {
-          emitOverkillSplashBeat(resolvePos(ov.source), ov.amount ?? 0, true);
+          emitOverkillSplashBeat(resolvePos(ov.source), ov.amount ?? 0);
         }
       }
 
@@ -3048,6 +3109,7 @@ export function compileChoreographyBeats(
           impactRatio: 0.46,
           hitstopMs: 48,
           cameraHint: 'action_demo',
+          affectedZones: getSettlementZonesAt([beamStart, ANCHOR_POSITIONS.playerHqBeam], ['statues']),
           onStart: (ctx) => {
             if (shieldBlocks.length === 0) {
               if (bossAtk) {
@@ -3081,7 +3143,7 @@ export function compileChoreographyBeats(
           onImpact: (ctx) => {
             ctx.triggerHitstop(48);
             ctx.triggerShake(0.145, 155, 1.15);
-            audioDirector.playStampSlam();
+            audioDirector.playHouseHit();
             ctx.updateChoreography((p) => ({
               ...p,
               playerHqHit: {
@@ -3124,8 +3186,7 @@ export function compileChoreographyBeats(
                 sourcePos: ANCHOR_POSITIONS.playerHqConduitPort,
               }));
         for (const item of hqChanges) {
-          if (item.amount < 0) accEnemyCons[item.stat] += item.amount;
-          enemyHitSources.set(item.stat, item.sourcePos);
+          statLosses[item.stat] += Math.min(0, item.amount);
         }
         emitStatueFeedbackBeat({
           idPrefix: 'hq_to_statue_touch',
@@ -3154,43 +3215,7 @@ export function compileChoreographyBeats(
       }
 
       // Enemy minion bundled turn-end traits (curse infiltration, escalation, heal, token spawn, P gain)
-      for (const cEv of enemyInjectedCurses) {
-        const dest = (cEv.detail as 'hand' | 'draw_top' | 'discard') ?? 'hand';
-        const targetPos =
-          dest === 'hand' ? ANCHOR_POSITIONS.defaultHandOrigin : ANCHOR_POSITIONS.deckDiscardCorner;
-        beats.push({
-          id: nextId('enemy_curse_inject'),
-          kind: 'CURSE_DROP',
-          durationMs: reducedMotion ? 220 : 340,
-          impactRatio: 0.56,
-          tightBufferMs: 28,
-          cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            const timing = ctx.getBeatTiming();
-            audioDirector.playCardTheme(cEv.cardId ?? 'curse_black_fx');
-            ctx.updateChoreography((p) => ({
-              ...p,
-              bossCurseNonce: p.bossCurseNonce + 1,
-              bossCurseFling: {
-                nonce: allocTriggerNonce(),
-                cardId: cEv.cardId ?? 'curse_black_fx',
-                targetPos,
-                dest,
-                durationMs: timing.durationMs,
-              },
-            }));
-          },
-          onImpact: (ctx) => {
-            audioDirector.playCardDeploy('curse');
-            ctx.triggerShake(0.055, 80);
-          },
-          applyToPresented: (prev, truth) => {
-            const next = shallowCloneState(prev);
-            next.hand = [...truth.hand];
-            return next;
-          },
-        });
-      }
+      for (const cEv of enemyInjectedCurses) emitCurseInjectBeat(cEv);
       for (const escEv of enemyEscalated) {
         const escPos = resolvePos(escEv.target ?? escEv.source);
         const amt = escEv.amount ?? 4;
@@ -3201,6 +3226,7 @@ export function compileChoreographyBeats(
           impactRatio: 0.45,
           tightBufferMs: 22,
           cameraHint: 'action_demo',
+          affectedZones: getSettlementZonesAt([escPos]),
           onImpact: (ctx) => {
             audioDirector.playFlipClick();
             ctx.emitFloatingNumber(
@@ -3209,8 +3235,7 @@ export function compileChoreographyBeats(
               'boss_up',
             );
           },
-          applyToPresented: (prev, truth) =>
-            upsertMinionFromTruth(prev, truth, 'enemy', escEv.targetId, escEv.cardId),
+          applyToPresented: (prev, truth) => growEnemyFromTruth(prev, truth, escEv.targetId, escEv.cardId),
         });
       }
       for (const hEv of enemyHeals) {
@@ -3224,6 +3249,7 @@ export function compileChoreographyBeats(
           impactRatio: 0.45,
           tightBufferMs: 20,
           cameraHint: 'action_demo',
+          affectedZones: getSettlementZonesAt([attackerPos, hPos]),
           onStart: (ctx) => {
             ctx.emitConduit(attackerPos, hPos, CONDUIT_CRIMSON[0], CONDUIT_GOLD[0], 190, 'card_link');
           },
@@ -3247,6 +3273,7 @@ export function compileChoreographyBeats(
           impactRatio: 0.52,
           tightBufferMs: 24,
           cameraHint: 'action_demo',
+          affectedZones: getSettlementZonesAt([attackerPos, spPos]),
           onStart: (ctx) => {
             ctx.emitConduit(attackerPos, spPos, CONDUIT_CRIMSON[0], '#2A1816', 210, 'attack_beam');
           },
@@ -3268,28 +3295,7 @@ export function compileChoreographyBeats(
         });
       }
       for (const buEv of enemyBossUps) {
-        const amt = buEv.amount ?? 0;
-        if (amt <= 0) continue;
-        beats.push({
-          id: nextId('enemy_boss_up'),
-          kind: 'CARD_TO_CARD_LINK',
-          durationMs: 260,
-          impactRatio: 0.45,
-          tightBufferMs: 22,
-          cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            ctx.emitConduit(attackerPos, ANCHOR_POSITIONS.enemyHqBeam, CONDUIT_CRIMSON[0], CONDUIT_CRIMSON[1], 200, 'attack_beam');
-          },
-          onImpact: (ctx) => {
-            audioDirector.playFlipClick();
-            ctx.emitFloatingNumber(
-              [ANCHOR_POSITIONS.enemyHq[0], 1.15, ANCHOR_POSITIONS.enemyHq[2]],
-              formatCrisisDelta(amt, lang),
-              'boss_up',
-            );
-          },
-          applyToPresented: (prev) => applyBossPowerForBeat(prev, amt),
-        });
+        emitHqBeamBeat('enemy_boss_up', attackerPos, buEv.amount ?? 0);
       }
       const atkBossShatter = group.some((e) => e.type === 'BOSS_SHATTERED');
       const atkOutcome = group.find((e) => e.type === 'OUTCOME_REACHED');
@@ -3315,11 +3321,11 @@ export function compileChoreographyBeats(
       const isIntl = isIntlCardId(trigEv.cardId);
       const positiveTone = isIntl ? CONDUIT_PRUSSIAN : CONDUIT_GOLD;
       const statChanges = group.filter((e) => e.type === 'STAT_CHANGE' && e.stat && e.amount);
-      const bossChanges = group.filter(
-        (e) =>
-          (e.type === 'BOSS_DAMAGED' && e.detail !== 'overkill_splash') ||
-          e.type === 'BOSS_POWER_UP',
+      const sumAmount = (evs: GameEvent[]) => evs.reduce((acc, e) => acc + (e.amount ?? 0), 0);
+      const hqDamage = sumAmount(
+        group.filter((e) => e.type === 'BOSS_DAMAGED' && e.detail !== 'overkill_splash'),
       );
+      const hqPressure = sumAmount(group.filter((e) => e.type === 'BOSS_POWER_UP'));
       const selfHeals = group.filter((e) => e.type === 'SHIELD_FORTIFIED');
       const groupDamagedEnemies = group.filter(
         (e) => e.type === 'MINION_DAMAGED' && e.target?.kind === 'enemy_minion',
@@ -3342,15 +3348,7 @@ export function compileChoreographyBeats(
       const groupOutcome = group.find((e) => e.type === 'OUTCOME_REACHED');
 
       for (const sc of statChanges) {
-        const s = sc.stat!;
-        const amt = sc.amount ?? 0;
-        if (amt < 0) {
-          accPlayerCons[s] += amt;
-          playerConsSources.set(s, srcPos);
-        } else if (amt > 0) {
-          accPlayerGains[s] += amt;
-          playerGainsSources.set(s, srcPos);
-        }
+        statLosses[sc.stat!] += Math.min(0, sc.amount ?? 0);
       }
 
       // A) Player Institution Auto-Attack (`gl_tax_bureau`, quick KARDS lunge + brass bolt <=250ms)
@@ -3370,6 +3368,7 @@ export function compileChoreographyBeats(
           hitstopMs: 28,
           tightBufferMs: 32,
           cameraHint: 'action_demo',
+          affectedZones: getSettlementZonesAt([srcPos, atkTargetPos]),
           onStart: (ctx) => {
             if (instId) {
               ctx.updateChoreography((p) => ({
@@ -3402,8 +3401,8 @@ export function compileChoreographyBeats(
           onImpact: (ctx) => {
             ctx.triggerHitstop(28);
             ctx.triggerShake(isIncap || isKilled ? 0.10 : 0.068, 95, isIncap || isKilled ? 0.7 : 0.45);
-            audioDirector.playInstitutionStrike(false);
-            if (isIncap) audioDirector.playIncapacitateImpact();
+            audioDirector.playInstitutionStrike(false, atkTargetPos[0]);
+            if (isIncap) audioDirector.playIncapacitateImpact(atkTargetPos[0]);
             ctx.updateChoreography((p) => ({
               ...p,
               minionHit:
@@ -3459,44 +3458,10 @@ export function compileChoreographyBeats(
             showFloating: true,
           });
         }
-        for (const bc of bossChanges) {
-          const amt = bc.amount ?? 0;
-          if (amt <= 0) continue;
-          const isDown = bc.type === 'BOSS_DAMAGED';
-          const bcPos = bc.source ? resolvePos(bc.source) : atkTargetPos;
-          beats.push({
-            id: nextId('inst_strike_boss_p'),
-            kind: 'CARD_TO_CARD_LINK',
-            durationMs: reducedMotion ? 200 : 280,
-            impactRatio: 0.45,
-            tightBufferMs: 22,
-            cameraHint: 'action_demo',
-            onStart: (ctx) => {
-              ctx.emitConduit(
-                bcPos,
-                ANCHOR_POSITIONS.enemyHqBeam,
-                isDown ? positiveTone[0] : CONDUIT_CRIMSON[0],
-                isDown ? positiveTone[1] : CONDUIT_CRIMSON[1],
-                210,
-                isDown ? 'golden_surge' : 'attack_beam',
-              );
-            },
-            onImpact: (ctx) => {
-              audioDirector.playComboChime('gold');
-              if (isDown) {
-                ctx.updateChoreography((p) => ({ ...p, bossDamageNonce: p.bossDamageNonce + 1 }));
-              }
-              ctx.emitFloatingNumber(
-                [ANCHOR_POSITIONS.enemyHq[0], 1.16, ANCHOR_POSITIONS.enemyHq[2]],
-                formatCrisisDelta(isDown ? -amt : amt, lang),
-                isDown ? 'boss_down' : 'boss_up',
-              );
-            },
-            applyToPresented: (prev) => applyBossPowerForBeat(prev, isDown ? -amt : amt),
-          });
-        }
+        emitHqBeamBeat('inst_strike_boss_p', atkTargetPos, -hqDamage, positiveTone);
+        emitHqBeamBeat('inst_strike_boss_up', srcPos, hqPressure);
         for (const ov of groupOverkills) {
-          emitOverkillSplashBeat(atkTargetPos, ov.amount ?? 0, true);
+          emitOverkillSplashBeat(atkTargetPos, ov.amount ?? 0);
         }
         if (groupBossShatter || groupOutcome) {
           deferOrEmitTerminal(groupBossShatter, atkTargetPos, groupOutcome);
@@ -3526,6 +3491,13 @@ export function compileChoreographyBeats(
           impactRatio: 0.36,
           hitstopMs: 68,
           cameraHint: 'action_demo',
+          affectedZones: getSettlementZonesAt(
+            [srcPos, ...enemyTargetPositions],
+            [
+              ...(hqDamage > 0 ? (['enemy_hq'] as const) : []),
+              ...(statChanges.length > 0 ? (['statues'] as const) : []),
+            ],
+          ),
           onStart: (ctx) => {
             ctx.updateChoreography((p) => ({
               ...p,
@@ -3551,17 +3523,15 @@ export function compileChoreographyBeats(
             for (const ePos of enemyTargetPositions) {
               ctx.emitConduit(srcPos, ePos, positiveTone[0], positiveTone[1], 320, 'golden_surge');
             }
-            for (const bc of bossChanges) {
-              if (bc.type === 'BOSS_DAMAGED') {
-                ctx.emitConduit(
-                  srcPos,
-                  ANCHOR_POSITIONS.enemyHqBeam,
-                  positiveTone[0],
-                  positiveTone[1],
-                  340,
-                  'golden_surge',
-                );
-              }
+            if (hqDamage > 0) {
+              ctx.emitConduit(
+                srcPos,
+                ANCHOR_POSITIONS.enemyHqBeam,
+                positiveTone[0],
+                positiveTone[1],
+                340,
+                'golden_surge',
+              );
             }
             for (const sc of statChanges) {
               if ((sc.amount ?? 0) > 0) {
@@ -3582,9 +3552,6 @@ export function compileChoreographyBeats(
             audioDirector.playProjectComplete();
             ctx.updateChoreography((p) => ({
               ...p,
-              bossDamageNonce: bossChanges.some((b) => b.type === 'BOSS_DAMAGED')
-                ? p.bossDamageNonce + 1
-                : p.bossDamageNonce,
               dustBurst: {
                 nonce: allocTriggerNonce(),
                 pos: srcPos,
@@ -3615,16 +3582,13 @@ export function compileChoreographyBeats(
                 'damage',
               );
             }
-            const totalPDown = bossChanges
-              .filter((b) => b.type === 'BOSS_DAMAGED')
-              .reduce((acc, b) => acc + (b.amount ?? 0), 0);
-            if (totalPDown > 0) {
-              ctx.emitFloatingNumber(
-                [ANCHOR_POSITIONS.enemyHq[0], 1.18, ANCHOR_POSITIONS.enemyHq[2]],
-                formatCrisisDelta(-totalPDown, lang),
-                isIntl ? 'intl' : 'boss_down',
-              );
-            }
+            accrueHqDamage(ctx, hqDamage);
+            fireParticleBursts(ctx, [
+              ...enemyTargetPositions.map((pos) => ({ kind: 'hit' as const, pos, intensity: 1.2 })),
+              ...(hqDamage > 0
+                ? [{ kind: 'hit' as const, pos: ANCHOR_POSITIONS.enemyHqBeam, intensity: 1.4 }]
+                : []),
+            ]);
             if (statChanges.length > 0) {
               fireMultiStatuePulses(
                 ctx,
@@ -3637,7 +3601,7 @@ export function compileChoreographyBeats(
               for (const sc of statChanges) {
                 ctx.emitFloatingNumber(
                   STATUE_LAYOUT[sc.stat!].floatPos,
-                  formatStatDelta(sc.stat!, sc.amount ?? 0, lang),
+                  signed(sc.amount ?? 0),
                   (sc.amount ?? 0) < 0 ? 'stat_loss' : isIntl ? 'intl' : 'stat_gain',
                 );
               }
@@ -3654,22 +3618,17 @@ export function compileChoreographyBeats(
             for (const incapId of groupIncaps) {
               if (incapId) next = incapacitateMinion(next, incapId);
             }
-            for (const bc of bossChanges) {
-              next = applyBossPowerForBeat(
-                next,
-                bc.type === 'BOSS_DAMAGED' ? -(bc.amount ?? 0) : bc.amount ?? 0,
-              );
-            }
-            return next;
+            return applyBossPowerForBeat(next, -hqDamage);
           },
         });
 
         emitEnemyDeathCloseUpBeats(groupKilledEnemies);
+        emitHqBeamBeat('project_boss_up', srcPos, hqPressure);
         groupPurgedCurses.forEach((cEv, idx) => {
           if (cEv.cardId) showCurse(cEv.cardId, 'cleanse', [], idx);
         });
         for (const ov of groupOverkills) {
-          emitOverkillSplashBeat(resolvePos(ov.source), ov.amount ?? 0, true);
+          emitOverkillSplashBeat(resolvePos(ov.source), ov.amount ?? 0);
         }
         if (groupBossShatter || groupOutcome) {
           deferOrEmitTerminal(groupBossShatter, srcPos, groupOutcome);
@@ -3678,12 +3637,25 @@ export function compileChoreographyBeats(
       }
 
       // C) Regular Ongoing / Project-Advance / Healing Institution turn-end pulse
-      beats.push({
+      const onlyRaisesPressure =
+        hqPressure > 0 &&
+        hqDamage === 0 &&
+        statChanges.length === 0 &&
+        selfHeals.length === 0 &&
+        !projAdvanced;
+      if (!onlyRaisesPressure) beats.push({
         id: nextId('ongoing_tick'),
         kind: 'ONGOING_PULSE',
         durationMs: 460,
         impactRatio: 0.44,
         cameraHint: 'action_demo',
+        affectedZones: getSettlementZonesAt(
+          [srcPos],
+          [
+            ...(hqDamage > 0 ? (['enemy_hq'] as const) : []),
+            ...(statChanges.length > 0 ? (['statues'] as const) : []),
+          ],
+        ),
         onStart: (ctx) => {
           const pulseId = projAdvanced?.targetId ?? trigEv.targetId ?? trigEv.source?.instanceId;
           const isMinionTick =
@@ -3714,22 +3686,21 @@ export function compileChoreographyBeats(
             const tone = isLoss ? CONDUIT_CRIMSON : positiveTone;
             ctx.emitConduit(srcPos, STATUE_LAYOUT[s].anchorPos, tone[0], tone[1], 240, 'card_link');
           }
-          for (const bc of bossChanges) {
-            const tone = bc.type === 'BOSS_DAMAGED' ? positiveTone : CONDUIT_CRIMSON;
+          if (hqDamage > 0) {
             ctx.emitConduit(
               srcPos,
               ANCHOR_POSITIONS.enemyHqBeam,
-              tone[0],
-              tone[1],
+              positiveTone[0],
+              positiveTone[1],
               240,
-              bc.type === 'BOSS_DAMAGED' ? 'golden_surge' : 'attack_beam',
+              'golden_surge',
             );
           }
         },
         onImpact: (ctx) => {
           audioDirector.playComboChime('tick');
           if (projAdvanced) {
-            audioDirector.playGoldClink(true);
+            audioDirector.playProjectStep(srcPos[0]);
             const prog = projAdvanced.projectProgress ?? 1;
             const tgt = projAdvanced.projectTarget ?? 2;
             ctx.emitFloatingNumber(
@@ -3751,19 +3722,16 @@ export function compileChoreographyBeats(
               audioDirector.playStatueTouch(sc.stat!, (sc.amount ?? 0) < 0);
               ctx.emitFloatingNumber(
                 STATUE_LAYOUT[sc.stat!].floatPos,
-                formatStatDelta(sc.stat!, sc.amount ?? 0, lang),
+                signed(sc.amount ?? 0),
                 (sc.amount ?? 0) < 0 ? 'stat_loss' : isIntl ? 'intl' : 'stat_gain',
               );
             }
           }
-          for (const bc of bossChanges) {
-            const amt = bc.amount ?? 0;
-            const isDown = bc.type === 'BOSS_DAMAGED';
-            ctx.emitFloatingNumber(
-              [ANCHOR_POSITIONS.enemyHq[0], 1.15, ANCHOR_POSITIONS.enemyHq[2]],
-              formatCrisisDelta(isDown ? -amt : amt, lang),
-              isDown ? (isIntl ? 'intl' : 'boss_down') : 'boss_up',
-            );
+          accrueHqDamage(ctx, hqDamage);
+          if (hqDamage > 0) {
+            fireParticleBursts(ctx, [
+              { kind: 'hit', pos: ANCHOR_POSITIONS.enemyHqBeam, color: positiveTone[0] },
+            ]);
           }
           for (const sh of selfHeals) {
             const amt = sh.amount ?? 0;
@@ -3784,18 +3752,14 @@ export function compileChoreographyBeats(
         },
         applyToPresented: (prev, truth) => {
           let next = projAdvanced ? syncOngoingFromTruth(prev, truth, projAdvanced.targetId) : prev;
-          for (const bc of bossChanges) {
-            next = applyBossPowerForBeat(
-              next,
-              bc.type === 'BOSS_DAMAGED' ? -(bc.amount ?? 0) : bc.amount ?? 0,
-            );
-          }
+          next = applyBossPowerForBeat(next, -hqDamage);
           for (const sh of selfHeals) {
             next = patchMinionHp(next, 'player', sh.targetId, sh.amount ?? 0);
           }
           return next;
         },
       });
+      emitHqBeamBeat('ongoing_boss_up', srcPos, hqPressure);
       if (groupBossShatter || groupOutcome) {
         deferOrEmitTerminal(groupBossShatter, srcPos, groupOutcome);
       }
@@ -3807,7 +3771,6 @@ export function compileChoreographyBeats(
     // =========================================================================
     if (hasEnemySupport) {
       hadEnemyActionThisRun = true;
-      if (settlesStatsThisRun && !isTurnSequence) flushPlayerSettlements();
       const heals = group.filter((e) => e.type === 'ENEMY_HEALED');
       const spawns = group.filter((e) => e.type === 'MINION_SUMMONED' && e.target?.kind === 'enemy_minion');
       const escs = group.filter((e) => e.type === 'ENEMY_ESCALATED');
@@ -3815,43 +3778,7 @@ export function compileChoreographyBeats(
       const bUps = group.filter((e) => e.type === 'BOSS_POWER_UP');
       const srcPos = resolvePos(group[0]?.source);
 
-      for (const cEv of supCurses) {
-        const dest = (cEv.detail as 'hand' | 'draw_top' | 'discard') ?? 'hand';
-        const targetPos =
-          dest === 'hand' ? ANCHOR_POSITIONS.defaultHandOrigin : ANCHOR_POSITIONS.deckDiscardCorner;
-        beats.push({
-          id: nextId('enemy_support_curse_inject'),
-          kind: 'CURSE_DROP',
-          durationMs: reducedMotion ? 220 : 340,
-          impactRatio: 0.56,
-          tightBufferMs: 28,
-          cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            const timing = ctx.getBeatTiming();
-            audioDirector.playCardTheme(cEv.cardId ?? 'curse_black_fx');
-            ctx.updateChoreography((p) => ({
-              ...p,
-              bossCurseNonce: p.bossCurseNonce + 1,
-              bossCurseFling: {
-                nonce: allocTriggerNonce(),
-                cardId: cEv.cardId ?? 'curse_black_fx',
-                targetPos,
-                dest,
-                durationMs: timing.durationMs,
-              },
-            }));
-          },
-          onImpact: (ctx) => {
-            audioDirector.playCardDeploy('curse');
-            ctx.triggerShake(0.055, 80);
-          },
-          applyToPresented: (prev, truth) => {
-            const next = shallowCloneState(prev);
-            next.hand = [...truth.hand];
-            return next;
-          },
-        });
-      }
+      for (const cEv of supCurses) emitCurseInjectBeat(cEv);
 
       for (const hEv of heals) {
         const hPos = resolvePos(hEv.target);
@@ -3864,6 +3791,7 @@ export function compileChoreographyBeats(
           impactRatio: 0.45,
           tightBufferMs: 24,
           cameraHint: 'action_demo',
+          affectedZones: getSettlementZonesAt([srcPos, hPos]),
           onStart: (ctx) => {
             ctx.emitConduit(srcPos, hPos, CONDUIT_CRIMSON[0], CONDUIT_GOLD[0], 200, 'card_link');
           },
@@ -3887,6 +3815,7 @@ export function compileChoreographyBeats(
           impactRatio: 0.52,
           tightBufferMs: 24,
           cameraHint: 'action_demo',
+          affectedZones: getSettlementZonesAt([srcPos, spPos]),
           onStart: (ctx) => {
             ctx.emitConduit(srcPos, spPos, CONDUIT_CRIMSON[0], '#2A1816', 210, 'attack_beam');
           },
@@ -3912,6 +3841,7 @@ export function compileChoreographyBeats(
           impactRatio: 0.45,
           tightBufferMs: 22,
           cameraHint: 'action_demo',
+          affectedZones: getSettlementZonesAt([escPos]),
           onImpact: (ctx) => {
             audioDirector.playFlipClick();
             ctx.emitFloatingNumber(
@@ -3920,33 +3850,11 @@ export function compileChoreographyBeats(
               'boss_up',
             );
           },
-          applyToPresented: (prev, truth) =>
-            upsertMinionFromTruth(prev, truth, 'enemy', escEv.targetId, escEv.cardId),
+          applyToPresented: (prev, truth) => growEnemyFromTruth(prev, truth, escEv.targetId, escEv.cardId),
         });
       }
       for (const buEv of bUps) {
-        const amt = buEv.amount ?? 0;
-        if (amt <= 0) continue;
-        beats.push({
-          id: nextId('enemy_support_boss_up'),
-          kind: 'CARD_TO_CARD_LINK',
-          durationMs: 260,
-          impactRatio: 0.45,
-          tightBufferMs: 22,
-          cameraHint: 'action_demo',
-          onStart: (ctx) => {
-            ctx.emitConduit(srcPos, ANCHOR_POSITIONS.enemyHqBeam, CONDUIT_CRIMSON[0], CONDUIT_CRIMSON[1], 200, 'attack_beam');
-          },
-          onImpact: (ctx) => {
-            audioDirector.playFlipClick();
-            ctx.emitFloatingNumber(
-              [ANCHOR_POSITIONS.enemyHq[0], 1.15, ANCHOR_POSITIONS.enemyHq[2]],
-              formatCrisisDelta(amt, lang),
-              'boss_up',
-            );
-          },
-          applyToPresented: (prev) => applyBossPowerForBeat(prev, amt),
-        });
+        emitHqBeamBeat('enemy_support_boss_up', srcPos, buEv.amount ?? 0);
       }
       continue;
     }
@@ -3992,7 +3900,7 @@ export function compileChoreographyBeats(
             audioDirector.playFlipClick();
             ctx.emitFloatingNumber(
               [ANCHOR_POSITIONS.enemyHq[0], 1.2, ANCHOR_POSITIONS.enemyHq[2]],
-              formatCrisisDelta(amt, lang),
+              signed(amt),
               'boss_up',
             );
           },
@@ -4008,32 +3916,17 @@ export function compileChoreographyBeats(
 
       if (dropEvs.length > 0) {
         const isMultiWave = dropEvs.length >= 2;
-        const staggerMs = isMultiWave ? (reducedMotion ? 100 : ENEMY_WAVE_STAGGER_MS) : 0;
-        const perCardDurationMs = isMultiWave
-          ? reducedMotion
-            ? 260
-            : 540
-          : reducedMotion
-            ? 320
-            : 620;
-        const waveImpactRatio = 0.56;
-        const perCardImpactMs = Math.round(perCardDurationMs * waveImpactRatio);
-        const waveTailMs = reducedMotion ? 60 : isMultiWave ? 120 : 80;
-        const waveTotalMs = (dropEvs.length - 1) * staggerMs + perCardDurationMs + waveTailMs;
-        const firstSlot = dropEvs[0]?.target?.slotIndex ?? 2;
-        const startWithLeft = firstSlot <= 2;
+        const pace = reducedMotion ? ENEMY_DEAL_REDUCED : ENEMY_DEAL;
+        // His clock stands in the middle: each hand only reaches the places on its own side
+        const isForLeftHand = (dropEv: GameEvent) => (dropEv.target?.slotIndex ?? 2) <= 1;
+        let openMs = pace.leadMs + (dropEvs.length - 1) * pace.shotMs + pace.turnMs;
 
         const waveEntries = dropEvs.map((dropEv, waveIdx) => {
           const slotIndex = dropEv.target?.slotIndex ?? 2;
           const cardId = dropEv.cardId ?? 'em_fiscal_deficit';
           const targetPos = resolvePos(dropEv.target);
-          const delayMs = waveIdx * staggerMs;
-          const impactOffsetMs = delayMs + perCardImpactMs;
-          const useLeftHand = isMultiWave
-            ? waveIdx % 2 === 0
-              ? startWithLeft
-              : !startWithLeft
-            : slotIndex <= 2;
+          const useLeftHand = isForLeftHand(dropEv);
+          if (waveIdx > 0) openMs += useLeftHand === isForLeftHand(dropEvs[waveIdx - 1]) ? pace.sameHandMs : pace.otherHandMs;
           return {
             dropEv,
             waveIdx,
@@ -4041,11 +3934,14 @@ export function compileChoreographyBeats(
             cardId,
             slotIndex,
             targetPos,
-            delayMs,
-            impactOffsetMs,
+            minion: truthState.enemyMinions.find((m) => m.instanceId === dropEv.targetId),
+            // The one he takes first comes last: it may lie on the end of the next
+            delayMs: pace.leadMs + (dropEvs.length - 1 - waveIdx) * pace.shotMs,
+            openMs,
             useLeftHand,
           };
         });
+        const waveTotalMs = openMs + pace.tailMs;
 
         const applyTurnStartMetadata = (base: GameState, truth: GameState): GameState => {
           base.subturn = truth.subturn;
@@ -4053,7 +3949,7 @@ export function compileChoreographyBeats(
           base.turnHeadline = truth.turnHeadline;
           base.enemyNextAction = truth.enemyNextAction;
           base.nextEnemyWavePreview = truth.nextEnemyWavePreview;
-          base.hand = [...truth.hand];
+          base.hand = visibleTruthHand(truth);
           base.stagedPolicyCards = [];
           base.turnPlayedActions = [];
           base.turnUndoablePlayIds = [];
@@ -4062,20 +3958,18 @@ export function compileChoreographyBeats(
           return base;
         };
 
-        // Cohesive single-beat staggered wave landing: ALL dropped cards sweep onto the desk in order
-        // with crisp short stagger (~160ms @ 1x) and alternating two-handed Boss dealer choreography.
+        // One beat for the whole wave: the machine deals the cards in order, his hands follow it
         beats.push({
           id: nextId('enemy_drop_wave'),
           kind: 'ENEMY_CARD_DROP_IN',
           durationMs: waveTotalMs,
-          impactRatio: Math.min(0.92, Math.max(0.1, waveEntries[0].impactOffsetMs / waveTotalMs)),
-          hitstopMs: 42,
+          impactRatio: Math.min(0.92, Math.max(0.1, waveEntries[0].openMs / waveTotalMs)),
           tightBufferMs: isMultiWave ? 60 : undefined,
           cameraHint: 'action_demo',
+          affectedZones: reducedMotion ? ['enemy_cards'] : ['enemy_cards', 'dealer'],
           onStart: (ctx) => {
             const timing = ctx.getBeatTiming();
             const timeScale = waveTotalMs > 0 ? timing.durationMs / waveTotalMs : 1 / timing.speed;
-            audioDirector.playCardTheme(waveEntries[0].cardId);
             if (shouldSweepLedger) {
               audioDirector.playPaperSlide(false);
             }
@@ -4094,38 +3988,30 @@ export function compileChoreographyBeats(
                 items: waveEntries.map((entry) => ({
                   cardId: entry.cardId,
                   instanceId: entry.dropEv.targetId,
+                  minion: entry.minion,
                   targetPos: entry.targetPos,
                   slotIndex: entry.slotIndex,
                   delayMs: Math.round(entry.delayMs * timeScale),
-                  durationMs: Math.max(120, Math.round(perCardDurationMs * timeScale)),
-                  impactRatio: waveImpactRatio,
+                  openMs: Math.round(entry.openMs * timeScale),
+                  turnMs: Math.round(pace.turnMs * timeScale),
                   useLeftHand: entry.useLeftHand,
                 })),
               },
             }));
           },
           staggeredImpacts: waveEntries.map((entry) => ({
-            offsetMs: entry.impactOffsetMs,
+            offsetMs: entry.openMs,
             onImpact: (ctx) => {
-              ctx.triggerHitstop(entry.isLastDrop ? 42 : 18);
-              ctx.triggerShake(
-                entry.isLastDrop ? 0.105 : 0.064 + Math.min(0.024, entry.waveIdx * 0.012),
-                entry.isLastDrop ? 135 : 82,
-                entry.isLastDrop ? 0.78 : 0.42,
-              );
-              if (isMultiWave) {
-                audioDirector.playWaveCardSlam(entry.waveIdx);
-              } else {
-                audioDirector.playCardDeploy('enemy');
-              }
+              // A card dropped out of his fingers, nothing the table would feel
+              if (reducedMotion) audioDirector.playCardDeploy('enemy');
+              else audioDirector.playCardTurned(entry.targetPos[0]);
+              if (entry.waveIdx === 0) audioDirector.playCardTheme(entry.cardId);
               ctx.updateChoreography((p) => ({
                 ...p,
                 dustBurst: {
                   nonce: allocTriggerNonce(),
                   pos: entry.targetPos,
-                  mode: 'dark_ink',
-                  dark: true,
-                  inkWave: entry.isLastDrop,
+                  mode: 'paper_dust',
                 },
               }));
             },
@@ -4205,7 +4091,7 @@ export function compileChoreographyBeats(
           applyToPresented: (prev, truth) => {
             const next = shallowCloneState(prev);
             next.stagedPolicyCards = [];
-            next.hand = [...truth.hand];
+            next.hand = visibleTruthHand(truth);
             next.subturn = truth.subturn;
             next.minionPlaysLeft = truth.minionPlaysLeft;
             next.policyPlaysLeft = truth.policyPlaysLeft;
@@ -4239,54 +4125,11 @@ export function compileChoreographyBeats(
     }
     for (const cEv of looseCurses) {
       hadEnemyActionThisRun = true;
-      const dest = (cEv.detail as 'hand' | 'draw_top' | 'discard') ?? 'hand';
-      const targetPos =
-        dest === 'hand' ? ANCHOR_POSITIONS.defaultHandOrigin : ANCHOR_POSITIONS.deckDiscardCorner;
-      beats.push({
-        id: nextId('misc_curse_inject'),
-        kind: 'CURSE_DROP',
-        durationMs: reducedMotion ? 220 : 340,
-        impactRatio: 0.56,
-        tightBufferMs: 28,
-        cameraHint: 'action_demo',
-        onStart: (ctx) => {
-          const timing = ctx.getBeatTiming();
-          audioDirector.playCardTheme(cEv.cardId ?? 'curse_black_fx');
-          ctx.updateChoreography((p) => ({
-            ...p,
-            bossCurseNonce: p.bossCurseNonce + 1,
-            bossCurseFling: {
-              nonce: allocTriggerNonce(),
-              cardId: cEv.cardId ?? 'curse_black_fx',
-              targetPos,
-              dest,
-              durationMs: timing.durationMs,
-            },
-          }));
-        },
-        onImpact: (ctx) => {
-          audioDirector.playCardDeploy('curse');
-          ctx.triggerShake(0.055, 80);
-        },
-        applyToPresented: (prev, truth) => {
-          const next = shallowCloneState(prev);
-          next.hand = [...truth.hand];
-          return next;
-        },
-      });
+      emitCurseInjectBeat(cEv);
     }
     if (looseStats.length > 0) {
       for (const sc of looseStats) {
-        const s = sc.stat!;
-        const amt = sc.amount ?? 0;
-        const src = resolvePos(sc.source);
-        if (amt < 0) {
-          accEnemyCons[s] += amt;
-          enemyHitSources.set(s, src);
-        } else if (amt > 0) {
-          accPlayerGains[s] += amt;
-          playerGainsSources.set(s, src);
-        }
+        statLosses[sc.stat!] += Math.min(0, sc.amount ?? 0);
       }
       emitStatueFeedbackBeat({
         idPrefix: 'misc_stat_touch',
@@ -4300,48 +4143,20 @@ export function compileChoreographyBeats(
         showFloating: false,
       });
     }
-    if (looseBossUp && looseBossUp.amount) {
-      if (looseBossUp.phase === 'enemy_minion_attack') {
-        hadEnemyActionThisRun = true;
-      }
-      const amt = looseBossUp.amount;
-      const surgeOrigin = looseBossUp.source ? resolvePos(looseBossUp.source) : null;
-      beats.push({
-        id: nextId('misc_boss_up'),
-        kind: 'CARD_TO_CARD_LINK',
-        durationMs: 320,
-        impactRatio: 0.45,
-        tightBufferMs: looseBossUp.phase === 'enemy_minion_attack' ? 24 : undefined,
-        cameraHint: 'action_demo',
-        onStart: (ctx) => {
-          if (looseCursePen) ctx.triggerShake(0.08, 110);
-          if (surgeOrigin && looseBossUp.source?.kind === 'enemy_minion') {
-            ctx.emitConduit(
-              surgeOrigin,
-              ANCHOR_POSITIONS.enemyHqBeam,
-              CONDUIT_CRIMSON[0],
-              CONDUIT_CRIMSON[1],
-              220,
-              'attack_beam',
-            );
-          }
-        },
-        onImpact: (ctx) => {
-          audioDirector.playFlipClick();
-          if (!(truthState.mode === 'tutorial' && truthState.boss.targetStat === 'CT')) {
-            ctx.emitFloatingNumber(
-              [ANCHOR_POSITIONS.enemyHq[0], 1.15, ANCHOR_POSITIONS.enemyHq[2]],
-              formatCrisisDelta(amt, lang),
-              'boss_up',
-            );
-          }
-        },
-        applyToPresented: (prev) => applyBossPowerForBeat(prev, amt),
-      });
+    if (looseBossUp?.amount) {
+      if (looseBossUp.phase === 'enemy_minion_attack') hadEnemyActionThisRun = true;
+      emitHqBeamBeat(
+        'misc_boss_up',
+        looseBossUp.source?.kind === 'enemy_minion'
+          ? resolvePos(looseBossUp.source)
+          : ANCHOR_POSITIONS.defaultHandOrigin,
+        looseBossUp.amount,
+      );
     }
   }
 
-  // Ensure Step 5 (我方3雕像) and Step 6 (敌方大本营特写) always flush cleanly at turn end
+  // Statues and the enemy HQ always settle, even when no next turn follows
+  groupMarks.push({ from: beats.length, phase: PHASE.OUTCOME });
   flushTurnEndFinale();
   if (pendingBossShatter) {
     emitBossShatterBeat(pendingBossShatterOrigin);
@@ -4350,26 +4165,20 @@ export function compileChoreographyBeats(
     emitOutcomeRevealBeat(pendingOutcomeEv, pendingBossShatter);
   }
 
-  // Keep full unhurried statue wheel showcases, Enemy HQ Solari/Nixie ceremonies, enemy death close-ups (+500ms hold), staggered enemy waves, 2s rotating spotlights & visual impacts intact (soft cap <= 28s at 1x)
-  const timedBeats = beats.filter(
-    (b) =>
-      b.kind !== 'ENEMY_CARD_SPOTLIGHT' &&
-      b.kind !== 'ENEMY_CARD_DROP_IN' &&
-      b.kind !== 'ENEMY_DEATH' &&
-      b.kind !== 'STAGED_POLICY_VANISH' &&
-      b.kind !== 'ENEMY_HQ_FLAP_SETTLE' &&
-      b.kind !== 'ENEMY_HQ_NIXIE_ADVANCE',
-  );
-  const rawTotal = timedBeats.reduce((acc, b) => acc + b.durationMs, 0);
-  if (rawTotal > 28000) {
-    const scale = Math.max(0.84, 28000 / rawTotal);
-    for (const b of timedBeats) {
+  const orderedBeats = isTurnSequence ? orderSettlementBeats(beats, groupMarks, phaseByBeatId) : beats;
+
+  // Only a very long settlement gets squeezed, and never the close-ups the player has to read
+  const compressible = orderedBeats.filter((b) => !UNCOMPRESSED_KINDS.has(b.kind));
+  const rawTotal = compressible.reduce((acc, b) => acc + b.durationMs, 0);
+  if (rawTotal > SETTLEMENT_SOFT_CAP_MS) {
+    const scale = Math.max(0.84, SETTLEMENT_SOFT_CAP_MS / rawTotal);
+    for (const b of compressible) {
       b.durationMs = Math.max(Math.min(b.durationMs, 150), Math.round(b.durationMs * scale));
     }
   }
 
   return {
-    beats,
+    beats: orderedBeats,
     initialPresented,
     isTurnSequence,
     hasTurnStarted,

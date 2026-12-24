@@ -1,12 +1,35 @@
 # EKON Audio Asset Attribution & Audition Manifest (Hi-Fi 44.1 kHz Master)
 
-The audio assets in `game/public/assets/audio/` consist of four groups:
+The game plays the files in `fx/`, the files in `music/` and the soundtrack inside `../film/opening.*`. All three are made by the scripts below, out of original synthesis and short pieces cut from the recordings credited further down. The files directly in this folder are those recordings and the sounds of earlier versions; the game does not load them any more.
+
+## 0. What the Game Plays
+
+| Files | Made by | Contents |
+|---|---|---|
+| `fx/*.flac` (123 files, 44.1 kHz) | `scripts/build_sfx.py`, `scripts/sound_kit.py` | Every sound at the table: cards, levers, switches, gauges, the dealing machine, hits, the opponent's hands, the short sounds that say what a card is about, and `room.flac`, the reverberation of the back room |
+| `music/air.mp3`, `pulse.mp3`, `drums.mp3`, `lead.mp3` | `scripts/build_music.py` | Original score at 126 BPM in four layers that play in step |
+| `music/room.mp3` | `scripts/build_music.py` | The room itself: mains hum, a generator, pipes |
+| Soundtrack of `../film/opening.mp4`, `opening.webm` | `scripts/build_film_sound.py` | Original soundtrack of the opening film |
+
+Pieces are cut from these files, so they must stay here for the scripts to run:
+
+| Source file | License of what it contains |
+|---|---|
+| `sfx_cardFan1.wav`, `sfx_cardPlace2.wav`, `sfx_cardPlace3.wav`, `sfx_cardShove1.wav`, `sfx_cardSlide1.wav`, `sfx_cardSlide4.wav`, `sfx_card_deploy.wav`, `sfx_stamp_slam.wav` | CC0 1.0 (section 2) |
+| `sfx_pen_write.wav` | CC0 1.0 and public domain (section 2A) |
+| `theme_atm_freeze.wav`, `theme_bell_default.wav`, `theme_crowd_protest.wav`, `theme_mist_whisper.wav`, `theme_policy_decree.wav`, `theme_vault_lock.wav` | CC0 1.0 (section 3) |
+| `theme_printing_press.wav` | **CC BY 4.0**: *WWS_Heidelbergplatenpress*, Work with Sounds / Technisches Museum Wien, <https://creativecommons.org/licenses/by/4.0/>. Cut, slowed down, filtered and mixed with other sounds; heard in `fx/`, in `music/` and in the film. The rest of the file is CC0 1.0. |
+| `theme_radio_speech.wav` | CC0 1.0 and public domain (section 3) |
+
+## Source and Earlier Files
+
+They consist of four groups:
 1. **Original EKON BGM (`bgm_*.mp3`, 3 tracks)**: Original Baroque/Archival soundtrack tracks (`bgm_baroque_salon.mp3`, `bgm_baroque_study.mp3`, `bgm_dossier.mp3`).
 2. **Recorded CC0 / Public Domain / CC BY 4.0 Mastered Assets** (`ambient_warroom.wav`, 7 tabletop Foley WAVs, and 8 policy/enemy theme WAVs) mastered via `game/scripts/prepare-audio-assets.py`.
 3. **Training & Card Slide Foley (6 WAVs)**: Converted from CC0 1.0 **Kenney.nl Casino Audio**.
-4. **Procedurally Synthesized Crisp Tactile & Miniature Prop Foley (10 WAVs)**: Mastered directly from original project synthesis code in `game/scripts/build-tactile-sfx.py` (5 regenerated crisp mechanical cues replacing earlier recorded mixes + 5 Dec 22 cues for card liquidation, stat deduction, and miniature statue inspection; zero third-party recording dependencies).
+4. **Procedurally Synthesized Crisp Tactile & Miniature Prop Foley (20 WAVs)**: Mastered directly from original project synthesis code in `game/scripts/build-tactile-sfx.py` (zero third-party recording dependencies).
 
-All tabletop Foley SFX and all 7 non-speech Policy & Enemy Themes are mastered at **44100 Hz, 16-bit PCM WAV** with transparent Hi-Fi signal paths (clean sub-mud HP only, zero blanket low-pass muffling, full 3–14 kHz transient clarity, and smooth raised-cosine fade-out tails to digital zero). Vintage archival radio band-limiting is applied **only** to `theme_radio_speech.wav` (three historical broadcast cards).
+The method names in sections 1 to 3 are those of the version each file was made for.
 
 ---
 
@@ -24,7 +47,7 @@ All tabletop Foley SFX and all 7 non-speech Policy & Enemy Themes are mastered a
 
 | Output File | Format / Dur / Size | Metrics (Peak / RMS) | Method & Gameplay Trigger | Source Material & License |
 |---|---:|---|---|---|
-| `sfx_card_deploy.wav` | 44100 Hz 1ch · 0.34 s · 29.3 KB | `-2.5 / -26.5 dB` | `playCardDeploy()` / `playWaveCardSlam()` — Snappy card placement onto walnut desk (`gain × 0.72`) and staggered Dealer wave drops. | **Kenney.nl Casino Audio** (CC0 1.0): `card-place-2.ogg`, `card-shove-1.ogg` + **Kenney.nl RPG Audio** (CC0 1.0): `book_place_1.ogg`. |
+| `sfx_card_deploy.wav` | 44100 Hz 1ch · 0.34 s · 29.3 KB | `-2.5 / -26.5 dB` | `playCardDeploy()` — Snappy card placement onto walnut desk (`gain × 0.72`). | **Kenney.nl Casino Audio** (CC0 1.0): `card-place-2.ogg`, `card-shove-1.ogg` + **Kenney.nl RPG Audio** (CC0 1.0): `book_place_1.ogg`. |
 | `sfx_stamp_slam.wav` | 44100 Hz 1ch · 0.72 s · 62.1 KB | `-1.8 / -20.7 dB` | `playStampSlam()` / `playOverkillSlam()` / `playBossShatter()` — Authoritative walnut/rubber official desk stamp (`gain × 0.88`, weighted sub-slam on shocks, overkill splash, and Boss shatter). | **Kenney.nl Impact Sounds** (CC0 1.0): `impact_wood_heavy_001.ogg` + **Kenney.nl RPG Audio** (CC0 1.0): `book_close.ogg`, `metal_click.ogg` + **USC Red Library** (CC0 1.0): `R28-55-Thumps on Large Hollow Wooden Surface.mp3`, `R15-04-Newspaper Being Opened.mp3`. |
 | `sfx_flip_click.wav` | 44100 Hz 1ch · 0.24 s · 20.7 KB | `-3.2 / -19.9 dB` | `playFlipClick()` / `playInterfaceClick()` / `playDialTick()` — Precision brass latch & ledger click (`gain × 0.64`). | **Kenney.nl RPG Audio** (CC0 1.0): `metal_latch.ogg`, `book_flip_1.ogg` + **Kenney.nl Interface Sounds** (CC0 1.0): `switch_002.wav`. |
 | `sfx_pen_write.wav` | 44100 Hz 1ch · 1.72 s · 148.2 KB | `-4.9 / -24.0 dB` | `playPenWrite()` — Soft, silky cursive pen/graphite brush on cotton ledger paper (`gain × 0.22`, non-stacking `80 ms` fade-out, `160 ms` cooldown). | **Wikimedia Commons** (Public Domain): `Writing_with_feltpen.ogg` + **USC Red Library** (CC0 1.0): `R18-36-Scrub with Stiff Brush.mp3` (`Red_Library_Foley_Props_2`), `R04-33-Wrapping Paper.mp3` (`Red_Library_Foley_Props_1`). |
@@ -32,13 +55,13 @@ All tabletop Foley SFX and all 7 non-speech Policy & Enemy Themes are mastered a
 | `sfx_victory.wav` | 44100 Hz 1ch · 3.75 s · 323.0 KB | `-2.0 / -17.8 dB` | `playVictory()` — Radiant acoustic French-horn triad & crystalline bronze chimes (`gain × 0.86`, ducks BGM). | **Wikimedia Commons** (CC0 1.0): `Pararira_v1_-_Horn_1_No_Mute_(D).wav`, `Pararira_v1_-_Horn_2_No_Mute_(G).wav`, `Bell-ring.flac` + **Kenney.nl Interface** (CC0 1.0): `confirmation_002.wav` + **USC Red Library** (CC0 1.0): `R04-40-Department Store Chimes.mp3`. |
 | `sfx_defeat.wav` | 44100 Hz 1ch · 4.10 s · 353.2 KB | `-2.0 / -17.7 dB` | `playDefeat()` — Commanding cathedral bell, solemn bronze shimmer, heavy seal & minor horns (`gain × 0.86`, ducks BGM). | **USC Red Library** (CC0 1.0): `R04-41-Clock Tower Bells.mp3` + **Kenney.nl RPG** (CC0 1.0): `door_close_3.ogg` + **Wikimedia Commons** (CC0 1.0): `Bell-ring.flac`, `Pararira_v1_-_Horn_3_No_Mute_(F-).wav`, `Pararira_v1_-_Horn_1_No_Mute_(D).wav`. |
 
-### 2B. Procedurally Mastered Tactile Mechanical & Miniature Prop Foley (10 WAVs, `game/scripts/build-tactile-sfx.py`)
+### 2B. Procedurally Mastered Tactile Mechanical & Miniature Prop Foley (20 WAVs, `game/scripts/build-tactile-sfx.py`)
 
 Generated purely via deterministic physical modal synthesis & band-shaped micro-impulses in `game/scripts/build-tactile-sfx.py` (original project code, zero external audio samples). Five cues (`sfx_hover.wav`, `sfx_gold_clink.wav`, `sfx_wax_crack.wav`, `sfx_paper_burn.wav`, `sfx_ash_wind.wav`) procedurally replaced earlier recorded mixes on Dec 22 for razor-dry `< 3 ms` transient response; five cues (`sfx_card_dissolve.wav`, `sfx_stat_deduct.wav`, `sfx_statue_ct.wav`, `sfx_statue_fs.wav`, `sfx_statue_ro.wav`) were newly added on Dec 22.
 
 | Output File | Format / Dur / Size | Metrics (Peak / RMS) | Origin | Method & Gameplay Trigger |
 |---|---:|---|---|---|
-| `sfx_hover.wav` | 44100 Hz 1ch · 0.09 s · 8.2 KB | `-3.2 / -21.9 dB` | Procedurally regenerated (`build-tactile-sfx.py`) | `playHover()` — Crisp watch-escapement pawl click + lacquered cardstock flick (`gain × 0.56`, 38 ms cooldown). |
+| `sfx_hover.wav` | 44100 Hz 1ch · 0.10 s · 8.2 KB | `-6.0 / -20.3 dB` | Procedurally regenerated (`build-tactile-sfx.py`) | `playHover()` — Soft interface hover tick. |
 | `sfx_gold_clink.wav` | 44100 Hz 1ch · 0.40 s · 34.5 KB | `-2.2 / -18.6 dB` | Procedurally regenerated (`build-tactile-sfx.py`) | `playGoldClink()` / `playDialLatch()` / `playProjectComplete()` / `playDamageRecovery()` — Two-stage steel-brass shield clasp lock + crystalline fifth resonance (`gain × 0.82`). |
 | `sfx_wax_crack.wav` | 44100 Hz 1ch · 0.28 s · 24.2 KB | `-2.2 / -25.3 dB` | Procedurally regenerated (`build-tactile-sfx.py`) | `playWaxCrack()` / `playIncapacitateImpact()` / `playChainBreak()` — Instant (`< 2 ms`) dry brittle wax-seal fracture & micro-splinters (`gain × 0.76`). |
 | `sfx_paper_burn.wav` | 44100 Hz 1ch · 0.38 s · 32.8 KB | `-2.2 / -24.7 dB` | Procedurally regenerated (`build-tactile-sfx.py`) | `playCurseExit(false)` — Dry parchment fracture + 7 discrete micro-ember pops + restrained bronze resolve (`gain × 0.72`). |
@@ -48,6 +71,16 @@ Generated purely via deterministic physical modal synthesis & band-shaped micro-
 | `sfx_statue_ct.wav` | 44100 Hz 1ch · 0.68 s · 58.6 KB | `-2.4 / -19.3 dB` | New Dec 22 (`build-tactile-sfx.py`) | `playStatueStory('CT')` — Miniature CT Candle inspection: dry match-strike ignition puff + antique brass ruler harmonic ping (`gain × 0.78`). |
 | `sfx_statue_fs.wav` | 44100 Hz 1ch · 0.72 s · 62.1 KB | `-2.2 / -18.9 dB` | New Dec 22 (`build-tactile-sfx.py`) | `playStatueStory('FS')` — Miniature FS Vault inspection: 3 brass combination-tumbler ratchet clicks + solid 999.9 bullion clink (`gain × 0.80`). |
 | `sfx_statue_ro.wav` | 44100 Hz 1ch · 0.74 s · 63.8 KB | `-2.2 / -24.4 dB` | New Dec 22 (`build-tactile-sfx.py`) | `playStatueStory('RO')` — Miniature RO Factory inspection: 4 brass flywheel wind-up clicks + miniature brass steam-valve chirp (`gain × 0.78`). |
+| `sfx_card_hover.wav` | 44100 Hz 1ch · 0.14 s · 11.7 KB | `-7.0 / -21.1 dB` | Procedurally regenerated (`build-tactile-sfx.py`) | Hand-card hover (29 ms cooldown, 150 ms sweep window). |
+| `sfx_ui_click_soft.wav` | 44100 Hz 1ch · 0.10 s · 8.2 KB | `-4.5 / -17.8 dB` | New (`build-tactile-sfx.py`) | `playInterfaceClick(false)` — Interface button press. |
+| `sfx_ui_toggle_soft.wav` | 44100 Hz 1ch · 0.11 s · 9.1 KB | `-4.5 / -16.8 dB` | New (`build-tactile-sfx.py`) | `playInterfaceClick(true)` — Interface toggle. |
+| `sfx_forbidden_buzz.wav` | 44100 Hz 1ch · 0.19 s · 16.4 KB | `-3.0 / -13.1 dB` | New (`build-tactile-sfx.py`) | `playForbiddenBuzz()` — Action not allowed (170 ms cooldown). |
+| `sfx_land_heavy.wav` | 44100 Hz 1ch · 0.34 s · 29.3 KB | `-2.4 / -17.0 dB` | New (`build-tactile-sfx.py`) | `playCardLanding('unit' / 'regime')` — Heavy card landing. |
+| `sfx_paper_settle.wav` | 44100 Hz 1ch · 0.20 s · 17.3 KB | `-5.0 / -23.9 dB` | New (`build-tactile-sfx.py`) | `playCardLanding('instant')` — Paper settling. |
+| `sfx_dealer_motor.wav` | 44100 Hz 1ch · 2.10 s · 180.9 KB | `-7.0 / -19.6 dB` | New (`build-tactile-sfx.py`) | `startDealerMotor()` / `stopDealerMotor()` — The dealing machine's motor runs up, then hums (loops from 0.60 s). |
+| `sfx_dealer_shot.wav` | 44100 Hz 1ch · 0.30 s · 25.9 KB | `-3.4 / -20.4 dB` | New (`build-tactile-sfx.py`) | `playDealerShot()` — The dealing machine throws a card. |
+| `sfx_dealer_tick.wav` | 44100 Hz 1ch · 0.08 s · 7.4 KB | `-5.0 / -19.3 dB` | New (`build-tactile-sfx.py`) | `playDealerTick()` — Its head turns by one tooth. |
+| `sfx_palm_slam.wav` | 44100 Hz 1ch · 0.42 s · 36.2 KB | `-2.4 / -18.0 dB` | New (`build-tactile-sfx.py`) | `playPalmSlam()` — The opponent's gloved hand comes down on a dealt card. |
 
 ### 2C. Additional Training & Card Slide Foley (6 WAVs, Kenney.nl Casino Audio — CC0 1.0)
 

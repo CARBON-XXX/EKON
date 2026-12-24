@@ -283,6 +283,11 @@ function syncBoardDerivedFlags(state: GameState): void {
   }
 }
 
+/** A stage has one turn for each turning point of its history */
+export const turnsInStage = (state: Pick<GameState, 'stage' | 'country'>): number => getStageConfig(state.stage, state.country).subturns.length;
+
+export const isLastTurn = (state: Pick<GameState, 'stage' | 'country' | 'subturn'>): boolean => state.subturn >= turnsInStage(state);
+
 function getSubturnWaveIds(script: {
   spawnEnemyId: EnemyMinionCardId;
   spawnEnemyIds?: EnemyMinionCardId[];
@@ -295,12 +300,7 @@ function getSubturnWaveIds(script: {
 
 function buildNextEnemyWavePreview(state: GameState): EnemyWavePreviewItem[] {
   const cfg = getStageConfig(state.stage, state.country);
-  const nextScript =
-    state.subturn === 1
-      ? cfg.subturns[1]
-      : state.subturn === 2
-        ? cfg.subturns[2]
-        : undefined;
+  const nextScript = cfg.subturns.find((turn) => turn.subturn === state.subturn + 1);
   if (!nextScript) return [];
 
   return getSubturnWaveIds(nextScript).map((cardId) => {
@@ -395,15 +395,10 @@ export function computeEnemyNextAction(state: GameState): EnemyNextActionPreview
     });
   }
 
-  // Next subturn wave preview (empty on final subturn 3)
+  // Next subturn wave preview (empty on the stage's last turn)
   const nextEnemyWave = buildNextEnemyWavePreview(state);
   let upcomingDropCard: EnemyNextActionPreview['upcomingDropCard'] = null;
-  const nextScript =
-    state.subturn === 1
-      ? cfg.subturns[1]
-      : state.subturn === 2
-        ? cfg.subturns[2]
-        : undefined;
+  const nextScript = cfg.subturns.find((turn) => turn.subturn === state.subturn + 1);
   if (nextScript) {
     const leadId = getSubturnWaveIds(nextScript)[0];
     const nextDef = getCardDef(leadId);
@@ -1269,7 +1264,7 @@ function drawOneFromDeck(state: GameState, reserved: Set<CatalogCardId>): Catalo
   return index < 0 ? undefined : state.drawPile.splice(index, 1)[0];
 }
 
-function pushHistorySnapshot(state: GameState, subturnIndex: 0 | 1 | 2 | 3): void {
+function pushHistorySnapshot(state: GameState, subturnIndex: number): void {
   const cfg = getStageConfig(state.stage, state.country);
   const label =
     subturnIndex === 0
@@ -1297,12 +1292,7 @@ function pushHistorySnapshot(state: GameState, subturnIndex: 0 | 1 | 2 | 3): voi
 function runTurnStart(state: GameState): void {
   const cfg = getStageConfig(state.stage, state.country);
   const script = cfg.subturns[state.subturn - 1];
-  const nextScript =
-    state.subturn === 1
-      ? cfg.subturns[1]
-      : state.subturn === 2
-        ? cfg.subturns[2]
-        : undefined;
+  const nextScript = cfg.subturns.find((turn) => turn.subturn === state.subturn + 1);
 
   const groupId = nextEventGroup(state);
 
@@ -1362,8 +1352,6 @@ function runTurnStart(state: GameState): void {
   state.hand = [];
   if (isScriptedHandMode(state.mode)) {
     const isRouteB =
-      state.stage === 2 &&
-      state.subturn === 3 &&
       state.routeBranch === 'B' &&
       state.playerOngoing.some((o) => o.cardId === 'intl_chile_float') &&
       Boolean(script.historicalHandRouteB);
@@ -1937,6 +1925,7 @@ function executePlayCardUnchecked(
   targets?: PlayTargetSelection,
   previewOnly = false,
   replayOptions?: { playId: string; uidCounterBefore?: number },
+  deferCrisisShatter = false,
 ): GameState {
   const state = cloneState(prevState);
   const handIdx = state.hand.findIndex((c) => c.uid === cardUid);
@@ -2570,8 +2559,9 @@ function executePlayCardUnchecked(
     cardId: card.id,
   });
 
-  // Early Victory check: if Boss P hit <= 0 during player turn, shatter immediately!
-  if (checkCrisisShattered(state, groupId, 'player_play', previewOnly)) {
+  // Early Victory check: if Boss P hit <= 0 during player turn, shatter immediately, unless the caller
+  // holds the finale back until END_TURN (applyEndTurn then resolves it before anything else).
+  if (!deferCrisisShatter && checkCrisisShattered(state, groupId, 'player_play', previewOnly)) {
     return state;
   }
 
@@ -2587,12 +2577,74 @@ function applyPlayCard(
   prevState: GameState,
   cardUid: string,
   targets?: PlayTargetSelection,
+  deferCrisisShatter = false,
 ): GameState {
   const validation = validatePlayCardCore(prevState, cardUid, targets);
   if (!validation.playable) {
     return prevState;
   }
-  return executePlayCardUnchecked(prevState, cardUid, targets);
+  return executePlayCardUnchecked(
+    prevState,
+    cardUid,
+    targets,
+    false,
+    undefined,
+    deferCrisisShatter,
+  );
+}
+
+/**
+ * Rebuilds the turn from `turnBaseSnapshot` by deterministically replaying `records` in order.
+ * `lastEvents` of each intermediate state holds exactly the events of the play that produced it.
+ */
+function replayActionsFromTurnBase(
+  prevState: GameState,
+  base: TurnBaseSnapshot,
+  records: readonly TurnPlayedActionRecord[],
+  onPlayed?: (record: TurnPlayedActionRecord, after: GameState) => void,
+): { rebuilt: GameState; skippedPlayIds: string[] } {
+  let rebuilt: GameState = {
+    ...cloneCoreState(base),
+    mode: prevState.mode,
+    turnBaseSnapshot: base,
+  };
+  const skippedPlayIds: string[] = [];
+  for (const record of records) {
+    if (record.uidCounterBefore !== undefined && record.uidCounterBefore > rebuilt.uidCounter) {
+      rebuilt.uidCounter = record.uidCounterBefore;
+    }
+    const validation = validatePlayCardCore(rebuilt, record.cardUid, record.targets);
+    if (!validation.playable) {
+      skippedPlayIds.push(record.playId);
+      continue;
+    }
+    rebuilt = executePlayCardUnchecked(
+      rebuilt,
+      record.cardUid,
+      record.targets,
+      true,
+      { playId: record.playId, uidCounterBefore: record.uidCounterBefore },
+      true,
+    );
+    onPlayed?.(record, rebuilt);
+  }
+  return { rebuilt, skippedPlayIds };
+}
+
+export interface TurnPlayReplay {
+  playId: string;
+  cardId: CatalogCardId;
+  events: GameEvent[];
+}
+
+/** What every card still standing this turn did, in play order (undone cards never appear). */
+export function replayTurnPlays(state: GameState): TurnPlayReplay[] {
+  if (!state.turnBaseSnapshot || state.turnPlayedActions.length === 0) return [];
+  const plays: TurnPlayReplay[] = [];
+  replayActionsFromTurnBase(state, state.turnBaseSnapshot, state.turnPlayedActions, (record, after) =>
+    plays.push({ playId: record.playId, cardId: record.cardId, events: after.lastEvents }),
+  );
+  return plays;
 }
 
 /**
@@ -2618,32 +2670,15 @@ export function applyUndoPlayedPolicy(prevState: GameState, playId: string): Gam
     return prevState;
   }
 
-  let rebuilt: GameState = {
-    ...cloneCoreState(prevState.turnBaseSnapshot),
-    mode: prevState.mode,
-    turnBaseSnapshot: prevState.turnBaseSnapshot,
-  };
-
   const keptActions = prevState.turnPlayedActions.slice(0, targetIdx);
   const cascadedLaterPlayIds = prevState.turnPlayedActions
     .slice(targetIdx + 1)
     .map((a) => a.playId);
-  const skippedPlayIds: string[] = [];
-
-  for (const record of keptActions) {
-    if (record.uidCounterBefore !== undefined && record.uidCounterBefore > rebuilt.uidCounter) {
-      rebuilt.uidCounter = record.uidCounterBefore;
-    }
-    const validation = validatePlayCardCore(rebuilt, record.cardUid, record.targets);
-    if (!validation.playable) {
-      skippedPlayIds.push(record.playId);
-      continue;
-    }
-    rebuilt = executePlayCardUnchecked(rebuilt, record.cardUid, record.targets, true, {
-      playId: record.playId,
-      uidCounterBefore: record.uidCounterBefore,
-    });
-  }
+  const { rebuilt, skippedPlayIds } = replayActionsFromTurnBase(
+    prevState,
+    prevState.turnBaseSnapshot,
+    keptActions,
+  );
 
   const allCascadedPlayIds = [...skippedPlayIds, ...cascadedLaterPlayIds];
 
@@ -2908,6 +2943,13 @@ function applyEndTurn(prevState: GameState, previewOnly = false): GameState {
   }
 
   const state = cloneState(prevState);
+
+  // Crisis Pressure already at 0 when the player signs off (finale deferred by PLAY_CARD): the win is
+  // locked in before retained curses or surviving enemies get to act.
+  if (state.mode !== 'tutorial' && state.boss.power <= 0) {
+    if (liquidateIncapacitatedEnemies(state, previewOnly, 'pre_enemy')) return state;
+    if (checkCrisisShattered(state, nextEventGroup(state), 'resolution', previewOnly)) return state;
+  }
 
   // =========================================================================
   // STEP 3: HAND_CLEANUP (Retained Curse Penalties)
@@ -3516,7 +3558,7 @@ function applyEndTurn(prevState: GameState, previewOnly = false): GameState {
   }
 
   // =========================================================================
-  // STEP 5: RESOLUTION_CHECK (Stat Collapse / Early Shatter / Turn-3 Verdict)
+  // STEP 5: RESOLUTION_CHECK (Stat Collapse / Early Shatter / Last-Turn Verdict)
   // =========================================================================
   for (const k of STAT_KEYS) {
     if (state.stats[k] > 100) state.stats[k] = 100;
@@ -3581,15 +3623,15 @@ function applyEndTurn(prevState: GameState, previewOnly = false): GameState {
     return state;
   }
 
-  // 5c. Final subturn verdict: Clean Victory vs. Pyrrhic Victory vs. TRUE FAILURE (Crisis Uncontrolled!)
-  if (state.subturn === 3) {
+  // 5c. Last turn's verdict: Clean Victory vs. Pyrrhic Victory vs. TRUE FAILURE (Crisis Uncontrolled!)
+  if (isLastTurn(state)) {
     const groupId = nextEventGroup(state);
     if (state.boss.power > state.boss.maxControlP) {
       state.outcome = 'defeat';
       state.defeatReason = 'CRISIS_UNCONTROLLED';
       state.defeatDetail = {
         en: `Final Crisis Pressure (${state.boss.power}) exceeded the Collapse Threshold (${state.boss.maxControlP}). The crisis could not be contained.`,
-        zh: `第 3 回合结束时，危机压力（${state.boss.power}）超过失控红线（${state.boss.maxControlP}），危机未能得到控制。`,
+        zh: `第 ${state.subturn} 回合结束时，危机压力（${state.boss.power}）超过失控红线（${state.boss.maxControlP}），危机未能得到控制。`,
       };
       state.phase = 'OUTCOME';
       emitEvent(state, 'OUTCOME_REACHED', {
@@ -3794,105 +3836,72 @@ export function buildDemoJumpState(
   const findEnemyId = (cardId: EnemyMinionCardId): string | undefined =>
     state.enemyMinions.find((m) => m.cardId === cardId && isEnemyMinionActive(m))?.instanceId;
 
-  const findShieldId = (cardId: CardId): string | undefined =>
-    state.playerMinions.find((m) => m.cardId === cardId)?.instanceId;
-
-  if (country !== 'argentina') {
-    type DemoStep = CatalogCardId | [CatalogCardId, EnemyMinionCardId];
-    const scripts: Record<'germany' | 'zimbabwe', Record<StageNumber, DemoStep[][]>> = {
-      germany: {
-        1: [
-          ['gl_tax_bureau', ['gl_rate_hike', 'em_fiscal_deficit'], ['gl_debt_restructure', 'em_panic_rumor']],
-          ['intl_germany_rentenmark', ['gl_fiscal_austerity', 'em_credit_downgrade'], 'intl_brazil_urv'],
-        ],
-        2: [
-          ['gl_tax_bureau', ['gl_debt_restructure', 'em_shadow_mint'], ['gl_fx_intervene', 'em_fiscal_deficit']],
-          ['intl_sweden_securum', ['gl_rate_hike', 'em_credit_downgrade'], ['gl_fx_intervene', 'em_parallel_dollar'], 'curse_black_fx'],
-        ],
-      },
-      zimbabwe: {
-        1: [
-          ['gl_tax_bureau', ['gl_fiscal_austerity', 'em_fiscal_deficit'], ['gl_fx_intervene', 'em_shadow_mint']],
-          ['gl_capital_control', ['gl_debt_restructure', 'em_vulture_fund'], ['gl_rate_hike', 'em_parallel_dollar']],
-        ],
-        2: [
-          ['gl_reserve_pool', ['gl_debt_restructure', 'em_bank_run_mob'], ['gl_fx_intervene', 'em_flight_wave']],
-          [['intl_swiss_ela', 'em_contagion_core'], ['gl_fiscal_austerity', 'em_contagion_core'], ['gl_fx_intervene', 'em_parallel_dollar']],
-        ],
-      },
-    };
-    for (const turn of scripts[country][stage].slice(0, subturn - 1)) {
-      for (const step of turn) {
-        const [cardId, enemyCardId] = typeof step === 'string' ? [step, undefined] : step;
-        playByCardId(cardId, {
-          enemyTargetId: enemyCardId ? findEnemyId(enemyCardId) : undefined,
-          shieldTargetId: state.playerMinions[0]?.instanceId,
-        });
-      }
-      if (state.outcome === 'ongoing') state = applyEndTurn(state);
-    }
-  } else if (stage === 1) {
-    if (subturn >= 2) {
-      playByCardId('ar1_bcra_nationalize');
-      playByCardId('ar1_price_commission');
-      playByCardId('gl_deficit_print', {
-        enemyTargetId: findEnemyId('em_credit_downgrade'),
+  /** The turns before the last one, per stage. Argentina's second stage can also take the reform route. */
+  type DemoStep = CatalogCardId | [CatalogCardId, EnemyMinionCardId | 'BOSS'];
+  const scripts: Record<CountryId, Record<StageNumber, DemoStep[][]>> = {
+    argentina: {
+      1: [
+        ['ar1_bcra_nationalize', 'ar1_price_commission', ['gl_deficit_print', 'em_credit_downgrade']],
+        ['ar1_rodrigazo_adjust', 'gl_tax_bureau', ['gl_price_control', 'em_sovereign_debt'], ['curse_black_fx', 'em_wage_price_spiral']],
+        ['ar1_austral_plan', ['gl_fx_intervene', 'em_fiscal_deficit'], ['gl_rate_hike', 'BOSS']],
+      ],
+      2: route === 'B' ? [
+        ['gl_reserve_pool', ['gl_deficit_print', 'em_sovereign_debt'], 'ar2_currency_board', 'intl_brazil_urv'],
+        ['ar2_imf_blindaje', ['gl_debt_restructure', 'em_fiscal_deficit']],
+        ['intl_chile_float', 'intl_sweden_securum', ['gl_fx_intervene', 'em_credit_downgrade'], ['gl_debt_restructure', 'em_bank_run_mob']],
+      ] : [
+        ['ar2_currency_board', 'gl_reserve_pool'],
+        ['ar2_imf_blindaje', ['gl_debt_restructure', 'em_fiscal_deficit']],
+        ['ar2_patacones', ['gl_debt_restructure', 'em_bank_run_mob']],
+      ],
+    },
+    germany: {
+      1: [
+        ['gl_tax_bureau', ['gl_rate_hike', 'em_fiscal_deficit'], ['gl_debt_restructure', 'em_panic_rumor']],
+        [['gl_fiscal_austerity', 'em_credit_downgrade'], ['gl_debt_restructure', 'em_wage_price_spiral'], 'intl_brazil_urv'],
+        [['gl_fx_intervene', 'em_fiscal_deficit'], 'intl_germany_rentenmark', ['gl_deficit_print', 'em_shadow_mint']],
+      ],
+      2: [
+        ['gl_tax_bureau', ['gl_debt_restructure', 'em_shadow_mint'], ['gl_fx_intervene', 'em_fiscal_deficit']],
+        ['intl_sweden_securum', ['gl_rate_hike', 'em_credit_downgrade'], ['gl_fx_intervene', 'em_parallel_dollar'], 'curse_black_fx'],
+      ],
+    },
+    zimbabwe: {
+      1: [
+        [['gl_fiscal_austerity', 'em_fiscal_deficit'], 'gl_tax_bureau', ['gl_fx_intervene', 'em_shadow_mint']],
+        [['gl_rate_hike', 'em_parallel_dollar'], 'gl_capital_control', ['gl_debt_restructure', 'em_vulture_fund']],
+        [['gl_price_control', 'BOSS'], ['gl_fx_intervene', 'em_shadow_mint'], ['gl_debt_restructure', 'em_shadow_mint']],
+      ],
+      2: [
+        ['gl_reserve_pool', ['gl_debt_restructure', 'em_bank_run_mob'], ['gl_fx_intervene', 'em_flight_wave']],
+        [['intl_swiss_ela', 'em_contagion_core'], ['gl_fiscal_austerity', 'em_contagion_core'], ['gl_fx_intervene', 'em_parallel_dollar']],
+      ],
+    },
+  };
+  for (const turn of scripts[country][stage].slice(0, subturn - 1)) {
+    for (const step of turn) {
+      const [cardId, enemyCardId] = typeof step === 'string' ? [step, undefined] : step;
+      playByCardId(cardId, {
+        enemyTargetId: enemyCardId && enemyCardId !== 'BOSS' ? findEnemyId(enemyCardId) : undefined,
+        targetBoss: enemyCardId === 'BOSS' || undefined,
+        shieldTargetId: state.playerMinions[0]?.instanceId,
       });
-      if (state.outcome === 'ongoing') state = applyEndTurn(state);
     }
-    if (subturn >= 3) {
-      playByCardId('ar1_austral_plan');
-      playByCardId('gl_tax_bureau');
-      playByCardId('ar1_rodrigazo_adjust');
-      playByCardId('intl_brazil_urv');
-      if (state.outcome === 'ongoing') state = applyEndTurn(state);
-    }
-  } else {
-    if (subturn >= 2) {
-      if (route === 'B') {
-        playByCardId('gl_deficit_print', {
-          enemyTargetId: findEnemyId('em_sovereign_debt'),
-        });
-      }
-      playByCardId('ar2_currency_board');
-      playByCardId('gl_reserve_pool');
-      playByCardId('ar2_imf_blindaje', {
-        shieldTargetId: findShieldId('gl_reserve_pool'),
-      });
-      if (state.outcome === 'ongoing') state = applyEndTurn(state);
-    }
-    if (subturn >= 3) {
-      if (route === 'B') {
-        playByCardId('intl_chile_float');
-        playByCardId('intl_sweden_securum');
-        playByCardId('gl_fx_intervene', {
-          enemyTargetId: findEnemyId('em_credit_downgrade'),
-          shieldTargetId: findShieldId('intl_sweden_securum'),
-        });
-        playByCardId('gl_debt_restructure', {
-          enemyTargetId: findEnemyId('em_sovereign_debt'),
-        });
-      } else {
-        playByCardId('ar2_patacones');
-        playByCardId('gl_fx_intervene', {
-          enemyTargetId: findEnemyId('em_credit_downgrade'),
-          shieldTargetId: findShieldId('gl_reserve_pool'),
-        });
-        playByCardId('gl_debt_restructure', {
-          enemyTargetId: findEnemyId('em_sovereign_debt'),
-        });
-      }
-      if (state.outcome === 'ongoing') state = applyEndTurn(state);
-    }
+    if (state.outcome === 'ongoing') state = applyEndTurn(state);
   }
 
   return state;
 }
 
+/** Engine actions, plus the battle screen's option to hold the P = 0 finale back until END_TURN. */
+export type GameReducerAction =
+  | GameAction
+  | (Extract<GameAction, { type: 'PLAY_CARD' }> & { deferCrisisShatter?: boolean });
+
 /**
  * Pure deterministic reducer for all game actions.
  */
-export function gameReducer(state: GameState, action: GameAction): GameState {
+export function gameReducer(state: GameState, action: GameReducerAction): GameState {
   switch (action.type) {
     case 'INIT_STAGE':
       return createInitialState(
@@ -3903,7 +3912,12 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       );
 
     case 'PLAY_CARD':
-      return applyPlayCard(state, action.cardUid, action.targets);
+      return applyPlayCard(
+        state,
+        action.cardUid,
+        action.targets,
+        'deferCrisisShatter' in action && action.deferCrisisShatter,
+      );
 
     case 'UNDO_PLAYED_POLICY':
       return applyUndoPlayedPolicy(state, action.playId);

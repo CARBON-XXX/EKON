@@ -15,25 +15,9 @@ export interface PedestalDisplayParams {
   rollTone?: number;
 }
 
-/**
- * Canonical magnitude-adaptive mechanical wheel roll duration at 1x speed (ms).
- * Unhurried, tactile mechanical pacing so each brass ratchet tooth visibly & audibly engages
- * across the slow -> fast -> slow flywheel curve!
- */
-export function computeDialRollDurationMs(absDelta: number): number {
-  const mag = Math.max(1, Math.round(Math.abs(absDelta)));
-  if (mag <= 3) return Math.round(980 + mag * 125);       // 1->1105ms, 2->1230ms, 3->1355ms
-  if (mag <= 10) return Math.round(1260 + mag * 88);      // 4->1612ms, 6->1788ms, 8->1964ms, 10->2140ms
-  return Math.min(2950, Math.round(1760 + mag * 55));     // 12->2420ms, 16->2640ms, 22+->2950ms
-}
-
-/**
- * Snappy, silent drum glide duration during player card play / undo (240–320ms at 1x).
- */
-export function computeSilentDialRollDurationMs(absDelta: number): number {
-  const mag = Math.max(1, Math.round(Math.abs(absDelta)));
-  return Math.min(320, Math.max(240, Math.round(240 + Math.min(mag, 20) * 4)));
-}
+/** Stencil and drum lettering; every system the game runs on has one of these */
+const PLATE_FONT = '"DIN Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
+const LABEL_FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Heiti SC", sans-serif';
 
 function drawMechanicalDrumColumn(
   ctx: CanvasRenderingContext2D,
@@ -62,15 +46,15 @@ function drawMechanicalDrumColumn(
   ctx.fillStyle = enamelHex;
   ctx.fillRect(x, y, w, h);
 
-  // Crisp engraved brass ratchet gear teeth along both inner rims of the drum
+  // Ratchet teeth along both rims of the drum
   const tickStep = digitPitch * 0.25;
   const tickOffset = (frac * digitPitch) % tickStep;
   for (let ty = y - tickStep; ty <= y + h + tickStep; ty += tickStep) {
     const yy = ty - tickOffset;
-    ctx.fillStyle = 'rgba(26, 20, 12, 0.56)';
+    ctx.fillStyle = 'rgba(14, 12, 9, 0.62)';
     ctx.fillRect(x + 1, yy, 6, 3);
     ctx.fillRect(x + w - 7, yy, 6, 3);
-    ctx.fillStyle = 'rgba(240, 212, 148, 0.42)';
+    ctx.fillStyle = 'rgba(214, 206, 184, 0.26)';
     ctx.fillRect(x + 1, yy - 1, 6, 1.2);
     ctx.fillRect(x + w - 7, yy - 1, 6, 1.2);
   }
@@ -78,7 +62,7 @@ function drawMechanicalDrumColumn(
   // Render adjacent drum digits (-1, 0, +1, +2) with cylindrical cosine foreshortening
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `bold ${fontPx}px Georgia, "Times New Roman", serif`;
+  ctx.font = `bold ${fontPx}px ${PLATE_FONT}`;
 
   for (let offset = -1; offset <= 2; offset++) {
     const digit = (((baseInt + offset) % 10) + 10) % 10;
@@ -106,21 +90,20 @@ function drawMechanicalDrumColumn(
     ctx.fillRect(x, y, w, h);
   }
 
-  // 3D cylindrical vertical lighting: deep top/bottom aperture shadow + bright curved equator specular
+  // Curved away above and below, and rubbed clean along the middle
   const cylGrad = ctx.createLinearGradient(0, y, 0, y + h);
-  cylGrad.addColorStop(0.0, 'rgba(14, 10, 5, 0.72)');
-  cylGrad.addColorStop(0.17, 'rgba(18, 13, 7, 0.24)');
-  cylGrad.addColorStop(0.38, 'rgba(255, 250, 232, 0.14)');
-  cylGrad.addColorStop(0.5, 'rgba(255, 252, 238, 0.22)');
-  cylGrad.addColorStop(0.64, 'rgba(255, 248, 226, 0.05)');
-  cylGrad.addColorStop(0.84, 'rgba(18, 13, 7, 0.28)');
-  cylGrad.addColorStop(1.0, 'rgba(12, 8, 4, 0.76)');
+  cylGrad.addColorStop(0.0, 'rgba(6, 5, 4, 0.92)');
+  cylGrad.addColorStop(0.2, 'rgba(12, 10, 7, 0.42)');
+  cylGrad.addColorStop(0.42, 'rgba(255, 246, 220, 0.10)');
+  cylGrad.addColorStop(0.54, 'rgba(255, 246, 220, 0.12)');
+  cylGrad.addColorStop(0.80, 'rgba(12, 10, 7, 0.46)');
+  cylGrad.addColorStop(1.0, 'rgba(6, 5, 4, 0.94)');
   ctx.fillStyle = cylGrad;
   ctx.fillRect(x, y, w, h);
 
-  // Fixed sculpted brass ratchet pawl pointers (`▶` / `◀`) at cylinder equator — teeth visibly bite past them!
-  ctx.fillStyle = '#D2AE68';
-  ctx.strokeStyle = '#2B1F10';
+  // Pointers at the middle of the window
+  ctx.fillStyle = '#B4361F';
+  ctx.strokeStyle = '#120E0A';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.moveTo(x, centerY - 5);
@@ -141,226 +124,274 @@ function drawMechanicalDrumColumn(
   ctx.restore();
 }
 
-// One baked mechanical instrument dial per plinth, 512 × 160.
-// Redraws smoothly during wheel spins and idles at 0 CPU when stationary.
+const W = 512;
+const H = 160;
+const INK = '#17130D';
+const LABEL: Record<StatKey, string> = { CT: '通胀控制', FS: '金融稳定', RO: '实体产出' };
+/** Where the needle turns */
+const PIVOT = { x: 243, y: 130 };
+const needleAngle = (p: number) => -Math.PI / 2 + (p / 100 - 0.5) * 2.62;
+
+/** The gauge colours after thirty years behind smoky glass */
+function aged(hex: string, dirt = 0.30): string {
+  const c = new THREE.Color(hex).convertLinearToSRGB();
+  const old = new THREE.Color('#7d6f4d').convertLinearToSRGB();
+  c.lerp(old, dirt).multiplyScalar(0.94);
+  return `rgb(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)})`;
+}
+
+const layer = (paint: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement => {
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (ctx) paint(ctx);
+  return canvas;
+};
+
+/** Specks, smears and scratches, the same on every visit */
+function grime(ctx: CanvasRenderingContext2D, seed: number, x: number, y: number, w: number, h: number, strength: number) {
+  let n = seed;
+  const next = () => (n = (n * 16807) % 2147483647) / 2147483647;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  for (let i = 0; i < 26; i++) {
+    const cx = x + next() * w;
+    const cy = y + next() * h;
+    const r = 6 + next() * 34;
+    const spot = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    spot.addColorStop(0, `rgba(46, 27, 10, ${0.20 * strength * next()})`);
+    spot.addColorStop(1, 'rgba(46, 27, 10, 0)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  }
+  for (let i = 0; i < 170; i++) {
+    ctx.fillStyle = `rgba(20, 13, 7, ${0.45 * strength * next()})`;
+    const size = 0.6 + next() * next() * 2.6;
+    ctx.fillRect(x + next() * w, y + next() * h, size, size);
+  }
+  for (let i = 0; i < 9; i++) {
+    ctx.strokeStyle = `rgba(20, 13, 7, ${0.30 * strength * next()})`;
+    ctx.lineWidth = 0.7;
+    const sx = x + next() * w;
+    const sy = y + next() * h;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + (next() - 0.5) * 70, sy + (next() - 0.5) * 26);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Everything behind the needle: painted panel, stencilled plate and the paper of the dial */
+function paintPlate(ctx: CanvasRenderingContext2D, stat: StatKey) {
+  const seed = 101 + stat.charCodeAt(0) * 7;
+  ctx.fillStyle = '#12110E';
+  ctx.fillRect(0, 0, W, H);
+  grime(ctx, seed, 0, 0, W, H, 1.2);
+
+  // Name plate: worn cream paint on steel
+  ctx.fillStyle = '#A3946C';
+  ctx.fillRect(11, 11, 107, 138);
+  const shade = ctx.createLinearGradient(11, 11, 118, 149);
+  shade.addColorStop(0, 'rgba(255, 240, 200, 0.16)');
+  shade.addColorStop(0.55, 'rgba(30, 20, 8, 0.10)');
+  shade.addColorStop(1, 'rgba(20, 13, 5, 0.52)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(11, 11, 107, 138);
+  ctx.fillStyle = INK;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `bold 66px ${PLATE_FONT}`;
+  ctx.fillText(stat, 64.5, 66, 88);
+  ctx.font = `bold 21px ${LABEL_FONT}`;
+  ctx.fillText(LABEL[stat], 64.5, 119, 94);
+  ctx.fillRect(22, 99, 85, 2);
+  for (const x of [20, 109]) {
+    for (const y of [20, 140]) {
+      ctx.fillStyle = '#4B463A';
+      ctx.beginPath();
+      ctx.arc(x, y, 4.6, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.fillStyle = '#16130E';
+      ctx.fillRect(x - 3.4, y - 0.8, 6.8, 1.6);
+    }
+  }
+  grime(ctx, seed + 5, 11, 11, 107, 138, 1.5);
+
+  // Dial: paper gone brown, a little lighter where the bulb sits behind it
+  ctx.fillStyle = '#C2AD79';
+  ctx.fillRect(122, 11, 241, 138);
+  const bulb = ctx.createRadialGradient(PIVOT.x, 122, 12, PIVOT.x, 96, 150);
+  bulb.addColorStop(0, 'rgba(255, 232, 176, 0.62)');
+  bulb.addColorStop(0.45, 'rgba(226, 194, 130, 0.20)');
+  bulb.addColorStop(1, 'rgba(56, 34, 12, 0.66)');
+  ctx.fillStyle = bulb;
+  ctx.fillRect(122, 11, 241, 138);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(122, 11, 241, 138);
+  ctx.clip();
+  ctx.translate(PIVOT.x, PIVOT.y);
+  let start = 0;
+  for (const end of [...Object.values(VITAL_THRESHOLDS), 100]) {
+    ctx.beginPath();
+    ctx.arc(0, 0, 105, needleAngle(start), needleAngle(end));
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = aged(vitalColor(end), 0.34);
+    ctx.stroke();
+    start = end;
+  }
+  ctx.strokeStyle = ctx.fillStyle = INK;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(0, 0, 97, needleAngle(0), needleAngle(100));
+  ctx.stroke();
+  ctx.font = `bold 20px ${PLATE_FONT}`;
+  for (let p = 0; p <= 100; p += 5) {
+    const x = Math.cos(needleAngle(p));
+    const y = Math.sin(needleAngle(p));
+    const major = p % 10 === 0;
+    ctx.lineWidth = major ? 3 : 1.5;
+    ctx.beginPath();
+    ctx.moveTo((major ? 84 : 91) * x, (major ? 84 : 91) * y);
+    ctx.lineTo(98 * x, 98 * y);
+    ctx.stroke();
+    if (p % 50 === 0) ctx.fillText(String(p), 66 * x, 67 * y);
+  }
+  ctx.restore();
+  grime(ctx, seed + 11, 122, 11, 241, 138, 1.7);
+
+  // Housing of the drums
+  ctx.fillStyle = '#080706';
+  ctx.fillRect(367, 11, 134, 138);
+}
+
+/** In front of the needle: dust along the frame, a tired reflection, and one crack for luck */
+function paintGlass(ctx: CanvasRenderingContext2D, stat: StatKey) {
+  ctx.fillStyle = 'rgba(255, 244, 214, 0.085)';
+  ctx.beginPath();
+  ctx.moveTo(150, 11);
+  ctx.lineTo(214, 11);
+  ctx.lineTo(166, 149);
+  ctx.lineTo(122, 149);
+  ctx.lineTo(122, 92);
+  ctx.fill();
+  if (stat === 'FS') {
+    ctx.strokeStyle = 'rgba(255, 248, 226, 0.34)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(363, 40);
+    ctx.lineTo(336, 52);
+    ctx.lineTo(327, 71);
+    ctx.lineTo(301, 82);
+    ctx.moveTo(336, 52);
+    ctx.lineTo(318, 45);
+    ctx.stroke();
+  }
+  for (const [x, w] of [[122, 241], [367, 134]] as const) {
+    for (const [x0, y0, x1, y1] of [[x, 11, x, 27], [x, 149, x, 131], [x, 11, x + 14, 11], [x + w, 11, x + w - 14, 11]]) {
+      const edge = ctx.createLinearGradient(x0, y0, x1, y1);
+      edge.addColorStop(0, 'rgba(7, 5, 3, 0.74)');
+      edge.addColorStop(1, 'rgba(7, 5, 3, 0)');
+      ctx.fillStyle = edge;
+      ctx.fillRect(x, 11, w, 138);
+    }
+  }
+}
+
+const layers = new Map<StatKey, { plate: HTMLCanvasElement; glass: HTMLCanvasElement }>();
+
+// One instrument dial per gauge, 512 × 160. The plate and the glass are painted once; needle and drums follow the value.
 export function drawPedestalPanelCanvas(
   canvas: HTMLCanvasElement,
   params: PedestalDisplayParams,
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+  const { stat } = params;
+  let still = layers.get(stat);
+  if (!still) {
+    still = { plate: layer((c) => paintPlate(c, stat)), glass: layer((c) => paintGlass(c, stat)) };
+    layers.set(stat, still);
+  }
   const rawVal = Math.max(0, Math.min(100, params.value));
-  const roundedVal = Math.round(rawVal);
   const cost = Math.max(0, Math.round(params.costPreview));
   const preview = cost || Math.max(0, Math.round(params.incomingDamage ?? 0));
-  const ink = '#231F16';
-  const enamel = vitalColor(roundedVal);
+  const enamel = aged(vitalColor(Math.round(rawVal)), 0.26);
   const rollTone = Math.max(-1, Math.min(1, params.rollTone ?? 0));
   const motionBlur = Math.max(0, Math.min(1, (Math.abs(params.rollVelocity ?? 0) - 6) / 22));
+  ctx.drawImage(still.plate, 0, 0);
 
-  const nickel = ctx.createLinearGradient(0, 0, 0, 160);
-  nickel.addColorStop(0, '#FFFDF1');
-  nickel.addColorStop(0.21, '#A79E89');
-  nickel.addColorStop(0.6, '#F3EFE0');
-  nickel.addColorStop(1, '#81715E');
-  ctx.fillStyle = nickel;
-  ctx.fillRect(0, 0, 512, 160);
-  ctx.fillStyle = ink;
-  ctx.fillRect(7, 7, 498, 146);
-  ctx.fillStyle = '#F5EBCF';
-  ctx.fillRect(11, 11, 490, 138);
-
-  // Brass identification plate with slotted fasteners.
-  const brass = ctx.createLinearGradient(12, 12, 108, 148);
-  brass.addColorStop(0, '#AE7E3A');
-  brass.addColorStop(0.5, '#F2CE82');
-  brass.addColorStop(1, '#B58740');
-  ctx.fillStyle = brass;
-  ctx.fillRect(11, 11, 107, 138);
-  ctx.strokeStyle = '#71542C';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(15, 15, 99, 130);
-  for (const x of [26, 103]) {
-    for (const y of [26, 134]) {
-      ctx.fillStyle = nickel;
-      ctx.beginPath();
-      ctx.arc(x, y, 6, 0, 2 * Math.PI);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = ink;
-      ctx.fillRect(x - 4, y - 1, 8, 2);
-    }
-  }
-  ctx.fillStyle = ink;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = 'bold 58px Georgia, serif';
-  ctx.fillText(params.stat, 64, 84, 94);
-
-  // Scale, fine ticks and continuously sweeping black steel needle.
   ctx.save();
-  ctx.translate(243, 130);
-  const angle = (p: number) => -Math.PI / 2 + (p / 100 - 0.5) * 2.62;
-  let start = 0;
-  for (const end of [...Object.values(VITAL_THRESHOLDS), 100]) {
-    ctx.beginPath();
-    ctx.arc(0, 0, 103, angle(start), angle(end));
-    ctx.lineWidth = 15;
-    ctx.strokeStyle = vitalColor(end);
-    ctx.stroke();
-    start = end;
-  }
-  ctx.strokeStyle = ink;
-  ctx.font = 'bold 19px Georgia, serif';
-  for (let p = 0; p <= 100; p += 5) {
-    const a = angle(p);
-    const x = Math.cos(a);
-    const y = Math.sin(a);
-    const major = p % 10 === 0;
-    const radius = major ? 86 : 94;
-    ctx.lineWidth = major ? 3 : 1.5;
-    ctx.beginPath();
-    ctx.moveTo(radius * x, radius * y);
-    ctx.lineTo(102 * x, 102 * y);
-    ctx.stroke();
-    if (p % 50 === 0) ctx.fillText(String(p), 69 * x, 71 * y);
-  }
-  const needle = (reading: number, width: number, paint: string) => {
-    ctx.save();
-    ctx.rotate(angle(reading));
-    ctx.fillStyle = paint;
-    ctx.beginPath();
-    ctx.moveTo(-10, -width);
-    ctx.lineTo(105, -1);
-    ctx.lineTo(105, 1);
-    ctx.lineTo(-10, width);
-    ctx.fill();
-    ctx.restore();
+  ctx.translate(PIVOT.x, PIVOT.y);
+  const needle = (reading: number, width: number, paint: string, lift: number) => {
+    for (const [dy, fill] of [[lift, 'rgba(30, 18, 6, 0.34)'], [0, paint]] as const) {
+      ctx.save();
+      ctx.translate(0, dy);
+      ctx.rotate(needleAngle(reading));
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.moveTo(-14, -width);
+      ctx.lineTo(103, -1.1);
+      ctx.lineTo(103, 1.1);
+      ctx.lineTo(-14, width);
+      ctx.fill();
+      ctx.restore();
+    }
   };
-  if (preview) needle(Math.max(0, rawVal - preview), 3.8, '#9F4225');
-  needle(rawVal, 6, ink);
-  ctx.fillStyle = '#B68D49';
-  ctx.lineWidth = 3;
+  if (preview) needle(Math.max(0, rawVal - preview), 3.6, '#A32A17', 2);
+  needle(rawVal, 5.4, INK, 4);
+  ctx.fillStyle = '#26221B';
   ctx.beginPath();
-  ctx.arc(0, 0, 10, 0, 2 * Math.PI);
+  ctx.arc(0, 0, 12, 0, 2 * Math.PI);
   ctx.fill();
-  ctx.stroke();
+  ctx.fillStyle = '#6D675A';
+  ctx.beginPath();
+  ctx.arc(-1.5, -2, 5, 0, 2 * Math.PI);
+  ctx.fill();
   ctx.restore();
 
-  // Right Recessed Mechanical Rolling-Drum Counter Window (轮盘式数字滚轮)
-  ctx.fillStyle = '#584528';
-  ctx.fillRect(365, 11, 5, 138);
-
-  const winX = 370;
-  const winW = 131;
-  const winY = 11;
-  const winH = preview ? 93 : 138;
-
-  // Dark walnut-bronze recessed housing cavity
-  ctx.fillStyle = '#1E170E';
-  ctx.fillRect(winX, winY, winW, winH);
-
-  // Mechanical drum positions with genuine Geneva-drive carry linkage
-  const tensFloor = Math.floor(rawVal / 10);
-  const decadeRem = rawVal - tensFloor * 10;
-  const tensCarry = decadeRem > 9 ? decadeRem - 9 : 0;
-  const tensPos = tensFloor + tensCarry;
-  const onesPos = rawVal;
-  const showThreeDrums = rawVal >= 99.05;
-
-  const padX = 5;
-  const padY = 6;
-  const innerX = winX + padX;
-  const innerY = winY + padY;
-  const innerW = winW - padX * 2;
-  const innerH = winH - padY * 2;
-  const dividerW = 4;
-
-  if (showThreeDrums) {
-    const hundredsPos = Math.max(0, rawVal - 99);
-    const colW = (innerW - dividerW * 2) / 3;
-    const fontPx = preview ? 52 : 60;
-    drawMechanicalDrumColumn(ctx, innerX, innerY, colW, innerH, hundredsPos, enamel, ink, fontPx, motionBlur * 0.5);
-    drawMechanicalDrumColumn(
-      ctx,
-      innerX + colW + dividerW,
-      innerY,
-      colW,
-      innerH,
-      tensPos,
-      enamel,
-      ink,
-      fontPx,
-      motionBlur * 0.7,
-    );
-    drawMechanicalDrumColumn(
-      ctx,
-      innerX + (colW + dividerW) * 2,
-      innerY,
-      colW,
-      innerH,
-      onesPos,
-      enamel,
-      ink,
-      fontPx,
-      motionBlur,
-    );
-    // Brass dividers
-    ctx.fillStyle = '#7A5E34';
-    ctx.fillRect(innerX + colW, innerY, dividerW, innerH);
-    ctx.fillRect(innerX + colW * 2 + dividerW, innerY, dividerW, innerH);
-  } else {
-    const colW = (innerW - dividerW) / 2;
-    const fontPx = preview ? 68 : 80;
-    // Tens drum (dimmed subtly if 0 and value < 10? Keep crisp '0' like real vault counter!)
-    drawMechanicalDrumColumn(ctx, innerX, innerY, colW, innerH, tensPos, enamel, ink, fontPx, motionBlur * 0.55);
-    drawMechanicalDrumColumn(
-      ctx,
-      innerX + colW + dividerW,
-      innerY,
-      colW,
-      innerH,
-      onesPos,
-      enamel,
-      ink,
-      fontPx,
-      motionBlur,
-    );
-    // Central patinated-brass vertical divider between tens & ones drums
-    const divGrad = ctx.createLinearGradient(innerX + colW, 0, innerX + colW + dividerW, 0);
-    divGrad.addColorStop(0, '#3D2E18');
-    divGrad.addColorStop(0.5, '#C4A05C');
-    divGrad.addColorStop(1, '#3D2E18');
-    ctx.fillStyle = divGrad;
-    ctx.fillRect(innerX + colW, innerY, dividerW, innerH);
-  }
-
-  // Beveled brass aperture bezel frame + directional gain/loss rim gleam while spinning
-  ctx.strokeStyle = '#9C7C46';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(innerX - 1.5, innerY - 1.5, innerW + 3, innerH + 3);
+  // Geneva drive: a wheel moves on only while the one to its right passes nine
+  const decade = Math.floor(rawVal / 10);
+  const tensPos = decade + Math.max(0, rawVal - decade * 10 - 9);
+  const innerX = 373;
+  const innerY = 17;
+  const innerW = 122;
+  const innerH = preview ? 82 : 126;
+  const gap = 4;
+  const wheels: Array<[number, number]> = rawVal >= 99.05
+    ? [[Math.max(0, rawVal - 99), 0.5], [tensPos, 0.7], [rawVal, 1]]
+    : [[tensPos, 0.55], [rawVal, 1]];
+  const colW = (innerW - gap * (wheels.length - 1)) / wheels.length;
+  const fontPx = wheels.length === 3 ? (preview ? 50 : 58) : preview ? 68 : 84;
+  wheels.forEach(([turn, blur], i) => {
+    drawMechanicalDrumColumn(ctx, innerX + i * (colW + gap), innerY, colW, innerH, turn, enamel, INK, fontPx, motionBlur * blur);
+  });
 
   if (Math.abs(rollTone) > 0.02) {
-    ctx.save();
-    ctx.strokeStyle =
-      rollTone > 0
-        ? `rgba(242, 206, 118, ${(Math.abs(rollTone) * 0.92).toFixed(3)})`
-        : `rgba(218, 66, 52, ${(Math.abs(rollTone) * 0.92).toFixed(3)})`;
+    ctx.strokeStyle = rollTone > 0
+      ? `rgba(242, 206, 118, ${(rollTone * 0.92).toFixed(3)})`
+      : `rgba(226, 58, 40, ${(-rollTone * 0.95).toFixed(3)})`;
     ctx.lineWidth = 4;
     ctx.strokeRect(innerX - 1, innerY - 1, innerW + 2, innerH + 2);
-    ctx.restore();
   }
 
-  // Bottom cost / incoming-damage forecast plaque (when active)
+  // What a card would cost, punched into a strip of label tape
   if (preview) {
-    ctx.fillStyle = params.isDanger ? '#85351C' : '#483421';
-    ctx.fillRect(370, 104, 131, 45);
-    ctx.fillStyle = '#FFF4D7';
+    ctx.fillStyle = params.isDanger ? '#9C1F12' : '#2B2822';
+    ctx.fillRect(371, 104, 126, 42);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.fillRect(371, 104, 126, 3);
+    ctx.fillStyle = '#F0E6CC';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = 'bold 34px Georgia, serif';
-    ctx.fillText((cost ? '−' : '↓') + preview, 435, 127);
+    ctx.font = `bold 34px ${PLATE_FONT}`;
+    ctx.fillText((cost ? '−' : '↓') + preview, 434, 127);
   }
+  ctx.drawImage(still.glass, 0, 0);
 }
 
 export function createPedestalPanelTexture(params: PedestalDisplayParams): {
@@ -368,8 +399,8 @@ export function createPedestalPanelTexture(params: PedestalDisplayParams): {
   texture: THREE.CanvasTexture;
 } {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 160;
+  canvas.width = W;
+  canvas.height = H;
   drawPedestalPanelCanvas(canvas, params);
   const texture = new THREE.CanvasTexture(canvas);
   texture.flipY = false;

@@ -4,169 +4,198 @@ import { plates } from './CountryMapData';
 
 const WIDTH = 1480;
 const HEIGHT = 1080;
-const INK = '#59452e';
+const CHALK = '#f1ebda';
+const RED_CHALK = '#dc6152';
 
-function paper(ctx: CanvasRenderingContext2D) {
-  ctx.save();
-  ctx.scale(WIDTH, HEIGHT);
-  const tint = ctx.createRadialGradient(.51, .44, .12, .5, .48, .72);
-  tint.addColorStop(0, '#f6efdd');
-  tint.addColorStop(.64, '#f0e8d1');
-  tint.addColorStop(.88, '#e8d8b4');
-  tint.addColorStop(1, '#d3b681');
-  ctx.fillStyle = tint;
-  ctx.fillRect(0, 0, 1, 1);
-  ctx.restore();
+type Layer = { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D };
 
-  // A small deterministic grain tile avoids reading back the full map canvas.
-  const tile = document.createElement('canvas');
-  tile.width = tile.height = 192;
-  const grain = tile.getContext('2d')!;
-  const pixels = grain.createImageData(tile.width, tile.height);
-  let seed = 571;
-  for (let i = 0; i < pixels.data.length; i += 4) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    const shade = seed & 0x80000000 ? 255 : 57;
-    pixels.data[i] = shade;
-    pixels.data[i + 1] = shade - 11;
-    pixels.data[i + 2] = shade - 23;
-    pixels.data[i + 3] = (seed >>> 24) & 13;
-  }
-  grain.putImageData(pixels, 0, 0);
-  const pattern = ctx.createPattern(tile, 'repeat');
-  if (pattern) {
-    ctx.fillStyle = pattern;
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
-  }
+function layer(width = WIDTH, height = HEIGHT): Layer {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return { canvas, ctx: canvas.getContext('2d')! };
 }
 
-function compass(ctx: CanvasRenderingContext2D) {
-  ctx.save();
-  ctx.translate(WIDTH - 121, HEIGHT - 112);
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.5;
-  ctx.globalAlpha = .82;
-  const circle = (radius: number) => {
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, Math.PI * 2);
-    ctx.stroke();
+function random(seed: number): () => number {
+  let s = seed;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 0xffffffff;
   };
-  ctx.fillStyle = '#eee3c7';
-  circle(60);
-  ctx.fill();
-  circle(55);
-  circle(44);
-  ctx.beginPath();
-  for (let i = 0; i < 96; i++) {
-    ctx.moveTo(0, -55);
-    ctx.lineTo(0, i % 4 === 0 ? -45 : -51);
-    ctx.rotate(Math.PI / 48);
+}
+
+/** A small deterministic speckle tile, so the full sheet never has to be read back. */
+function speckle(seed: number, tone: (value: number) => [number, number, number, number]): HTMLCanvasElement {
+  const { canvas, ctx } = layer(256, 256);
+  const pixels = ctx.createImageData(256, 256);
+  const rng = random(seed);
+  for (let i = 0; i < pixels.data.length; i += 4) pixels.data.set(tone(rng()), i);
+  ctx.putImageData(pixels, 0, 0);
+  return canvas;
+}
+
+function tileOver(ctx: CanvasRenderingContext2D, tile: HTMLCanvasElement, scale = 1) {
+  const pattern = ctx.createPattern(tile, 'repeat');
+  if (!pattern) return;
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.fillStyle = pattern;
+  ctx.fillRect(0, 0, WIDTH / scale, HEIGHT / scale);
+  ctx.restore();
+}
+
+/** Card-table baize that has been spilled on, burned and never washed */
+function baize(ctx: CanvasRenderingContext2D) {
+  const rng = random(8123);
+  ctx.fillStyle = '#7f8c60';
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+  const blot = (x: number, y: number, r: number, rgb: string, alpha: number) => {
+    const g = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
+    g.addColorStop(0, `rgba(${rgb},${alpha})`);
+    g.addColorStop(0.6, `rgba(${rgb},${alpha * 0.55})`);
+    g.addColorStop(1, `rgba(${rgb},0)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  };
+  const tones = ['142,84,96', '112,66,78', '158,156,112', '74,92,54', '128,90,92', '50,40,40'];
+  for (let i = 0; i < 190; i++) {
+    blot(rng() * WIDTH, rng() * HEIGHT, 30 + rng() * 190, tones[Math.floor(rng() * tones.length)], 0.12 + rng() * 0.26);
   }
-  ctx.lineWidth = .85;
-  ctx.stroke();
-  for (let i = 0; i < 16; i++) {
-    const cardinal = i % 4 === 0;
-    const radius = cardinal ? 73 : i % 2 === 0 ? 52 : 39;
-    const halfWidth = cardinal ? 10 : 5;
-    for (const side of [-1, 1]) {
+  // Glass rings and cigarette burns
+  for (let i = 0; i < 9; i++) {
+    ctx.strokeStyle = `rgba(28,18,14,${0.16 + rng() * 0.2})`;
+    ctx.lineWidth = 2 + rng() * 5;
+    ctx.beginPath();
+    const from = rng() * 6;
+    ctx.arc(rng() * WIDTH, rng() * HEIGHT, 34 + rng() * 18, from, from + 2.4 + rng() * 3.6);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 26; i++) blot(rng() * WIDTH, rng() * HEIGHT, 3 + rng() * 8, '14,9,7', 0.85);
+  const edge = ctx.createRadialGradient(WIDTH / 2, HEIGHT / 2, HEIGHT * 0.42, WIDTH / 2, HEIGHT / 2, WIDTH * 0.64);
+  edge.addColorStop(0, 'rgba(16,11,9,0)');
+  edge.addColorStop(1, 'rgba(16,11,9,.42)');
+  ctx.fillStyle = edge;
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+  tileOver(ctx, speckle(571, (v) => (v > 0.5 ? [176, 168, 138, v * 46] : [12, 10, 8, (1 - v) * 74])));
+}
+
+/** Rubs a layer of drawing down until it looks like chalk on cloth */
+function rubbed({ canvas, ctx }: Layer): HTMLCanvasElement {
+  ctx.globalCompositeOperation = 'destination-out';
+  tileOver(ctx, speckle(919, (v) => [0, 0, 0, v > 0.44 ? 60 + v * 150 : 0]), 1.6);
+  const rng = random(3307);
+  for (let i = 0; i < 46; i++) {
+    const x = rng() * WIDTH;
+    const y = rng() * HEIGHT;
+    const r = 26 + rng() * 80;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(0,0,0,${0.35 + rng() * 0.5})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  return canvas;
+}
+
+/** The playing field itself: a border, a halfway line and corner boxes, ruled by hand */
+function field(ctx: CanvasRenderingContext2D) {
+  const rng = random(60013);
+  const line = (x0: number, y0: number, x1: number, y1: number, width = 5) => {
+    for (let pass = 0; pass < 2; pass++) {
+      const j = () => (rng() - 0.5) * 3.4;
+      ctx.lineWidth = width * (0.65 + rng() * 0.5);
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(halfWidth * side, -10);
-      ctx.lineTo(0, -radius);
-      ctx.closePath();
-      ctx.fillStyle = side > 0 ? '#735532' : '#f6eed9';
-      ctx.fill();
+      ctx.moveTo(x0 + j(), y0 + j());
+      ctx.quadraticCurveTo((x0 + x1) / 2 + j() * 1.4, (y0 + y1) / 2 + j() * 1.4, x1 + j(), y1 + j());
       ctx.stroke();
     }
-    ctx.rotate(Math.PI / 8);
+  };
+  ctx.strokeStyle = CHALK;
+  ctx.globalAlpha = 0.95;
+  const [l, t, r, b] = [30, 30, WIDTH - 30, HEIGHT - 30];
+  line(l - 8, t, r + 8, t);
+  line(l - 6, b, r + 10, b);
+  line(l, t - 8, l, b + 6);
+  line(r, t - 6, r, b + 8);
+  ctx.globalAlpha = 0.6;
+  for (const [x, y, sx, sy] of [[l, t, 1, 1], [r, t, -1, 1], [l, b, 1, -1], [r, b, -1, -1]] as const) {
+    line(x + sx * 92, y, x + sx * 92, y + sy * 92, 3);
+    line(x, y + sy * 92, x + sx * 92, y + sy * 92, 3);
   }
-  ctx.fillStyle = '#efe3c4';
-  circle(12);
-  ctx.fill();
-  circle(8);
-  ctx.fillStyle = INK;
-  ctx.font = 'bold 19px Georgia, serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('N', 0, -84);
-  ctx.restore();
+  ctx.globalAlpha = 1;
 }
 
-/** One offline atlas sheet per game. The desk mesh owns orientation and disposal. */
+/** One offline sheet per game: the country chalked onto the table. The desk mesh owns orientation and disposal. */
 export function createCountryMap(country: CountryId): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = WIDTH;
-  canvas.height = HEIGHT;
-  const ctx = canvas.getContext('2d')!;
+  const sheet = layer();
+  const chalk = layer();
   const plate = plates[country];
-  paper(ctx);
+  baize(sheet.ctx);
 
-  const territory = new Path2D(plate.land);
-  const neighbors = new Path2D(plate.neighbors);
-  const lakes = new Path2D(plate.lakes);
+  const ctx = chalk.ctx;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  const trace = (path: Path2D, color: string, width: number) => {
+  const trace = (path: Path2D, color: string, width: number, alpha: number) => {
+    ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.stroke(path);
+    ctx.globalAlpha = 1;
   };
-
-  ctx.fillStyle = '#a8844110';
-  ctx.fill(neighbors, 'evenodd');
-  ctx.fillStyle = '#bc90472c';
-  ctx.fill(territory, 'evenodd');
-  trace(new Path2D(plate.grid), '#7257374d', 1.1);
-  trace(new Path2D(plate.rivers), '#524f406d', 1.2);
-  ctx.fillStyle = '#efe9d7';
-  ctx.fill(lakes, 'evenodd');
-  trace(lakes, '#5a4a3987', 1.2);
+  const territory = new Path2D(plate.land);
+  field(ctx);
+  trace(new Path2D(plate.neighbors), CHALK, 1.8, 0.24);
+  trace(new Path2D(plate.lakes), CHALK, 1.4, 0.3);
   ctx.save();
   ctx.clip(territory, 'evenodd');
-  trace(new Path2D(plate.provinces), '#694d3273', 1.1);
+  // Quick diagonal hatching marks the ground being played for
+  ctx.strokeStyle = CHALK;
+  ctx.globalAlpha = 0.085;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  for (let x = -HEIGHT; x < WIDTH; x += 19) {
+    ctx.moveTo(x, HEIGHT);
+    ctx.lineTo(x + HEIGHT * 0.8, 0);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  trace(new Path2D(plate.provinces), CHALK, 1.3, 0.22);
   ctx.restore();
-  trace(neighbors, '#533b2370', 1.8);
-  trace(territory, '#9f76441e', 11);
-  trace(territory, '#68482844', 5);
-  trace(territory, '#4a3724de', 2.5);
+  trace(territory, CHALK, 9, 0.12);
+  trace(territory, CHALK, 3.6, 0.86);
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.strokeStyle = '#f2e8d0ca';
-  ctx.lineWidth = 4;
+  const hand = '"DIN Condensed", "Arial Narrow", "Roboto Condensed", sans-serif';
   for (const [i, [name, x, y]] of plate.nations.entries()) {
-    ctx.font = i === 0 ? 'bold 27px Georgia, serif' : '19px Georgia, serif';
-    ctx.fillStyle = i === 0 ? '#563a20e6' : '#634b32a0';
-    const title = [...name].join(' ');
-    ctx.strokeText(title, x, y);
-    ctx.fillText(title, x, y);
+    ctx.font = i === 0 ? `bold 40px ${hand}` : `22px ${hand}`;
+    ctx.globalAlpha = i === 0 ? 0.92 : 0.34;
+    ctx.fillStyle = CHALK;
+    ctx.fillText([...name].join(' '), x, y);
   }
   for (const [i, [name, x, y, side]] of plate.cities.entries()) {
     const capital = i === 0;
-    ctx.fillStyle = INK;
+    ctx.globalAlpha = capital ? 1 : 0.6;
+    ctx.strokeStyle = ctx.fillStyle = capital ? RED_CHALK : CHALK;
+    ctx.lineWidth = capital ? 4 : 2.4;
+    const arm = capital ? 10 : 5;
     ctx.beginPath();
-    ctx.arc(x, y, capital ? 5 : 3.4, 0, 2 * Math.PI);
-    ctx.fill();
-    if (capital) {
-      ctx.beginPath();
-      ctx.arc(x, y, 8, 0, 2 * Math.PI);
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-    }
-    ctx.font = capital ? 'bold 24px Georgia, serif' : 'italic 20px Georgia, serif';
+    ctx.moveTo(x - arm, y - arm);
+    ctx.lineTo(x + arm, y + arm);
+    ctx.moveTo(x + arm, y - arm);
+    ctx.lineTo(x - arm, y + arm);
+    ctx.stroke();
+    ctx.fillStyle = CHALK;
+    ctx.font = capital ? `bold 29px ${hand}` : `22px ${hand}`;
     ctx.textAlign = side > 0 ? 'left' : 'right';
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = '#f4ead1dc';
-    const offset = x + side * (capital ? 14 : 9);
-    ctx.strokeText(name, offset, y);
-    ctx.fillText(name, offset, y);
+    ctx.fillText(name, x + side * (arm + 9), y);
   }
-  compass(ctx);
+  ctx.globalAlpha = 1;
 
-  const texture = new THREE.CanvasTexture(canvas);
+  sheet.ctx.drawImage(rubbed(chalk), 0, 0);
+
+  const texture = new THREE.CanvasTexture(sheet.canvas);
   texture.name = `desk-map-${country}`;
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
-

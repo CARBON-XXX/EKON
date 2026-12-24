@@ -16,7 +16,7 @@
     --ekon-hairline: #283a3c;
     --ease-ekon-out: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-ekon-smooth: cubic-bezier(0.22, 1, 0.36, 1);
-    --ekon-card-switch-ms: 150ms;
+    --ekon-card-switch-ms: 72ms;
 
     /* V3.7 Unified Same-Height Center-Paired Card Inspector <-> Interactive AP Policy Panel
      * Calibrated to clear BOTH top HUD Row 2 and ALL resting 3D hand cards on 1280x720, 1440x900 & 1920x1080 */
@@ -53,7 +53,7 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #0e1a18;
+    background-color: #060304;
     color: #efe9dc;
     font-family: var(--font-songti);
     overflow: hidden;
@@ -76,29 +76,6 @@
 .font-num {
   font-family: 'Times New Roman', Times, Georgia, serif;
   font-variant-numeric: tabular-nums;
-}
-
-/* Deep Central-Bank Emerald / Prussian-Blue Vault Matte Archival Background (ZERO glassmorphism, ZERO 3D!) */
-.ekon-editorial-bg {
-  background-color: #0e1a18;
-  background-image:
-    linear-gradient(to right, rgba(154, 125, 82, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(154, 125, 82, 0.06) 1px, transparent 1px),
-    radial-gradient(ellipse at 18% 18%, rgba(18, 44, 42, 0.58) 0%, transparent 56%),
-    radial-gradient(ellipse at 84% 82%, rgba(16, 24, 36, 0.88) 0%, transparent 62%),
-    linear-gradient(155deg, #0e1a18 0%, #0f1c20 48%, #101824 100%);
-  background-size: 64px 64px, 64px 64px, 100% 100%, 100% 100%, 100% 100%;
-}
-
-/* Archival Graph Paper Background (Floating AP Economic Modal) */
-.graph-paper {
-  background-color: #f1eadb;
-  background-image:
-    linear-gradient(to right, rgba(118, 102, 80, 0.18) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(118, 102, 80, 0.18) 1px, transparent 1px),
-    linear-gradient(to right, rgba(96, 80, 60, 0.14) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(96, 80, 60, 0.14) 1px, transparent 1px);
-  background-size: 16px 16px, 16px 16px, 80px 80px, 80px 80px;
 }
 
 /* Dignified Matte Vault-Walnut Fallback Surface */
@@ -260,206 +237,7 @@
   animation: enemySpotlightEnter 320ms var(--ease-ekon-smooth) forwards;
 }
 
-/* Behind-card multi-sheet aged parchment stack peeking out on the right edge (tactile loose-leaf fan) */
-.parchment-peek-slip {
-  transform-origin: 22% 86%;
-  transform: rotate(2.6deg) translateX(0px);
-  transition:
-    transform 210ms var(--ease-ekon-smooth),
-    filter 180ms ease-out;
-}
-
-.parchment-peek-layer-1,
-.parchment-peek-layer-2,
-.parchment-peek-layer-3,
-.parchment-peek-tabs {
-  transform-origin: 20% 88%;
-  transition: transform 220ms var(--ease-ekon-smooth);
-}
-
-.parchment-peek-layer-2 {
-  transform: translate(3px, 2px) rotate(1.6deg);
-}
-
-.parchment-peek-layer-3 {
-  transform: translate(6px, 4px) rotate(3.2deg);
-}
-
-.parchment-peek-tabs {
-  transform: translateX(0px) rotate(1.4deg);
-}
-
-.parchment-peek-slip:hover {
-  transform: rotate(4.2deg) translateX(10px);
-  filter: brightness(1.03);
-}
-
-.parchment-peek-slip:hover .parchment-peek-layer-2 {
-  transform: translate(5px, 3px) rotate(2.5deg);
-}
-
-.parchment-peek-slip:hover .parchment-peek-layer-3 {
-  transform: translate(9px, 5px) rotate(4.6deg);
-}
-
-.parchment-peek-slip:hover .parchment-peek-tabs {
-  transform: translateX(3px) rotate(2.2deg);
-}
-
-.parchment-peek-slip:active {
-  transform: rotate(5deg) translateX(14px) scale(0.99);
-  transition-duration: 95ms;
-}
-
-/* Loose-Leaf Aged Parchment Dossier Stack (oblique draw from behind card -> straighten parallel at 0deg) */
-.parchment-dossier-sheet {
-  background-color: #f0e5cc;
-  background-image:
-    linear-gradient(to right, rgba(116, 94, 62, 0.13) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(116, 94, 62, 0.13) 1px, transparent 1px),
-    linear-gradient(to right, rgba(98, 76, 46, 0.1) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(98, 76, 46, 0.1) 1px, transparent 1px),
-    radial-gradient(ellipse at 16% 12%, rgba(252, 246, 232, 0.65) 0%, transparent 58%),
-    radial-gradient(ellipse at 88% 90%, rgba(164, 128, 78, 0.24) 0%, transparent 60%),
-    linear-gradient(164deg, #f5edd9 0%, #ede0c4 52%, #e1cfa9 100%);
-  background-size: 16px 16px, 16px 16px, 80px 80px, 80px 80px, 100% 100%, 100% 100%, 100% 100%;
-}
-
-/* Flush tucked seam when paired directly alongside CardInspectorLeft */
-[data-testid='ap-clipboard'][data-paired='true'] .parchment-dossier-sheet {
-  border-top-left-radius: 6px;
-  border-bottom-left-radius: 6px;
-  box-shadow:
-    0 26px 62px rgba(0, 0, 0, 0.82),
-    inset 14px 0 18px -12px rgba(28, 17, 7, 0.52),
-    inset 0 0 26px rgba(104, 74, 36, 0.2);
-}
-
-.parchment-stack-stage {
-  transform-origin: -16px 64%;
-  opacity: 1;
-  transform: translate(0px, 0px) rotate(0deg) scale(1);
-  transition:
-    transform 360ms var(--ease-ekon-smooth),
-    opacity 280ms cubic-bezier(0.25, 0.8, 0.25, 1);
-}
-
-.parchment-stack-closed {
-  opacity: 0;
-  transform: translate(-124px, 10px) rotate(10.5deg) scale(0.94);
-}
-
-.parchment-stack-solo-closed {
-  opacity: 0;
-  transform: translate(56px, 6px) rotate(-3.5deg) scale(0.96);
-}
-
-.parchment-stack-open {
-  opacity: 1;
-  transform: translate(0px, 0px) rotate(0deg) scale(1);
-}
-
-@keyframes parchmentDrawAndAlign {
-  0% {
-    opacity: 0;
-    transform: translate(-128px, 10px) rotate(11.5deg) scale(0.935);
-  }
-  52% {
-    opacity: 1;
-    transform: translate(-16px, -2px) rotate(3.8deg) scale(0.992);
-  }
-  100% {
-    opacity: 1;
-    transform: translate(0px, 0px) rotate(0deg) scale(1);
-  }
-}
-
-@keyframes parchmentDrawSolo {
-  0% {
-    opacity: 0;
-    transform: translate(56px, 6px) rotate(-3.5deg) scale(0.96);
-  }
-  100% {
-    opacity: 1;
-    transform: translate(0px, 0px) rotate(0deg) scale(1);
-  }
-}
-
-.parchment-stack-draw-in {
-  opacity: 1;
-  animation: parchmentDrawAndAlign 460ms var(--ease-ekon-smooth) both;
-}
-
-.parchment-stack-draw-in-solo {
-  opacity: 1;
-  animation: parchmentDrawSolo 380ms var(--ease-ekon-smooth) both;
-}
-
-.parchment-back-sheet {
-  transition: transform 230ms var(--ease-ekon-smooth);
-}
-
-@keyframes parchmentSheetPull {
-  0% {
-    opacity: 0.72;
-    transform: translateX(13px) rotate(1.1deg);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0px) rotate(0deg);
-  }
-}
-
-.animate-parchment-sheet-pull {
-  transform-origin: 20% 75%;
-  animation: parchmentSheetPull 195ms var(--ease-ekon-smooth) both;
-}
-
-/* Binder Index Tabs emerging from behind the top parchment sheet */
-.parchment-binder-tab {
-  transition:
-    transform 170ms var(--ease-ekon-out),
-    background-color 150ms ease-out,
-    box-shadow 170ms ease-out;
-}
-
-.parchment-binder-tab-inactive {
-  transform: translateX(-2px);
-  box-shadow:
-    inset 8px 0 10px -4px rgba(42, 26, 10, 0.46),
-    4px 5px 12px rgba(0, 0, 0, 0.46);
-}
-
-.parchment-binder-tab-inactive:hover {
-  transform: translateX(5px);
-  box-shadow:
-    inset 5px 0 8px -3px rgba(42, 26, 10, 0.34),
-    6px 6px 14px rgba(0, 0, 0, 0.52);
-}
-
-.parchment-binder-tab-active {
-  transform: translateX(3px);
-  box-shadow:
-    6px 6px 16px rgba(0, 0, 0, 0.54),
-    inset 0 1px 0 rgba(255, 250, 238, 0.65);
-}
-
-@keyframes panelFadeIn {
-  0% {
-    opacity: 0;
-    transform: translateY(10px) scale(0.97) translateZ(0);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1) translateZ(0);
-  }
-}
-
-.animate-panel-fade-in {
-  animation: panelFadeIn 320ms var(--ease-ekon-smooth) both;
-}
-
-/* Crisp 0.15s (150ms) Card-to-Card Crossfade & Warm-Bronze Reveal */
+/* Card-to-card crossfade (72ms, same value as CARD_SWITCH_MS in CardInspectorLeft) & warm-bronze reveal */
 @keyframes cardSwapSheen {
   0% {
     opacity: 0.42;
@@ -473,7 +251,7 @@
 }
 
 .animate-card-sheen {
-  animation: cardSwapSheen 160ms var(--ease-ekon-smooth) forwards;
+  animation: cardSwapSheen 110ms var(--ease-ekon-smooth) forwards;
 }
 
 @keyframes cardContentReveal {
@@ -488,7 +266,7 @@
 }
 
 .animate-card-switch-reveal {
-  animation: cardContentReveal 150ms var(--ease-ekon-smooth) forwards;
+  animation: cardContentReveal var(--ekon-card-switch-ms) var(--ease-ekon-smooth) forwards;
 }
 
 @keyframes cardArtDissolveOut {
@@ -501,7 +279,7 @@
 }
 
 .animate-card-art-dissolve {
-  animation: cardArtDissolveOut 150ms var(--ease-ekon-smooth) forwards;
+  animation: cardArtDissolveOut var(--ekon-card-switch-ms) var(--ease-ekon-smooth) forwards;
 }
 
 /* AP Board Dashed -> Solid Bronze-Crimson Commit Flash */
@@ -634,19 +412,6 @@
   animation: apEqPulse 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-@keyframes apSheetGlow {
-  0% {
-    box-shadow: inset 0 0 0 2.5px rgba(154, 125, 82, 0.92), 0 0 24px rgba(154, 125, 82, 0.42);
-  }
-  100% {
-    box-shadow: inset 0 0 0 0 rgba(154, 125, 82, 0), 0 0 0 rgba(154, 125, 82, 0);
-  }
-}
-
-.animate-ap-sheet-glow {
-  animation: apSheetGlow 480ms ease-out forwards;
-}
-
 /* Crisp Desk-Side Quota Lamp Extinguish Animation (~1150ms: 150ms in, 760ms hold, 240ms out) */
 @keyframes lampOverlayFade {
   0% {
@@ -721,11 +486,6 @@
   animation: lampSmokeRise 720ms ease-out 160ms forwards;
 }
 
-/* Monochrome Vintage Broadsheet Newspaper Ink Engraving Treatment */
-.ekon-newsprint-ink {
-  filter: grayscale(100%) contrast(1.24) brightness(0.95);
-}
-
 /* Padlock Reject-Lock Shake (<= 175ms deadbolt knock recoil) */
 @keyframes padlockRejectShake {
   0% {
@@ -750,34 +510,6 @@
 
 .animate-padlock-shake {
   animation: padlockRejectShake 175ms cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards;
-}
-
-/* Shred / Dust Delete (<= 380ms paper strip & dark ash dissolve) */
-@keyframes shredDustOut {
-  0% {
-    opacity: 1;
-    transform: translateY(0) scaleY(1);
-    clip-path: inset(0 0 0 0);
-  }
-  45% {
-    opacity: 0.72;
-    transform: translateY(4px) scaleY(0.96);
-    clip-path: polygon(
-      0% 0%, 18% 0%, 18% 82%, 22% 82%, 22% 0%,
-      48% 0%, 48% 88%, 52% 88%, 52% 0%,
-      78% 0%, 78% 78%, 82% 78%, 82% 0%,
-      100% 0%, 100% 100%, 0% 100%
-    );
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(20px) scaleY(0.84);
-    clip-path: inset(100% 0 0 0);
-  }
-}
-
-.animate-shred-out {
-  animation: shredDustOut 380ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 /* Thin-Line Step Progress Countdown Bar (Subturn Briefing) */
@@ -895,244 +627,7 @@
 .animate-page-enter {animation:ekonPageEnter 300ms var(--ease-ekon-smooth) both}
 .ekon-page-leaving {opacity:0; transition:opacity 145ms ease-in; pointer-events:none}
 
-/* ============================================================================
- * T15-下 Wave 1 — Spatial Multi-View Transition Keyframes & Archive Drawer Motion
- * GPU-composited ONLY (transform & opacity); 320-420ms; cubic-bezier(0.22, 1, 0.36, 1)
- * ========================================================================== */
-
-.ekon-tx-lock {
-  pointer-events: none !important;
-  will-change: transform, opacity;
-}
-
-/* 1. start -> home: cover seal recedes cleanly; home masthead & mode buttons staggered rise */
-@keyframes ekonTxStartLeave {
-  0% {
-    opacity: 1;
-    transform: scale(1) translateY(0) translateZ(0);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(0.955) translateY(-10px) translateZ(0);
-  }
-}
-
-@keyframes ekonTxSealRecede {
-  0% {
-    opacity: 1;
-    transform: scale(1) translateZ(0);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(0.91) translateZ(0);
-  }
-}
-
-@keyframes ekonTxHomeFromStart {
-  0% {
-    opacity: 0;
-    transform: translateY(12px) scale(0.988) translateZ(0);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1) translateZ(0);
-  }
-}
-
-@keyframes ekonTxColumnRise {
-  0% {
-    opacity: 0;
-    transform: translateY(16px) translateZ(0);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) translateZ(0);
-  }
-}
-
-.ekon-tx-start-leave {
-  animation: ekonTxStartLeave 320ms var(--ease-ekon-smooth) forwards;
-  pointer-events: none;
-  will-change: transform, opacity;
-}
-
-.ekon-tx-start-leave .entry-seal {
-  animation: ekonTxSealRecede 220ms var(--ease-ekon-smooth) forwards;
-}
-
-.ekon-tx-home-from-start {
-  animation: ekonTxHomeFromStart 300ms var(--ease-ekon-smooth) both;
-  will-change: transform, opacity;
-}
-
-.ekon-tx-home-from-start [data-testid="exhibit-home"] main > section {
-  animation: ekonTxColumnRise 260ms var(--ease-ekon-smooth) 15ms both;
-}
-
-.ekon-tx-home-from-start [data-testid="home-mode-buttons"] {
-  animation: ekonTxColumnRise 235ms var(--ease-ekon-smooth) 65ms both;
-}
-
-/* 2. home <-> country_select: horizontal dossier push-slide + 0.985 depth scale (zero black cut) */
-@keyframes ekonTxDossierLeaveForward {
-  0% {
-    opacity: 1;
-    transform: translateX(0) scale(1) translateZ(0);
-  }
-  100% {
-    opacity: 0;
-    transform: translateX(-44px) scale(0.985) translateZ(0);
-  }
-}
-
-@keyframes ekonTxDossierEnterForward {
-  0% {
-    opacity: 0;
-    transform: translateX(48px) scale(0.985) translateZ(0);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0) scale(1) translateZ(0);
-  }
-}
-
-@keyframes ekonTxDossierLeaveBack {
-  0% {
-    opacity: 1;
-    transform: translateX(0) scale(1) translateZ(0);
-  }
-  100% {
-    opacity: 0;
-    transform: translateX(44px) scale(0.985) translateZ(0);
-  }
-}
-
-@keyframes ekonTxDossierEnterBack {
-  0% {
-    opacity: 0;
-    transform: translateX(-48px) scale(0.985) translateZ(0);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0) scale(1) translateZ(0);
-  }
-}
-
-.ekon-tx-dossier-leave-forward {
-  animation: ekonTxDossierLeaveForward 340ms var(--ease-ekon-smooth) forwards;
-  pointer-events: none;
-  will-change: transform, opacity;
-}
-
-.ekon-tx-dossier-enter-forward {
-  animation: ekonTxDossierEnterForward 380ms var(--ease-ekon-smooth) both;
-  will-change: transform, opacity;
-}
-
-.ekon-tx-dossier-leave-back {
-  animation: ekonTxDossierLeaveBack 340ms var(--ease-ekon-smooth) forwards;
-  pointer-events: none;
-  will-change: transform, opacity;
-}
-
-.ekon-tx-dossier-enter-back {
-  animation: ekonTxDossierEnterBack 380ms var(--ease-ekon-smooth) both;
-  will-change: transform, opacity;
-}
-
-/* 3. home / country_select -> battle / training: poised settle-shrink into dark-green cover (zero white flash) */
-@keyframes ekonTxToTableLeave {
-  0% {
-    opacity: 1;
-    transform: scale(1) translateZ(0);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(0.972) translateZ(0);
-  }
-}
-
-@keyframes ekonTxToTableEnter {
-  0% {
-    opacity: 0;
-    transform: scale(1.018) translateZ(0);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateZ(0);
-  }
-}
-
-.ekon-tx-to-table-leave {
-  animation: ekonTxToTableLeave 340ms var(--ease-ekon-smooth) forwards;
-  pointer-events: none;
-  will-change: transform, opacity;
-}
-
-.ekon-tx-to-table-enter {
-  animation: ekonTxToTableEnter 400ms var(--ease-ekon-smooth) both;
-  will-change: transform, opacity;
-}
-
-/* 4. battle / training -> home (or country_select): gentle depth pull-back revealing home directory */
-@keyframes ekonTxFromTableLeave {
-  0% {
-    opacity: 1;
-    transform: scale(1) translateZ(0);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1.022) translateZ(0);
-  }
-}
-
-@keyframes ekonTxFromTableEnter {
-  0% {
-    opacity: 0;
-    transform: scale(0.976) translateY(8px) translateZ(0);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateY(0) translateZ(0);
-  }
-}
-
-.ekon-tx-from-table-leave {
-  animation: ekonTxFromTableLeave 320ms var(--ease-ekon-smooth) forwards;
-  pointer-events: none;
-  will-change: transform, opacity;
-}
-
-.ekon-tx-from-table-enter {
-  animation: ekonTxFromTableEnter 300ms var(--ease-ekon-smooth) both;
-  will-change: transform, opacity;
-}
-
-.ekon-tx-from-table-enter [data-testid="exhibit-home"] main > section {
-  animation: ekonTxColumnRise 250ms var(--ease-ekon-smooth) 15ms both;
-}
-
-.ekon-tx-from-table-enter [data-testid="home-mode-buttons"] {
-  animation: ekonTxColumnRise 235ms var(--ease-ekon-smooth) 65ms both;
-}
-
-/* Transition Veil Helpers for Wave 2 App.tsx Orchestration */
-.ekon-veil-none {
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
-.ekon-veil-to-table {
-  background-color: #0b1616;
-  transition: opacity 280ms var(--ease-ekon-smooth);
-}
-
-.ekon-veil-active {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* 5. Unified Archive-Drawer Modal Micro-Motion (0.97 -> 1.0, GPU transform + opacity only) */
+/* Unified Archive-Drawer Modal Micro-Motion (0.97 -> 1.0, GPU transform + opacity only) */
 @keyframes ekonDrawerBackdropEnter {
   0% {
     opacity: 0;
@@ -1194,20 +689,19 @@
 }
 .ekon-cover {
   color:#ede6d6;
-  background:radial-gradient(ellipse at 50% 42%, #193334, #0b1718 68%, #081113);
+  background:#060304;
 }
-.entry-seal {color:#c8aa76; width:clamp(110px,25vmin,245px); animation:ekonPageEnter .52s ease-out both}
 .ekon-access {
-  background:#88271f; color:#fff5e2; border:1px solid #c6956f; padding:.78rem 1.8rem;
+  background:#a32a21; color:#fbeedd; border:1px solid #c4685a; padding:.78rem 1.8rem;
   border-radius:4px; min-width:172px; display:inline-flex; align-items:center; justify-content:center;
   font-weight:700; gap:12px; letter-spacing:.1em; font-family:var(--font-songti,serif); margin-top:2.5rem;
 }
 .ekon-access:hover:not(:disabled) {background-color:#a33126}
-.ekon-access:disabled {background:#142626;color:#dec69c;border-color:#7d6e52}
+.ekon-access:disabled {background:#2a1e1c;color:#a3958a;border-color:#4a3a37}
 .briefing-cover {
   position:fixed; inset:0; overflow-y:auto; padding:7vh 8vw; display:flex; z-index:65;
   opacity:1; transition:opacity .24s ease-in; font-family:"Songti SC","SimSun",Georgia,serif;
-  background:linear-gradient(105deg,#0b1618 10%,#13292a 80%,#193534);
+  background:#0c0909;
 }
 .briefing-cover.briefing-exit {opacity:0}
 .briefing-sheet {width:min(100%,880px); margin:auto; animation:ekonPageEnter .32s ease-out both}
@@ -1225,19 +719,12 @@
 .briefing-action {margin-top:clamp(20px,6vh,64px);border-top:1px solid #9a7d5299; padding-top:24px}
 .briefing-action .ekon-access {margin-top:0}
 .deck-loading {width:16px;height:16px; border-radius:50%;border:2px solid;border-top-color:transparent;animation:spin 1s linear infinite}
-[data-testid="home-mode-buttons"] button {transition-duration:.24s}
-[data-testid="scenario-detail-card"],[data-testid="super-event-panel"] {
-  animation:ekonPageEnter .25s ease-out both;
-}
-[data-testid="howto-modal"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"] {
+[data-testid="chart-zoom-modal"],[data-testid="settings-modal"] {
   animation:ekonDrawerBackdropEnter 240ms var(--ease-ekon-smooth) both;
 }
-[data-testid="howto-modal"] > div {
-  animation:ekonDrawerEnter 320ms var(--ease-ekon-smooth) both;
-}
-[data-reduced-motion="true"] :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,.entry-seal,[data-testid="howto-modal"],[data-testid="howto-modal"] > div,[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],[data-testid="page-transition-veil"],.ekon-tx-start-leave,.ekon-tx-start-leave .entry-seal,.ekon-tx-home-from-start,.ekon-tx-home-from-start [data-testid="exhibit-home"] main > section,.ekon-tx-home-from-start [data-testid="home-mode-buttons"],.ekon-tx-dossier-leave-forward,.ekon-tx-dossier-enter-forward,.ekon-tx-dossier-leave-back,.ekon-tx-dossier-enter-back,.ekon-tx-to-table-leave,.ekon-tx-to-table-enter,.ekon-tx-from-table-leave,.ekon-tx-from-table-enter,.ekon-tx-from-table-enter [data-testid="exhibit-home"] main > section,.ekon-tx-from-table-enter [data-testid="home-mode-buttons"],.ekon-veil-to-table,.ekon-drawer-backdrop-enter,.ekon-drawer-backdrop-exit,.ekon-drawer-enter,.ekon-drawer-exit,.animate-panel-fade-in) {animation:none!important; transition:none!important}
+[data-reduced-motion="true"] :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],.ekon-drawer-backdrop-enter,.ekon-drawer-backdrop-exit,.ekon-drawer-enter,.ekon-drawer-exit) {animation:none!important; transition:none!important}
 @media (prefers-reduced-motion:reduce) {
-  :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,.entry-seal,[data-testid="howto-modal"],[data-testid="howto-modal"] > div,[data-testid="scenario-detail-card"],[data-testid="super-event-panel"],[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],[data-testid="page-transition-veil"],.ekon-tx-start-leave,.ekon-tx-start-leave .entry-seal,.ekon-tx-home-from-start,.ekon-tx-home-from-start [data-testid="exhibit-home"] main > section,.ekon-tx-home-from-start [data-testid="home-mode-buttons"],.ekon-tx-dossier-leave-forward,.ekon-tx-dossier-enter-forward,.ekon-tx-dossier-leave-back,.ekon-tx-dossier-enter-back,.ekon-tx-to-table-leave,.ekon-tx-to-table-enter,.ekon-tx-from-table-leave,.ekon-tx-from-table-enter,.ekon-tx-from-table-enter [data-testid="exhibit-home"] main > section,.ekon-tx-from-table-enter [data-testid="home-mode-buttons"],.ekon-veil-to-table,.ekon-drawer-backdrop-enter,.ekon-drawer-backdrop-exit,.ekon-drawer-enter,.ekon-drawer-exit,.animate-panel-fade-in) {animation:none!important; transition:none!important}
+  :is(.briefing-cover,.briefing-sheet,.briefing-sheet *,[data-testid="chart-zoom-modal"],[data-testid="settings-modal"],.ekon-drawer-backdrop-enter,.ekon-drawer-backdrop-exit,.ekon-drawer-enter,.ekon-drawer-exit) {animation:none!important; transition:none!important}
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1251,13 +738,11 @@
   .animate-card-art-dissolve,
   .animate-ap-commit-stroke,
   .animate-ap-eq-pulse,
-  .animate-ap-sheet-glow,
   .animate-lamp-overlay,
   .animate-lamp-extinguish,
   .animate-lamp-smoke,
   .animate-briefing-in,
   .animate-padlock-shake,
-  .animate-shred-out,
   .animate-briefing-bar,
   .animate-page-enter,
   .animate-pen-draw,
@@ -1265,9 +750,6 @@
   .animate-pen-circle,
   .animate-ink-write,
   .animate-ink-underline,
-  .parchment-stack-draw-in,
-  .parchment-stack-draw-in-solo,
-  .animate-parchment-sheet-pull,
   .animate-enemy-spotlight-enter {
     animation: none !important;
     clip-path: none !important;
@@ -1283,29 +765,13 @@
   .ekon-btn::after,
   .ekon-btn-subtle,
   .ekon-btn-subtle::after,
-  .ekon-page-leaving,
-  .parchment-peek-slip,
-  .parchment-peek-layer-1,
-  .parchment-peek-layer-2,
-  .parchment-peek-layer-3,
-  .parchment-peek-tabs,
-  .parchment-stack-stage,
-  .parchment-back-sheet,
-  .parchment-binder-tab {
+  .ekon-page-leaving {
     transition: none !important;
   }
   .ekon-btn,
   .ekon-btn-subtle {
     scale: none !important;
     translate: none !important;
-  }
-  .parchment-peek-slip,
-  .parchment-peek-slip:hover,
-  .parchment-peek-slip:active {
-    transform: rotate(2.6deg) !important;
-  }
-  .parchment-binder-tab-inactive:hover {
-    transform: translateX(-2px) !important;
   }
 }
 
@@ -1320,13 +786,11 @@
 [data-reduced-motion='true'] .animate-card-art-dissolve,
 [data-reduced-motion='true'] .animate-ap-commit-stroke,
 [data-reduced-motion='true'] .animate-ap-eq-pulse,
-[data-reduced-motion='true'] .animate-ap-sheet-glow,
 [data-reduced-motion='true'] .animate-lamp-overlay,
 [data-reduced-motion='true'] .animate-lamp-extinguish,
 [data-reduced-motion='true'] .animate-lamp-smoke,
 [data-reduced-motion='true'] .animate-briefing-in,
 [data-reduced-motion='true'] .animate-padlock-shake,
-[data-reduced-motion='true'] .animate-shred-out,
 [data-reduced-motion='true'] .animate-briefing-bar,
 [data-reduced-motion='true'] .animate-page-enter,
 [data-reduced-motion='true'] .animate-pen-draw,
@@ -1334,9 +798,6 @@
 [data-reduced-motion='true'] .animate-pen-circle,
 [data-reduced-motion='true'] .animate-ink-write,
 [data-reduced-motion='true'] .animate-ink-underline,
-[data-reduced-motion='true'] .parchment-stack-draw-in,
-[data-reduced-motion='true'] .parchment-stack-draw-in-solo,
-[data-reduced-motion='true'] .animate-parchment-sheet-pull,
 [data-reduced-motion='true'] .animate-enemy-spotlight-enter {
   animation: none !important;
   clip-path: none !important;
@@ -1353,26 +814,8 @@
 [data-reduced-motion='true'] .ekon-btn::after,
 [data-reduced-motion='true'] .ekon-btn-subtle,
 [data-reduced-motion='true'] .ekon-btn-subtle::after,
-[data-reduced-motion='true'] .ekon-page-leaving,
-[data-reduced-motion='true'] .parchment-peek-slip,
-[data-reduced-motion='true'] .parchment-peek-layer-1,
-[data-reduced-motion='true'] .parchment-peek-layer-2,
-[data-reduced-motion='true'] .parchment-peek-layer-3,
-[data-reduced-motion='true'] .parchment-peek-tabs,
-[data-reduced-motion='true'] .parchment-stack-stage,
-[data-reduced-motion='true'] .parchment-back-sheet,
-[data-reduced-motion='true'] .parchment-binder-tab {
+[data-reduced-motion='true'] .ekon-page-leaving {
   transition: none !important;
-}
-
-[data-reduced-motion='true'] .parchment-peek-slip,
-[data-reduced-motion='true'] .parchment-peek-slip:hover,
-[data-reduced-motion='true'] .parchment-peek-slip:active {
-  transform: rotate(2.6deg) !important;
-}
-
-[data-reduced-motion='true'] .parchment-binder-tab-inactive:hover {
-  transform: translateX(-2px) !important;
 }
 
 [data-reduced-motion='true'] .ekon-btn,
@@ -1383,28 +826,10 @@
 
 @media (max-height: 660px) {
   :root { --ekon-pair-card-h:min(69vh,412px); --ekon-pair-top:50vh; --ekon-tabletop-inspect-top:50vh; }
-  [data-testid="exhibit-home"] {padding:12px 30px;overflow-y:auto}
-  [data-testid="exhibit-home"] main {gap:16px}
-  [data-testid="ekon-masthead"] {font-size:30vh!important}
-  [data-testid="home-mode-buttons"] button {padding:16px}
-  [data-testid="country-select-view"] {padding:10px 22px}
-  [data-testid="country-select-view"] main {min-height:0;flex-shrink:0}
-  [data-testid="super-event-panel"] {min-height:160px}
-  [data-testid="country-list"] {position:sticky;top:0;align-self:start}
-  [data-testid="country-list"] button {min-height:126px}
-  [data-testid="tutorial-overlay"] {max-width:670px}
-  :is(.ekon-btn,.ekon-btn-subtle,[data-testid="tutorial-overlay"] button) {min-height:38px;font-size:16px}
-  :is([data-testid="tutorial-overlay"],[data-testid="exhibit-home"],[data-testid="hud-boss-bar"],[data-testid="hud-vital-tags"]) :is(.text-xs,.text-sm) {font-size:16px}
-  .card-library .library-copy p,.card-library .library-index button,.training-tip {font-size:17px}
+  :is(.ekon-btn,.ekon-btn-subtle) {min-height:38px;font-size:16px}
+  :is([data-testid="hud-boss-bar"],[data-testid="hud-vital-tags"]) :is(.text-xs,.text-sm) {font-size:16px}
 }
 
-.touch-commit {display:none}
 @media (pointer:coarse) {
-  .touch-commit {
-    display:block;position:absolute;bottom:9px;left:50%;transform:translateX(-50%);
-    color:#f4e4bf;background:#102123;border:1px solid #aa9166;
-    font-size:17px;font-weight:bold;padding:5px 12px;border-radius:3px;
-  }
   [data-testid="clipboard-collapse-btn"] {width:44px}
-  .library-filters button,.library-tools input {min-height:36px;font-size:16px}
 }

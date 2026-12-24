@@ -1,9 +1,6 @@
 import type { PracticeView } from '../data/practiceDesk';
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Flame,
-  Landmark,
-  Factory,
   Shield,
   Skull,
   AlertTriangle,
@@ -80,7 +77,7 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
     ? practice?.faces[selectedInst.cardId] ?? CARD_CATALOG[selectedInst.cardId]
     : null;
 
-  const isBossShattered = state.boss.power <= 0;
+  const isBossShattered = state.boss.power <= 0 && state.outcome !== 'ongoing';
   const activeTaunt = hasEnemyTaunt(state);
   const bossBlockedByTaunt = activeTaunt && !selectedDef?.pierceTaunt;
   const canTargetBoss = Boolean(
@@ -110,7 +107,7 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
   }, []);
 
   const triggerUndoRejectShake = () => {
-    audioDirector.playFlipClick();
+    audioDirector.playForbiddenBuzz();
     if (undoShakeTimerRef.current !== null) {
       window.clearTimeout(undoShakeTimerRef.current);
       undoShakeTimerRef.current = null;
@@ -172,7 +169,7 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
   return (
     <div className="relative w-full h-full walnut-surface flex flex-col justify-between p-4 pt-20 pb-16 overflow-y-auto archival-scroll select-none gap-3">
       {reason && (
-        <div className="absolute bottom-14 right-14 z-20 px-3 py-1.5 rounded bg-[#0F1B1D] border border-[#9A7D52]/65 text-xs font-times font-bold text-[#CBB286] flex items-center gap-1.5">
+        <div className="absolute top-4 left-4 z-20 px-3 py-1.5 rounded bg-[#0F1B1D] border border-[#9A7D52]/65 text-xs font-times font-bold text-[#CBB286] flex items-center gap-1.5">
           <AlertTriangle className="w-4 h-4" />
           <span>2.5D Tabletop Mode ({reason})</span>
         </div>
@@ -645,28 +642,8 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
         </div>
       )}
 
-      <div className="flex items-end justify-between gap-4 shrink-0">
-        <div className="flex gap-2">
-          {[
-            { key: 'CT' as const, val: state.stats.CT, icon: <Flame className="w-5 h-5 text-[#DFC17B]" /> },
-            { key: 'FS' as const, val: state.stats.FS, icon: <Landmark className="w-5 h-5 text-[#84BEEA]" /> },
-            { key: 'RO' as const, val: state.stats.RO, icon: <Factory className="w-5 h-5 text-[#E39B71]" /> },
-          ]
-            .filter((v) => !practice || practice.visibleStats.some((k) => k === v.key))
-            .map((v) => (
-              <div
-                key={v.key}
-                className="px-3.5 py-2 rounded bg-[#0F1B1D] border border-[#9A7D52] flex items-center gap-2 font-num"
-              >
-                {v.icon}
-                <div>
-                  <div className="text-xs text-[#C6D0CD]">{v.key}</div>
-                  <div className="text-lg font-bold text-white">{v.val}</div>
-                </div>
-              </div>
-            ))}
-        </div>
-
+      {/* CT, FS and RO stand in the lower left corner, drawn by the HUD over both tables */}
+      <div className="flex items-end justify-between gap-4 shrink-0 pl-40">
         <div className="flex gap-2.5 flex-1 justify-center flex-wrap">
           {state.hand.map((inst, idx) => {
             const def = practice?.faces[inst.cardId] ?? CARD_CATALOG[inst.cardId];
@@ -682,10 +659,11 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
               <button
                 key={inst.uid}
                 type="button"
+                data-sound="off"
                 disabled={handLocked}
                 onMouseEnter={() => {
                   if (handLocked) return;
-                  if (hoveredCardUid !== inst.uid) audioDirector.playHover(slotNorm);
+                  if (hoveredCardUid !== inst.uid) audioDirector.playCardHover(slotNorm);
                   onHoverCard(inst.uid);
                 }}
                 onMouseLeave={() => onHoverCard(null)}
@@ -740,9 +718,10 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
               disabled={isAnimating}
               aria-disabled={!undoEnabled}
               data-undo-enabled={undoEnabled ? 'true' : 'false'}
+              data-sound="off"
               data-testid="fallback-undo-btn"
               onMouseEnter={() => {
-                if (!isAnimating && !undoSelecting) audioDirector.playHover(1);
+                if (!isAnimating && !undoSelecting) audioDirector.playCardHover(1);
               }}
               onClick={() => {
                 if (isAnimating) return;
@@ -759,13 +738,13 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
                   ? 'bg-[#17362D] text-[#F7F1E2] border-[#DFC17E] ring-2 ring-[#C4A675] -translate-y-1.5 cursor-pointer'
                   : undoEnabled
                     ? 'bg-[#10241F] text-[#EFE9DC] border-[#C4A675] hover:-translate-y-1.5 hover:bg-[#17342C] cursor-pointer'
-                    : 'bg-[#1E2124] text-[#838A90] border-[#484E54] opacity-80 grayscale cursor-not-allowed'
+                    : 'bg-[#22302D] text-[#C9C6BD] border-[#7F755F] cursor-not-allowed'
               }`}
             >
               <div className="flex items-center justify-between gap-1 text-xs font-num font-bold">
                 <span
                   className={`flex items-center gap-1 ${
-                    undoEnabled || undoSelecting ? 'text-[#DFC17E]' : 'text-[#868D93]'
+                    undoEnabled || undoSelecting ? 'text-[#DFC17E]' : 'text-[#BDB08F]'
                   }`}
                 >
                   <Undo2 className="w-3.5 h-3.5 shrink-0" />
@@ -775,7 +754,7 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
                   className={`px-1.5 py-0.5 rounded-sm bg-black/35 border text-[11px] ${
                     undoEnabled || undoSelecting
                       ? 'border-[#9A7D52]/70 text-[#F5E6C8]'
-                      : 'border-[#50565C]/75 text-[#8E959B]'
+                      : 'border-[#7F755F]/75 text-[#C9C3B4]'
                   }`}
                 >
                   {effectiveUndoCount}

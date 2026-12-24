@@ -101,13 +101,14 @@ for (const country of countries) {
 }
 
 const finale: Record<CountryId, Play[]> = {
-  argentina: [['gl_price_control', 'em_vulture_fund'], 'ar1_plan_bonex', ['ar1_indep_charter_draft', 'BOSS']],
-  germany: [['gl_rate_hike', 'em_speculative_attack'], ['gl_fx_intervene', 'em_shadow_mint'], ['gl_debt_restructure', 'em_parallel_dollar']],
-  zimbabwe: [['gl_fiscal_austerity', 'em_credit_downgrade'], ['intl_swiss_ela', 'em_shadow_mint'], ['gl_price_control', 'em_shadow_mint']],
+  argentina: ['ar1_plan_bonex', 'ar1_indep_charter_draft'],
+  germany: [['gl_deficit_print', 'em_speculative_attack'], ['gl_debt_restructure', 'em_parallel_dollar'], ['curse_black_fx', 'em_shadow_mint']],
+  zimbabwe: [['gl_price_control', 'em_credit_downgrade'], ['intl_swiss_ela', 'em_panic_rumor']],
 };
 
 for (const country of countries) {
-  const stage1 = play(buildDemoJumpState(1, 3, 'A', country), finale[country]);
+  const lastTurn = (stage: 1 | 2) => getStageConfig(stage, country).subturns.length;
+  const stage1 = play(buildDemoJumpState(1, lastTurn(1), 'A', country), finale[country]);
   check(stage1.outcome.endsWith('victory'), country + ' stage one: ' + stage1.outcome + ' P=' + stage1.boss.power);
   for (const type of ['historical_reset', 'carry_over'] as const) {
     const stage2 = transitionToStage2(stage1, { type });
@@ -115,9 +116,9 @@ for (const country of countries) {
     check(stage2.boss.id === getStageConfig(2, country).boss.id, 'Wrong stage-two boss');
     if (country === 'zimbabwe') check(stage2.hand.some(c => c.cardId === 'curse_black_fx') === (type === 'carry_over'), 'Inherited curse');
   }
-  let final = buildDemoJumpState(2, 3, 'B', country);
+  let final = buildDemoJumpState(2, lastTurn(2), 'B', country);
   const plans: Record<CountryId, Play[]> = {
-    argentina: [['gl_debt_restructure', 'em_vulture_fund'], ['intl_swiss_ela', 'em_speculative_attack'], ['gl_rate_hike', 'em_speculative_attack']],
+    argentina: [['gl_debt_restructure', 'em_vulture_fund'], ['gl_rate_hike', 'em_speculative_attack'], ['intl_swiss_ela', 'em_contagion_core']],
     germany: [['gl_fiscal_austerity', 'em_vulture_fund'], ['gl_rate_hike', 'em_panic_rumor'], ['gl_fx_intervene', 'em_parallel_dollar']],
     zimbabwe: ['intl_sweden_securum', ['gl_fx_intervene', 'em_parallel_dollar'], ['gl_rate_hike', 'em_speculative_attack'], ['gl_debt_restructure', 'em_vulture_fund']],
   };
@@ -127,43 +128,82 @@ for (const country of countries) {
 }
 
 // Carry-over branches exercise resource-constrained lines through full Stage 1 -> Stage 2 campaigns.
-const carryPlans: Record<CountryId, Play[][]> = {
+const carryPlans: Record<CountryId, [Play[][], Play[][]]> = {
   argentina: [
-    ['intl_germany_rentenmark', 'ar1_price_commission', ['gl_deficit_print', 'em_fiscal_deficit']],
-    ['gl_tax_bureau', 'ar1_rodrigazo_adjust', 'ar1_austral_plan', 'intl_brazil_urv'],
-    ['ar1_plan_bonex', ['ar1_indep_charter_draft', 'em_shadow_mint'], ['gl_deficit_print', 'em_parallel_dollar']],
-    [['gl_deficit_print', 'em_sovereign_debt'], 'ar2_currency_board', 'gl_reserve_pool', 'ar2_imf_blindaje'],
-    ['intl_chile_float', 'intl_sweden_securum', ['gl_fx_intervene', 'em_credit_downgrade'], ['gl_debt_restructure', 'em_sovereign_debt']],
-    [['gl_debt_restructure', 'em_vulture_fund'], ['intl_swiss_ela', 'em_speculative_attack'], ['gl_rate_hike', 'em_speculative_attack']],
+    [
+      ['ar1_price_commission', 'intl_germany_rentenmark', ['gl_deficit_print', 'em_credit_downgrade']],
+      ['ar1_rodrigazo_adjust', ['gl_debt_restructure', 'em_sovereign_debt']],
+      ['ar1_austral_plan', ['gl_fx_intervene', 'em_fiscal_deficit'], ['gl_rate_hike', 'em_fiscal_deficit']],
+      ['ar1_plan_bonex', ['gl_deficit_print', 'em_parallel_dollar']],
+    ],
+    [
+      [['gl_deficit_print', 'em_sovereign_debt'], 'gl_ela_window', 'ar2_currency_board', 'gl_reserve_pool'],
+      ['ar2_imf_blindaje', ['gl_debt_restructure', 'em_fiscal_deficit'], ['gl_fiscal_austerity', 'BOSS']],
+      ['intl_chile_float', ['gl_debt_restructure', 'em_bank_run_mob'], 'ar2_patacones', 'intl_sweden_securum'],
+      [['ar2_sovereign_default', 'em_vulture_fund'], ['gl_fx_intervene', 'em_credit_downgrade']],
+    ],
   ],
   germany: [
-    [['gl_rate_hike', 'em_fiscal_deficit'], ['gl_deficit_print', 'em_panic_rumor'], ['gl_debt_restructure', 'BOSS']],
-    [['gl_fiscal_austerity', 'em_credit_downgrade'], 'intl_germany_rentenmark', 'intl_brazil_urv'],
-    [['gl_fx_intervene', 'em_speculative_attack'], ['gl_debt_restructure', 'em_shadow_mint'], ['gl_deficit_print', 'em_parallel_dollar']],
-    [['gl_fx_intervene', 'em_fiscal_deficit'], ['gl_debt_restructure', 'em_fiscal_deficit'], 'gl_tax_bureau', ['gl_deficit_print', 'em_shadow_mint']],
-    [['gl_rate_hike', 'em_credit_downgrade'], 'curse_black_fx', ['gl_fx_intervene', 'em_parallel_dollar'], 'intl_sweden_securum'],
-    [['gl_rate_hike', 'em_vulture_fund'], ['gl_fiscal_austerity', 'BOSS'], ['gl_fx_intervene', 'em_panic_rumor']],
+    [
+      ['gl_tax_bureau', ['gl_rate_hike', 'em_fiscal_deficit'], ['gl_debt_restructure', 'em_panic_rumor']],
+      [['gl_fiscal_austerity', 'em_credit_downgrade'], ['gl_debt_restructure', 'em_wage_price_spiral'], 'intl_brazil_urv'],
+      [['gl_fx_intervene', 'em_fiscal_deficit'], 'intl_germany_rentenmark', ['gl_deficit_print', 'em_shadow_mint']],
+      [['gl_deficit_print', 'em_speculative_attack'], ['gl_debt_restructure', 'em_parallel_dollar'], ['curse_black_fx', 'em_shadow_mint']],
+    ],
+    [
+      ['gl_tax_bureau', ['gl_fx_intervene', 'em_fiscal_deficit'], ['gl_deficit_print', 'em_fiscal_deficit'], ['gl_debt_restructure', 'em_shadow_mint']],
+      [['gl_fx_intervene', 'em_parallel_dollar'], ['gl_rate_hike', 'em_parallel_dollar'], ['curse_black_fx', 'em_credit_downgrade'], 'intl_sweden_securum'],
+      [['gl_fx_intervene', 'em_vulture_fund'], ['gl_ela_window', 'em_credit_downgrade'], 'intl_brazil_urv'],
+    ],
   ],
   zimbabwe: [
-    [['gl_fiscal_austerity', 'em_fiscal_deficit'], ['gl_fx_intervene', 'em_fiscal_deficit'], ['gl_deficit_print', 'em_shadow_mint'], 'gl_tax_bureau'],
-    [['gl_debt_restructure', 'em_vulture_fund'], ['gl_fx_intervene', 'em_parallel_dollar'], ['gl_rate_hike', 'em_parallel_dollar']],
-    [],
-    ['gl_reserve_pool', ['gl_fx_intervene', 'em_bank_run_mob'], ['gl_debt_restructure', 'em_flight_wave']],
-    [['gl_fiscal_austerity', 'BOSS'], ['intl_swiss_ela', 'em_contagion_core'], 'curse_black_fx'],
-    [['gl_fx_intervene', 'em_speculative_attack'], ['gl_rate_hike', 'em_speculative_attack'], ['gl_debt_restructure', 'em_vulture_fund']],
+    [
+      [['gl_fiscal_austerity', 'em_fiscal_deficit'], 'gl_tax_bureau', ['gl_fx_intervene', 'em_shadow_mint']],
+      [['gl_rate_hike', 'em_parallel_dollar'], 'gl_capital_control', ['gl_debt_restructure', 'em_vulture_fund']],
+      [['gl_price_control', 'BOSS'], ['gl_fx_intervene', 'em_shadow_mint'], ['gl_debt_restructure', 'em_shadow_mint']],
+      [['gl_price_control', 'em_credit_downgrade'], ['intl_swiss_ela', 'em_panic_rumor']],
+    ],
+    [
+      ['gl_reserve_pool', ['gl_debt_restructure', 'em_bank_run_mob'], ['gl_fx_intervene', 'BOSS'], ['curse_black_fx', 'em_bank_run_mob']],
+      [['gl_fx_intervene', 'em_parallel_dollar'], ['intl_swiss_ela', 'em_parallel_dollar'], ['curse_black_fx', 'em_flight_wave']],
+      ['intl_brazil_urv', ['gl_debt_restructure', 'em_vulture_fund'], ['gl_fx_intervene', 'em_contagion_core']],
+    ],
   ],
 };
+let windows = 0;
 for (const country of countries) {
   let state = createInitialState(1, 'historical', 42, country);
-  for (const [i, plan] of carryPlans[country].entries()) {
-    if (i === 3) {
+  for (const stage of [1, 2] as const) {
+    if (stage === 2) {
       check(state.outcome.endsWith('victory'), country + ' cannot continue');
       state = gameReducer(state, { type: 'TRANSITION_TO_STAGE_2', choice: { type: 'carry_over' } });
     }
-    if (state.outcome !== 'ongoing') continue;
-    state = play(state, plan);
+    const turns = getStageConfig(stage, country).subturns.length;
+    check(carryPlans[country][stage - 1].length === turns, country + ' stage ' + stage + ' plan covers every turn');
+    windows += turns;
+    for (const plan of carryPlans[country][stage - 1]) {
+      if (state.outcome !== 'ongoing') continue;
+      state = play(state, plan);
+    }
   }
   check(state.country === country && state.outcome.endsWith('victory'), country + ' full campaign');
-  console.log('[PASS] ' + country + ' six-turn carry-over ' + state.outcome + ' at P=' + state.boss.power);
+  console.log('[PASS] ' + country + ' full carry-over campaign ' + state.outcome + ' at P=' + state.boss.power);
 }
-console.log('[PASS] 18 historical windows, 240 seeded runs, regime transitions, previews, and ledgers');
+
+// Every stage follows the dates of its own history: the turns run on without a gap, and each has its record.
+for (const country of countries) {
+  let end = 0;
+  for (const stage of [1, 2] as const) {
+    const cfg = getStageConfig(stage, country);
+    check(cfg.historicalInflationRef.length === cfg.subturns.length + 1, 'One reference value per turn ' + country + stage);
+    check(cfg.subturns.length >= 3, 'Too few turns ' + country + stage);
+    cfg.subturns.forEach((turn, i) => {
+      check(turn.subturn === i + 1, 'Turn numbers run on ' + country + stage);
+      const until = Number(turn.until.slice(0, 4));
+      check(until >= end && turn.yearLabel.includes(turn.until.slice(0, 4)), 'Date order ' + country + stage + ' ' + turn.yearLabel);
+      end = until;
+      check(turn.record.zh.length >= 8 && turn.record.zh.length <= 24 && turn.record.en.length <= 46, 'Recorded figure ' + turn.record.zh);
+    });
+  }
+}
+console.log('[PASS] ' + windows + ' historical windows, 240 seeded runs, regime transitions, previews, and ledgers');

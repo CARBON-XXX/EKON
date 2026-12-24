@@ -4,6 +4,7 @@ import {
   buildDemoJumpState,
   createInitialState,
   gameReducer,
+  getStageConfig,
   hasEnemyTaunt,
   injectCurseToHandOrDeck,
   validatePlayCard,
@@ -116,7 +117,8 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
 {
   let st = createInitialState(2, 'historical');
   const poolCard = st.hand.find((c) => c.cardId === 'gl_reserve_pool')!;
-  const blindajeCard = st.hand.find((c) => c.cardId === 'ar2_imf_blindaje')!;
+  const addedBlindaje = addCardToHand(st, 'ar2_imf_blindaje');
+  st = addedBlindaje.state;
 
   st = gameReducer(st, { type: 'PLAY_CARD', cardUid: poolCard.uid });
   const pool = st.playerMinions.find((m) => m.cardId === 'gl_reserve_pool')!;
@@ -125,7 +127,7 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
 
   st = gameReducer(st, {
     type: 'PLAY_CARD',
-    cardUid: blindajeCard.uid,
+    cardUid: addedBlindaje.uid,
     targets: { shieldTargetId: pool.instanceId },
   });
   const boostedPool = st.playerMinions.find((m) => m.cardId === 'gl_reserve_pool')!;
@@ -250,7 +252,7 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
   );
   assert.equal(
     ended.boss.power,
-    bossBeforeEnd - 16 + 24, // -16 Orderly Float + 24 Turn 2 Boss P increase
+    bossBeforeEnd - 16 + getStageConfig(2).subturns[1].bossPowerIncrease, // -16 Orderly Float + Turn 2 Boss P increase
     'Orderly Float reduced Boss P by 16 before advancing to Turn 2',
   );
   console.log('[PASS] Edge Case 6: Currency Board locks, pierceForbid bypass, and Chile Float peg exit + 2/2 acceleration');
@@ -344,13 +346,13 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
 }
 
 // ---------------------------------------------------------------------------
-// Edge Case 8: True Failure on Crisis Loss-of-Control (Boss P > maxControlP at Turn 3)
+// Edge Case 8: True Failure on Crisis Loss-of-Control (Boss P > maxControlP at the last turn)
 // ---------------------------------------------------------------------------
 {
   let st = createInitialState(1, 'historical');
   st = {
     ...st,
-    subturn: 3,
+    subturn: getStageConfig(1).subturns.length,
     stats: { CT: 70, FS: 70, RO: 70 },
     boss: { ...st.boss, power: 35 }, // > maxControlP (26)
     hand: [],
@@ -963,7 +965,17 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
   let st = createInitialState(2, 'historical');
   const cbUid = st.hand.find((c) => c.cardId === 'ar2_currency_board')!.uid;
   const poolUid = st.hand.find((c) => c.cardId === 'gl_reserve_pool')!.uid;
-  const blindajeUid = st.hand.find((c) => c.cardId === 'ar2_imf_blindaje')!.uid;
+  const added = addCardToHand(st, 'ar2_imf_blindaje');
+  const blindajeUid = added.uid;
+  st = {
+    ...added.state,
+    // An undo deals the turn's opening hand again: the added card belongs to it
+    turnBaseSnapshot: {
+      ...added.state.turnBaseSnapshot!,
+      hand: added.state.hand.map((c) => ({ ...c })),
+      uidCounter: added.state.uidCounter,
+    },
+  };
 
   st = gameReducer(st, { type: 'PLAY_CARD', cardUid: cbUid });
   const cbPlayId = st.turnPlayedActions[0].playId;
@@ -1260,11 +1272,11 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
   const jumpS23A = gameReducer(randS1, {
     type: 'JUMP_DEMO_POINT',
     stage: 2,
-    subturn: 3,
+    subturn: 4,
     route: 'A',
   });
   assert.equal(jumpS23A.stage, 2);
-  assert.equal(jumpS23A.subturn, 3);
+  assert.equal(jumpS23A.subturn, 4);
   assert.equal(jumpS23A.outcome, 'ongoing');
 
   const deskZh = practiceDesk(1, [], 'bilingual');
@@ -1286,12 +1298,12 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
 // Edge Case 14: Cohesive Staggered Multi-Card Enemy Wave Landing + 2s Rotating Spotlights for EVERY Card
 // ---------------------------------------------------------------------------
 {
-  // Prepare a clean transition into Argentina S1 Turn 3, which drops a 3-card enemy wave:
+  // Prepare a clean transition into Argentina's last turn of S1, which drops a 3-card enemy wave:
   // ['em_parallel_dollar', 'em_shadow_mint', 'em_vulture_fund']
   let s1t2 = createInitialState(1, 'historical');
   s1t2 = {
     ...s1t2,
-    subturn: 2,
+    subturn: getStageConfig(1).subturns.length - 1,
     stats: { CT: 75, FS: 75, RO: 75 },
     boss: { ...s1t2.boss, power: 40 },
     hand: [],
@@ -1301,7 +1313,7 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
   const dropEvs = s1t3.lastEvents.filter(
     (e) => e.type === 'ENEMY_CARD_DROP_IN' && e.phase === 'turn_start',
   );
-  assert.equal(dropEvs.length, 3, 'Argentina S1 Turn 3 drops a 3-card enemy wave');
+  assert.equal(dropEvs.length, 3, 'The last turn of Argentina S1 drops a 3-card enemy wave');
 
   const plan = compileChoreographyBeats(s1t2, s1t3, s1t3.lastEvents, [0, 1, 5], false, 'bilingual');
   const dropBeats = plan.beats.filter((b) => b.kind === 'ENEMY_CARD_DROP_IN');
@@ -1317,8 +1329,10 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
     'Wave beat contains 3 staggered impacts (one per dropped card)',
   );
   const offsets = waveBeat.staggeredImpacts.map((s) => s.offsetMs);
-  assert.equal(offsets[1] - offsets[0], 160, 'Card 1 lands +160ms after Card 0');
-  assert.equal(offsets[2] - offsets[1], 160, 'Card 2 lands +160ms after Card 1');
+  const gapAfter = (i: number) =>
+    (dropEvs[i].target?.slotIndex ?? 2) <= 1 === (dropEvs[i + 1].target?.slotIndex ?? 2) <= 1 ? 1060 : 620;
+  assert.equal(offsets[1] - offsets[0], gapAfter(0), 'Card 1 is turned over as soon as the same or his other hand can get to it');
+  assert.equal(offsets[2] - offsets[1], gapAfter(1), 'Card 2 is turned over as soon as the same or his other hand can get to it');
   assertOk(
     offsets[2] < waveBeat.durationMs,
     'Final staggered impact finishes strictly before beat end',
@@ -1327,7 +1341,7 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
   // Verify BossHandSlamWaveTrigger payload on beat.onStart
   let capturedWave: {
     nonce: number;
-    items: Array<{ cardId: string; slotIndex: number; delayMs: number; durationMs: number; useLeftHand?: boolean }>;
+    items: Array<{ cardId: string; slotIndex: number; delayMs: number; openMs: number; useLeftHand?: boolean }>;
   } | null = null;
   let dustBurstCount = 0;
   const mockCtx = {
@@ -1351,17 +1365,20 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
   waveBeat.onStart?.(mockCtx as any);
   assertOk(capturedWave !== null, 'Wave beat.onStart emits bossHandSlamWave');
   const waveData = capturedWave as unknown as {
-    items: Array<{ cardId: string; slotIndex: number; delayMs: number; durationMs: number; useLeftHand?: boolean }>;
+    items: Array<{ cardId: string; slotIndex: number; delayMs: number; openMs: number; useLeftHand?: boolean }>;
   };
-  assert.equal(waveData.items.length, 3, 'bossHandSlamWave schedules all 3 cards simultaneously');
-  assert.equal(waveData.items[0].delayMs, 0, 'Card 0 launches at 0ms');
-  assert.equal(waveData.items[1].delayMs, 160, 'Card 1 launches at +160ms');
-  assert.equal(waveData.items[2].delayMs, 320, 'Card 2 launches at +320ms');
+  assert.equal(waveData.items.length, 3, 'bossHandSlamWave schedules all 3 cards');
+  assert.equal(waveData.items[2].delayMs, 420, 'The dealing machine gets 420ms to start up and turn');
+  assert.equal(waveData.items[1].delayMs, 690, 'The cards leave it 270ms apart, the one he takes first comes last');
+  assert.equal(waveData.items[0].delayMs, 960, 'All three lie there before he reaches for the first');
   assert.equal(
-    waveData.items[0].useLeftHand !== waveData.items[1].useLeftHand &&
-      waveData.items[1].useLeftHand !== waveData.items[2].useLeftHand,
-    true,
-    'Wave alternates left/right Boss hands for fluid two-handed dealing',
+    waveData.items.map((item) => item.openMs).join(),
+    offsets.join(),
+    'His hand and the staggered impacts agree on when each card is open',
+  );
+  assertOk(
+    waveData.items.every((item) => item.useLeftHand === item.slotIndex <= 1),
+    'Each hand covers the slots on its own side of the clock',
   );
 
   // Verify incremental staggered presentedState updates as each card lands
@@ -1374,7 +1391,7 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
     assert.equal(
       sim.enemyMinions.length,
       i + 1,
-      `Enemy card #${i + 1} appears on desk immediately as its staggered slam lands`,
+      `Enemy card #${i + 1} appears on desk immediately as he drops it into its place`,
     );
     assert.equal(sim.enemyMinions[i].cardId, dropEvs[i].cardId);
   }
@@ -1582,15 +1599,15 @@ console.log('[PASS] Catalog size = 44 stratified cards (27 player + 14 enemy + 3
     'Installing 5-slot regime/project triggers player_ongoing activation',
   );
 
-  const blindajeCard = afterCb.hand.find((c) => c.cardId === 'ar2_imf_blindaje')!;
-  const afterBlindaje = gameReducer(afterCb, {
+  const { state: withBlindaje, uid: blindajeUid } = addCardToHand(afterCb, 'ar2_imf_blindaje');
+  const afterBlindaje = gameReducer(withBlindaje, {
     type: 'PLAY_CARD',
-    cardUid: blindajeCard.uid,
+    cardUid: blindajeUid,
     targets: { shieldTargetId: poolInst.instanceId },
   });
   const stagedBlindaje = afterBlindaje.stagedPolicyCards[0];
   const blindajePlan = compileChoreographyBeats(
-    afterCb,
+    withBlindaje,
     afterBlindaje,
     afterBlindaje.lastEvents,
     [0, 1, 5],

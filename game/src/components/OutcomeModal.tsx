@@ -1,17 +1,10 @@
-import React from 'react';
-import {
-  Trophy,
-  AlertOctagon,
-  RotateCcw,
-  ArrowRight,
-  GitFork,
-  Home,
-  Landmark,
-  Flame,
-} from 'lucide-react';
+import React, { useEffect } from 'react';
 import type { GameState, LanguageMode } from '../engine/types';
+import { audioDirector } from '../audio/AudioDirector';
 import { getScenarioOutcome, getCountryScenario } from '../data/scenarios';
-import { getStageConfig } from '../engine/argentinaCampaign';
+import { getStageConfig, getSubturnBriefing } from '../engine/argentinaCampaign';
+import { Held, place, Print, PushButton } from './Held';
+import { cutToFit, sentences, sizeFor } from './typesetting';
 
 export interface OutcomeModalProps {
   open: boolean;
@@ -24,280 +17,227 @@ export interface OutcomeModalProps {
   onReturnCountrySelect?: () => void;
 }
 
-/**
- * V3.3 EKON Dignified Outcome Verdict Modal (ZERO glassmorphism, zero cryptic jargon)
- */
-export const OutcomeModal: React.FC<OutcomeModalProps> = ({
-  open,
-  state,
-  lang,
-  onReplayStage,
-  onProceedStage2,
-  onTryRouteB,
-  onReturnHome,
-  onReturnCountrySelect,
-}) => {
-  if (!open || state.outcome === 'ongoing') return null;
+/** What the paper prints on its front page: a painting from the cards, and the line under it */
+const PHOTOS = {
+  signed: ['currency_board_1991', '稳定方案今日正式签署。', 'The stabilization plan is signed today.'],
+  calm: ['austral_plan', '银行照常营业，柜台前秩序井然。', 'Banks opened as usual, with orderly queues at the counters.'],
+  talks: ['imf_bailout', '谈判持续到深夜，各方勉强达成一致。', 'Talks ran deep into the night before the parties settled.'],
+  gates: ['sovereign_default', '政府大楼铁门上锁，官员未作答复。', 'Gates chained at the ministry. Officials gave no answer.'],
+  shelves: ['enemy_hyperinflation', '货架已空，标价牌一天要换几回。', 'Empty shelves: price tags were changed several times a day.'],
+  counter: ['enemy_bank_run', '储户挤在柜台前，要求兑付现钞。', 'Depositors crowd the counter and demand their cash.'],
+  shutters: ['corralito_2001', '店铺拉下卷帘，人们在雨中等候消息。', 'Shutters down: a crowd waits for news in the rain.'],
+} as const;
 
-  const isEn = lang === 'en';
-  const isClean = state.outcome === 'clean_victory';
-  const isShattered =
-    isClean && (state.victoryReason === 'CRISIS_SHATTERED' || state.boss.power <= 0);
-  const isPyrrhic = state.outcome === 'pyrrhic_victory';
-  const isDefeat = state.outcome === 'defeat';
-  const isCrisisUncontrolled = isDefeat && state.defeatReason === 'CRISIS_UNCONTROLLED';
+/** The stamp comes down once the paper lies still: it starts on its way 130 ms before */
+const STAMP_MS = 750;
 
-  const country = getCountryScenario(state.country)!;
-  const histEndInf = getStageConfig(state.stage, state.country).historicalInflationRef[state.subturn];
-  const secondPeriod = getStageConfig(2, state.country).period;
 
-  const titleText = isShattered
-    ? isEn
-      ? 'CRISIS SHATTERED'
-      : '危机彻底击溃'
-    : isClean
-      ? isEn
-        ? 'CRISIS CONTAINED'
-        : '危机化解'
-      : isPyrrhic
-        ? isEn
-          ? 'NARROW VICTORY'
-          : '险胜通过 · 压力偏高'
-        : isCrisisUncontrolled
-          ? isEn
-            ? 'DEFEAT — CRISIS UNCONTROLLED'
-            : '推演失败 · 危机失控'
-          : isEn
-            ? `DEFEAT — ${state.defeatReason ?? 'INDICATOR'} AT ZERO`
-            : `推演失败 · ${
-                state.defeatReason === 'CT'
-                  ? '通胀控制（CT）'
-                  : state.defeatReason === 'FS'
-                    ? '金融稳定（FS）'
-                    : '实体产出（RO）'
-              }归零`;
+/** How the stage ended, on the front page of the next morning's paper */
+export const OutcomeModal: React.FC<OutcomeModalProps> = (props) => {
+  const open = props.open && props.state.outcome !== 'ongoing';
+  const { state, lang } = props;
+  const en = lang === 'en';
 
-  const stampLabel = isShattered
-    ? isEn
-      ? 'SHATTERED'
-      : '彻底击溃'
-    : isClean
-      ? isEn
-        ? 'CONTAINED'
-        : '危机化解'
-      : isPyrrhic
-        ? isEn
-          ? 'NARROW WIN'
-          : '险胜通过'
-        : isCrisisUncontrolled
-          ? isEn
-            ? 'UNCONTROLLED'
-            : '危机失控'
-          : isEn
-            ? 'INDICATOR ZERO'
-            : '指标归零';
-
-  const defaultSummary = getScenarioOutcome(state)[isEn ? 'en' : 'zh'];
+  useEffect(() => {
+    if (!open) return;
+    audioDirector.playPageFlip();
+    const timer = window.setTimeout(() => audioDirector.playStampSlam(), document.documentElement.dataset.reducedMotion === 'true' ? 0 : STAMP_MS);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#081012]/90 p-4 overflow-y-auto"
-      data-testid="outcome-modal"
-      data-outcome={state.outcome}
-      data-victory-reason={state.victoryReason ?? ''}
-      data-defeat-reason={state.defeatReason ?? ''}
+    <Held
+      open={open}
+      label={en ? 'Result of the stage' : '本阶段结局'}
+      picture="news"
+      testId="outcome-modal"
+      passes="r"
+      data={{
+        'data-outcome': state.outcome,
+        'data-victory-reason': state.victoryReason ?? '',
+        'data-defeat-reason': state.defeatReason ?? '',
+      }}
     >
-      <div className="w-full max-w-3xl max-h-[94vh] overflow-y-auto parchment-panel rounded-lg border-2 border-[#9A7D52] p-6 sm:p-7 text-[#1A1612] shadow-[0_28px_72px_rgba(0,0,0,0.92)]">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#8C7552]/45 pb-4">
-          <div className="flex items-center gap-3.5">
-            {isDefeat ? (
-              <div className="w-12 h-12 rounded-full bg-[#8E1B16] border border-[#CBB286] flex items-center justify-center shrink-0">
-                {isCrisisUncontrolled ? (
-                  <Flame className="w-7 h-7 text-[#F5EFE2]" />
-                ) : (
-                  <AlertOctagon className="w-7 h-7 text-[#F5EFE2]" />
-                )}
-              </div>
-            ) : (
-              <div className="w-12 h-12 rounded-full bg-[#0E1A18] border border-[#9A7D52] flex items-center justify-center shrink-0">
-                <Trophy
-                  className={`w-7 h-7 ${isClean ? 'text-[#C9A25B]' : 'text-[#A87A3C]'}`}
-                />
-              </div>
-            )}
+      {open && <FrontPage {...props} />}
+    </Held>
+  );
+};
 
-            <div>
-              <div className="text-xs font-times font-bold uppercase tracking-[0.2em] text-[#665947]">
-                {isEn
-                  ? `${country.name.en} · STAGE ${state.stage} RESULT`
-                  : `${country.name.zh} · 第 ${state.stage} 阶段结算`}
-              </div>
-              <h2 className="font-songti font-bold text-2xl sm:text-3xl text-[#1A1612] leading-tight mt-0.5">
-                {titleText}
-              </h2>
-            </div>
-          </div>
+const FrontPage: React.FC<OutcomeModalProps> = ({ state, lang, onReplayStage, onProceedStage2, onTryRouteB, onReturnHome, onReturnCountrySelect }) => {
+  const en = lang === 'en';
+  const say = (zh: string, english: string) => (en ? english : zh);
+  const { stats, boss, macro, subturn, stage } = state;
+  const defeat = state.outcome === 'defeat';
+  const clean = state.outcome === 'clean_victory';
+  const shattered = clean && (state.victoryReason === 'CRISIS_SHATTERED' || boss.power <= 0);
+  const uncontrolled = defeat && state.defeatReason === 'CRISIS_UNCONTROLLED';
+  const country = getCountryScenario(state.country)!;
+  const config = getStageConfig(stage, state.country);
+  const lost = {
+    CT: say('通胀控制', 'Inflation Control'),
+    FS: say('金融稳定', 'Financial Stability'),
+    RO: say('实体产出', 'Real Output'),
+  }[state.defeatReason as 'CT' | 'FS' | 'RO'];
 
-          <span className="ink-stamp px-3.5 py-1.5 text-sm sm:text-base rounded-sm shrink-0">
-            {stampLabel}
-          </span>
-        </div>
+  const headline = shattered
+    ? say('危机彻底击溃', 'Crisis Shattered')
+    : clean
+      ? say('危机化解', 'Crisis Contained')
+      : !defeat
+        ? say('险胜过关', 'Narrow Escape')
+        : uncontrolled
+          ? say('危机全面失控', 'Out of Control')
+          : say(`${lost ?? '关键指标'}归零`, `${lost ?? 'Indicator'} Lost`);
+  const deck = shattered
+    ? say(`第 ${subturn} 回合危机压力清零，本阶段提前结束`, `Crisis Pressure hits zero on turn ${subturn} and the stage ends early`)
+    : clean
+      ? say(`危机压力降至 ${boss.power}，低于化解线 ${boss.targetP}`, `Crisis Pressure down to ${boss.power}, within the containment line of ${boss.targetP}`)
+      : !defeat
+        ? say(`三项指标守住，但危机压力仍有 ${boss.power}`, `All three indicators hold, yet Crisis Pressure stands at ${boss.power}`)
+        : uncontrolled
+          ? say('三项指标虽在，危机压力已越过失控红线', 'The indicators held, but Crisis Pressure is past the collapse line')
+          : say(`第 ${subturn} 回合推演中止`, `The simulation stops on turn ${subturn}`);
+  const [art, captionZh, captionEn] =
+    PHOTOS[
+      shattered ? 'signed' : clean ? 'calm' : !defeat ? 'talks' : uncontrolled ? 'gates' : state.defeatReason === 'CT' ? 'shelves' : state.defeatReason === 'FS' ? 'counter' : 'shutters'
+    ];
 
-        {isShattered && (
-          <div
-            className="mt-4 px-4 py-3 rounded bg-[#102B22] border-2 border-[#C8A45E] text-[#F7F1E2] font-songti font-bold text-base sm:text-lg flex flex-wrap items-center justify-between gap-2 shadow-md"
-            data-testid="crisis-shattered-banner"
-          >
-            <span>
-              {isEn
-                ? `Crisis Pressure shattered to 0 on Turn ${state.subturn}/3 — decisive early containment achieved!`
-                : `第 ${state.subturn}/3 回合危机压力清零（P = 0），提前彻底终结本阶段危机！`}
-            </span>
-            <span className="px-2.5 py-0.5 rounded bg-[#1D4638] border border-[#DFC17E]/75 font-num text-sm text-[#F8E7B8]">
-              P = 0
-            </span>
-          </div>
-        )}
+  const next = { testId: 'outcome-proceed-stage2-btn', label: say('进入第二阶段', 'On to Stage 2'), run: onProceedStage2 };
+  const replay = { testId: 'outcome-replay-btn', label: say('重玩本阶段', 'Replay stage'), run: onReplayStage };
+  const home = { testId: 'outcome-home-btn', label: say('返回主界面', 'Main menu'), run: onReturnHome };
+  const countries = onReturnCountrySelect && { testId: 'outcome-country-btn', label: say('换一个国家', 'Other countries'), run: onReturnCountrySelect };
+  const routeB = state.country === 'argentina' && stage === 2 && state.routeBranch !== 'B' && state.mode === 'historical' && {
+    testId: 'outcome-route-b-btn',
+    label: say('改走路线 B', 'Try Route B'),
+    run: onTryRouteB,
+  };
+  // One way on is the button, the others are words
+  const main = defeat ? replay : stage === 1 ? next : routeB || countries || home;
+  const others = [home, countries, replay, routeB].filter((a) => !!a && a !== main) as (typeof home)[];
 
-        {isCrisisUncontrolled && (
-          <div
-            className="mt-4 px-4 py-3 rounded bg-[#8E1B16] border border-[#C98E84] text-[#F7F2E7] font-songti font-bold text-base sm:text-lg flex flex-wrap items-center justify-between gap-2"
-            data-testid="crisis-uncontrolled-banner"
-          >
-            <span>
-              {isEn
-                ? `At the end of Turn 3, Crisis Pressure (${state.boss.power}) exceeded the collapse limit (>${state.boss.maxControlP}).`
-                : `第 3 回合结束时，危机压力（${state.boss.power}）超过失控红线（>${state.boss.maxControlP}）。`}
-            </span>
-            <span className="px-2.5 py-0.5 rounded bg-black/30 font-num text-sm">
-              {state.boss.power} &gt; {state.boss.maxControlP}
-            </span>
-          </div>
-        )}
+  const wide = (102.8 - config.subturns.length * 1.6) / config.subturns.length;
+  const told = config.subturns.map((script) => {
+    const report = getSubturnBriefing(stage, script.subturn, 'historical', state.routeBranch, state.country);
+    return {
+      when: script.yearLabel,
+      headline: (en ? report.headlineEn.split(' · ').pop() : report.headlineZh) ?? '',
+      record: script.record[en ? 'en' : 'zh'],
+      text: en ? report.bodyEn : report.bodyZh,
+    };
+  });
+  // One size for all years, and as much of each report as then fits. English headings and figures may take two lines.
+  const column = { wide: wide - 1.7, high: en ? 10.8 : 13.9, lead: en ? 1.3 : 1.38 };
+  const heading = sizeFor(told.map((year) => year.headline), { wide: wide - 1.7, high: en ? 4.6 : 3.3, lead: 1.1 }, en ? 2.4 : 2.9, 1.5);
+  const figure = sizeFor(told.map((year) => year.record), { wide: wide - 1.7, high: en ? 4.4 : 2.6, lead: 1.2 }, 2.1, 1.4);
+  const chronicle = sizeFor(told.map((year) => sentences(year.text)[0].trim()), column, en ? 2.1 : 2.2, 1.6);
+  const years = told.map((year) => ({ ...year, text: cutToFit(year.text, chronicle, column) }));
+  const story = getScenarioOutcome(state)[en ? 'en' : 'zh'];
+  const storySize = sizeFor([`${say('　　', 'MM')}${story}`], { wide: 28.4, high: 24.6, lead: en ? 1.36 : 1.5 }, 3.5, 1.9);
+  const figures = [
+    ...(['CT', 'FS', 'RO'] as const).map((key) => ({
+      key,
+      name: { CT: say('通胀控制', 'Inflation Control'), FS: say('金融稳定', 'Financial Stability'), RO: say('实体产出', 'Real Output') }[key],
+      note: '',
+      value: String(stats[key]),
+      red: stats[key] <= 0,
+    })),
+    {
+      key: 'P',
+      name: say('危机压力', 'Crisis Pressure'),
+      note: say(`化解线 ${boss.targetP}，失控线 ${boss.maxControlP}`, `goal ${boss.targetP}, limit ${boss.maxControlP}`),
+      value: String(boss.power),
+      red: boss.power > boss.maxControlP,
+    },
+    {
+      key: 'π',
+      name: say('年通胀率', 'Yearly inflation'),
+      note: '',
+      value: `${macro.inflationPct.toFixed(0)}%`,
+      red: false,
+    },
+  ];
 
-        <p className="mt-4 text-base sm:text-lg font-songti text-[#2B231B] leading-relaxed">
-          {defaultSummary}
+  return (
+    <>
+      <Print on="front" className="news">
+        <header className="held-place news-head" style={place(-54.5, -41.4, 109, 9.4)}>
+          <p className="news-ear">
+            <b>{say('号外', 'Extra')}</b>
+          </p>
+          <strong>{say('中央银行公报', 'Central Bank Gazette')}</strong>
+          <p className="news-ear">
+            {country.name[en ? 'en' : 'zh']}
+            <br />
+            {config.period}
+          </p>
+        </header>
+        <p className="held-place news-date" style={place(-54.5, -31.2, 109, 3.9)}>
+          <span>{say(`第 ${stage} 阶段 · 第 ${subturn} 回合`, `Stage ${stage} · Turn ${subturn}`)}</span>
+          <span>{say(`推演年份 ${state.turnYearLabel}`, `Simulated years ${state.turnYearLabel}`)}</span>
+          <span>{state.mode === 'historical' ? say('史实模拟', 'Historical simulation') : say('随机模拟', 'Random simulation')}</span>
         </p>
-
-        <div className="mt-5 grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center">
-          <div className="bg-[#F8F3E8] border border-[#C7BBA4] rounded p-3">
-            <div className="text-xs font-songti font-bold text-[#544A3E]">
-              {isEn ? 'Inflation (CT)' : '通胀控制（CT）'}
-            </div>
-            <div
-              className={`text-2xl font-num font-bold mt-0.5 ${
-                state.stats.CT <= 0 ? 'text-[#8E1B16]' : 'text-[#1A1612]'
-              }`}
-            >
-              {state.stats.CT}
-            </div>
+        <h2 className="held-place news-headline" style={{ ...place(-54.5, -26.9, 109, 11.8), fontSize: `calc(var(--u) * ${Math.min(en ? 9.4 : 10.8, (en ? 178 : 76) / headline.length)})` }}>
+          {headline}
+        </h2>
+        <p
+          className="held-place news-deck"
+          style={place(-54.5, -15, 109, 4.9)}
+          data-testid={shattered ? 'crisis-shattered-banner' : uncontrolled ? 'crisis-uncontrolled-banner' : undefined}
+        >
+          {deck}
+        </p>
+        <figure className="held-place news-photo" style={place(-54.5, -8.7, 46, 25)}>
+          <div className="halftone">
+            <i style={{ backgroundImage: `url(./assets/art/art_${art}.webp)` }} />
           </div>
-          <div className="bg-[#F8F3E8] border border-[#C7BBA4] rounded p-3">
-            <div className="text-xs font-songti font-bold text-[#544A3E]">
-              {isEn ? 'Stability (FS)' : '金融稳定（FS）'}
-            </div>
-            <div
-              className={`text-2xl font-num font-bold mt-0.5 ${
-                state.stats.FS <= 0 ? 'text-[#8E1B16]' : 'text-[#1A1612]'
-              }`}
-            >
-              {state.stats.FS}
-            </div>
-          </div>
-          <div className="bg-[#F8F3E8] border border-[#C7BBA4] rounded p-3">
-            <div className="text-xs font-songti font-bold text-[#544A3E]">
-              {isEn ? 'Output (RO)' : '实体产出（RO）'}
-            </div>
-            <div
-              className={`text-2xl font-num font-bold mt-0.5 ${
-                state.stats.RO <= 0 ? 'text-[#8E1B16]' : 'text-[#1A1612]'
-              }`}
-            >
-              {state.stats.RO}
-            </div>
-          </div>
-          <div className="bg-[#F8F3E8] border border-[#C7BBA4] rounded p-3">
-            <div className="text-xs font-songti font-bold text-[#8E1B16]">
-              {isEn ? 'Crisis Pressure' : '危机压力'}
-            </div>
-            <div className="text-2xl font-num font-bold text-[#8E1B16] mt-0.5">
-              {state.boss.power}
-            </div>
-            <div className="text-xs font-num text-[#544A3E]">
-              ≤{state.boss.targetP} / &gt;{state.boss.maxControlP}
-            </div>
-          </div>
-          <div className="col-span-2 sm:col-span-1 bg-[#F8F3E8] border border-[#C7BBA4] rounded p-3">
-            <div className="text-xs font-songti font-bold text-[#544A3E]">
-              {isEn ? 'Model π' : '模拟通胀率 π'}
-            </div>
-            <div className="text-xl font-num font-bold text-[#1A1612] mt-0.5">
-              {state.macro.inflationPct.toFixed(0)}%
-            </div>
-            <div className="text-xs font-num text-[#8E1B16]">
-              {isEn ? `Baseline ${histEndInf}%` : `基准 ${histEndInf}%`}
-            </div>
-          </div>
+          <figcaption>{say(captionZh, captionEn)}</figcaption>
+        </figure>
+        <i className="news-line" style={place(-6.9, -8.7, 0, 25)} />
+        <div className="held-place news-story" style={{ ...place(-5.4, -9.5, 28.8, 25.8), fontSize: `calc(var(--u) * ${storySize})` }}>
+          <p>{story}</p>
         </div>
-
-        <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
-          <button
-            type="button"
-            onClick={onReturnHome}
-            data-testid="outcome-home-btn"
-            className="px-4 py-2.5 rounded border border-[#6E604C] bg-[#F8F3E8] hover:bg-[#E7DFCE] text-base font-songti font-bold flex items-center gap-2 cursor-pointer"
-          >
-            <Home className="w-4 h-4" />
-            <span>{isEn ? 'Main Menu' : '返回主界面'}</span>
-          </button>
-
-          {onReturnCountrySelect && (
-            <button
-              type="button"
-              onClick={onReturnCountrySelect}
-              data-testid="outcome-country-btn"
-              className="px-4 py-2.5 rounded border border-[#8C7552] bg-[#ECE3D1] hover:bg-[#DFD2B8] text-base font-songti font-bold flex items-center gap-2 cursor-pointer"
-            >
-              <Landmark className="w-4 h-4" />
-              <span>{isEn ? 'Country Dossiers' : '切换国家档案'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onReplayStage}
-            data-testid="outcome-replay-btn"
-            className="px-4 py-2.5 rounded border border-[#8C7552] bg-[#E3D5BA] hover:bg-[#D5C39F] text-base font-songti font-bold flex items-center gap-2 cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>{isEn ? 'Replay Stage' : '重玩本阶段'}</span>
-          </button>
-
-          {state.country === 'argentina' && state.stage === 2 && state.routeBranch !== 'B' && state.mode === 'historical' && (
-            <button
-              type="button"
-              onClick={onTryRouteB}
-              data-testid="outcome-route-b-btn"
-              className="px-5 py-2.5 rounded bg-[#184E3A] hover:bg-[#1F634A] text-[#F5EFE2] text-base font-songti font-bold flex items-center gap-2 shadow cursor-pointer"
-            >
-              <GitFork className="w-4 h-4" />
-              <span>{isEn ? 'Try Route B (Chile & Sweden)' : '尝试替代路线 B（智利+瑞典）'}</span>
-            </button>
-          )}
-
-          {state.stage === 1 && !isDefeat && (
-            <button
-              type="button"
-              onClick={onProceedStage2}
-              data-testid="outcome-proceed-stage2-btn"
-              className="px-5 py-2.5 rounded bg-[#8E1B16] hover:bg-[#A8201A] text-[#F7F2E7] border border-[#C98E84]/60 text-base font-songti font-bold flex items-center gap-2 shadow-lg cursor-pointer"
-            >
-              <span>{isEn ? `Proceed to Stage 2 (${secondPeriod})` : `进入第二阶段（${secondPeriod}）`}</span>
-              <ArrowRight className="w-5 h-5" />
-            </button>
-          )}
+        <div className="held-place news-table" style={place(25.2, -8.7, 29.3, 25)}>
+          <h3>{say('本阶段收盘', 'Closing figures')}</h3>
+          <table>
+            <tbody>
+              {figures.map(({ key, name, note, value, red }) => (
+                <tr key={key} data-red={red || undefined}>
+                  <th scope="row">
+                    <b>{key}</b> {name}
+                    {note && <small>{note}</small>}
+                  </th>
+                  <td>{value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      </div>
-    </div>
+        <i className="news-line" data-across style={place(-54.5, 17.8, 109, 0)} />
+        <div className="held-place news-years" style={{ ...place(-54.5, 19, 109, 23.4), gridTemplateColumns: `auto repeat(${years.length}, minmax(0, 1fr))` }}>
+          <h3>{say('史实纪要', 'As it was')}</h3>
+          {years.map(({ when, headline: line, record, text }) => (
+            <section key={when}>
+              <small>{when}</small>
+              <h4 style={{ fontSize: `calc(var(--u) * ${heading})` }}>{line}</h4>
+              <p style={{ fontSize: `calc(var(--u) * ${chronicle})` }}>{text}</p>
+              <strong style={{ fontSize: `calc(var(--u) * ${figure})` }}>{record}</strong>
+            </section>
+          ))}
+        </div>
+      </Print>
+      <Print on="front" box={en ? [31.2, -20, 22, 10] : [29.5, -25.8, 25, 10.8]} ink="stamp" className="stamp" lean={-8} data-bad={defeat || undefined}>
+        <span>{defeat ? say('未通过', 'Failed') : say('通过', 'Passed')}</span>
+      </Print>
+      <Print on="table" ink="chalk" box={[-52, 41.6, 84, 10]}>
+        {others.map((a) => (
+          <button key={a.testId} type="button" className="chalk-word" data-testid={a.testId} onClick={a.run}>
+            {a.label}
+          </button>
+        ))}
+      </Print>
+      <PushButton first onPush={main.run} testId={main.testId}>
+        {main.label}
+      </PushButton>
+    </>
   );
 };

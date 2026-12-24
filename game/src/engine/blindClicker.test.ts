@@ -441,14 +441,14 @@ for (const b of Object.values(SUBTURN_BRIEFINGS)) {
   assertOk(b.durationSec >= 6 && b.durationSec <= 15, `Briefing ${b.key} duration clamped [6,15]`);
 }
 for (const stage of [1, 2] as const) {
-  for (const subturn of [1, 2, 3] as const) {
+  for (const { subturn } of ARGENTINA_STAGES[stage].subturns) {
     for (const mode of ['historical', 'random', 'tutorial'] as const) {
       const b = getSubturnBriefing(stage, subturn, mode);
       assertOk(b.headlineZh.length <= 7 && b.durationSec >= 6 && b.durationSec <= 15 && b.bodyZh.length > 35, `Invalid SubturnBriefing S${stage}.${subturn}`);
     }
   }
 }
-assertOk(Boolean(SUBTURN_BRIEFINGS.s2_t3_b), 'Stage 2 Route B briefing present');
+assertOk(Boolean(SUBTURN_BRIEFINGS.s2_t4_b), 'Stage 2 Route B briefing present');
 
 const trainingStepsCount =
   TRAINING_GUIDE[1].length + TRAINING_GUIDE[2].length + TRAINING_GUIDE[3].length;

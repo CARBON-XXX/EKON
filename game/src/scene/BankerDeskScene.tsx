@@ -1,8 +1,8 @@
 import { audioDirector } from '../audio/AudioDirector';
 import { EnemyExit3D } from './EnemyExit3D';
-import { CurseExit3D, CurseCaption } from './CurseExit3D';
+import { CurseCaption, CurseEntry3D, CurseExit3D } from './CurseExit3D';
 import type { PracticeView } from '../data/practiceDesk';
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { warmOpeningCards } from './CardTextureCache';
 import * as THREE from 'three';
@@ -22,11 +22,20 @@ import type {
   StatKey,
 } from '../engine/types';
 import { CARD_CATALOG } from '../engine/cards';
+import { turnsInStage } from '../engine/reducer';
 import { CameraRig } from './CameraRig';
+import type { Arrival } from './houseLights';
+import { BackRoom } from './BackRoom';
+import { FilmGrade } from './fx/FilmGrade';
 import { DeskEnvironment } from './DeskEnvironment';
 import { BlackMistBoss } from './BlackMistBoss';
+import { CardDealer3D } from './CardDealer3D';
 import { CrisisFlipBar3D } from './CrisisFlipBar3D';
-import { EnemyHqUpcomingCards3D } from './EnemyHqUpcomingCards3D';
+import { NextWaveCards3D } from './NextWaveCards3D';
+import { SettleConsole3D } from './SettleConsole3D';
+import type { TelegramText } from '../components/telegramFace';
+import { Telegram3D } from './Telegram3D';
+import { HeldCard3D } from './HeldCard3D';
 import { VitalPedestals } from './VitalPedestals';
 import { BattlefieldSlots } from './BattlefieldSlots';
 import { HandArc3D } from './HandArc3D';
@@ -38,8 +47,11 @@ import {
   type DustBurstTrigger,
   type PaperShatterTrigger,
 } from './CardPlayFX3D';
+import { ParticleLayer } from './fx/ParticleSystem3D';
+import { Understudies } from './Understudies';
 import { WebGLFallback } from '../components/WebGLFallback';
 import { TutorialSpotlight3D } from './TutorialSpotlight3D';
+import { WhenDelivered } from './tablePictures';
 import type {
   CameraPresetId,
   ManualCameraView,
@@ -63,6 +75,27 @@ export interface SceneEffectsState {
   paperShatter: PaperShatterTrigger | null;
 }
 
+/**
+ * Sweeping the pointer across the hand changes `hoveredCardUid` many times a second. Only the hand and the gauges care;
+ * everything else sits behind memo so a hover never re-renders the dealer, the clock or the board.
+ */
+const Still = {
+  BackRoom: React.memo(BackRoom),
+  DeskEnvironment: React.memo(DeskEnvironment),
+  BlackMistBoss: React.memo(BlackMistBoss),
+  CardDealer3D: React.memo(CardDealer3D),
+  CrisisFlipBar3D: React.memo(CrisisFlipBar3D),
+  VitalPedestals: React.memo(VitalPedestals),
+  BattlefieldSlots: React.memo(BattlefieldSlots),
+  CardPlayFX3D: React.memo(CardPlayFX3D),
+  EnactedStamp3D: React.memo(EnactedStamp3D),
+  SettleConsole3D: React.memo(SettleConsole3D),
+  Telegram3D: React.memo(Telegram3D),
+};
+const NO_COST: NonNullable<PlayValidation['costPreview']> = {};
+const NONE: never[] = [];
+const NOOP = () => {};
+
 export interface BankerDeskSceneProps {
   practice?: PracticeView;
   state: GameState;
@@ -72,7 +105,14 @@ export interface BankerDeskSceneProps {
   silentInit?: boolean;
   /** Monotonic nonce bumped on explicit stage init/reset so dials snap cleanly */
   initNonce?: number;
+  /** True while something covers the desk: the machine deals the new hand when it is gone */
+  dealHold?: boolean;
+  /** The way in from the opening film: a dark room, then the lamp */
+  arrival?: Arrival;
   onReady?: () => void;
+  /** Asks to be told once the table has really been drawn from now on; a new id asks again */
+  watch?: TableWatch | null;
+  onDrawn?: (id: string) => void;
   /** True when right AP clipboard is slid open */
   clipboardOpen?: boolean;
   /** Manual Inscryption-style 4-view camera ('overview' | 'tabletop' | 'statues' | 'enemy_hq') */
@@ -131,6 +171,21 @@ export interface BankerDeskSceneProps {
   onTargetShield: (instanceId: string) => void;
   onInspectBoardCard: (cardId: CardId | null, instanceId?: string | null) => void;
   onStampImpact?: () => void;
+  /** Settling now would lose the game */
+  lethal?: boolean;
+  /** The switch has been thrown and that turn is not over yet */
+  settling?: boolean;
+  /** Throwing the switch on the table ends the turn */
+  onEndTurn?: () => void;
+  telegram?: TelegramText | null;
+  /** Bent over the telegram, to read it */
+  leaning?: boolean;
+  onPickTelegram?: () => void;
+  /** Card of the table under the pointer; a copy of it is held up to be read */
+  boardCard?: { cardId: CardId; instanceId: string | null } | null;
+  onOpenCharts?: () => void;
+  /** Tells whether the table had to be replaced by the flat one */
+  onFlat?: (flat: boolean) => void;
 }
 
 function detectWebGLAvailable(): boolean {
@@ -198,6 +253,36 @@ const WebGLContextGuard: React.FC<{
  * - `!paused && (fpsCap === 60 || fpsCap === 30)`: drives `frameloop="demand"` via a single
  *   accumulator `requestAnimationFrame` calling `invalidate()` at exact `1000 / fpsCap` intervals.
  */
+/** Rendering resolution relative to the quality preset; the scene steps down when the machine cannot hold the frame rate. */
+const RESOLUTION_STEPS = [1, 0.84, 0.7] as const;
+const GUARD_WINDOW_SEC = 2.5;
+
+/** Reports a machine that stays under 80% of the target frame rate for two windows in a row. */
+const ResolutionGuard: React.FC<{ fpsCap: FpsCap; onSlow: () => void }> = ({ fpsCap, onSlow }) => {
+  const seen = useRef({ warmup: 4, time: 0, frames: 0, slow: 0 });
+  useFrame((_, delta) => {
+    const s = seen.current;
+    // Loading hitches and tab switches say nothing about the steady rate
+    if (delta > 0.25) return;
+    if (s.warmup > 0) {
+      s.warmup -= delta;
+      return;
+    }
+    s.time += delta;
+    s.frames += 1;
+    if (s.time < GUARD_WINDOW_SEC) return;
+    s.slow = s.frames / s.time < (fpsCap === 30 ? 30 : 60) * 0.8 ? s.slow + 1 : 0;
+    s.time = 0;
+    s.frames = 0;
+    if (s.slow >= 2) {
+      s.slow = 0;
+      s.warmup = 1.5;
+      onSlow();
+    }
+  });
+  return null;
+};
+
 const FrameLoopController: React.FC<{
   fpsCap: FpsCap;
   quality: GraphicsQuality;
@@ -294,14 +379,112 @@ const FrameLoopController: React.FC<{
 // Mounted inside Suspense. useFrame runs before drawing, so report on the following tick.
 const SceneReadyProbe = ({ onReady }: { onReady: () => void }) => {
   const frame = useRef(0);
-  useFrame(() => {
-    if (frame.current < 2 && ++frame.current === 2) onReady();
+  useFrame(({ scene }) => {
+    if (!scene.userData.compiling && frame.current < 2 && ++frame.current === 2) onReady();
   });
   return null;
 };
 
-const FallbackReady = ({ onReady }: { onReady: () => void }) => {
+export interface TableWatch {
+  id: string;
+  /** Get everything ready, also what is still hidden, and wait until the pictures come evenly */
+  thorough: boolean;
+}
+
+const EVEN_PICTURES = 6;
+const EVEN_MS = 45;
+const THOROUGH_LIMIT_MS = 3000;
+
+/**
+ * One picture with everything in it that is usually hidden. The graphics chip prepares each kind of thing when it first
+ * draws it, and otherwise that would hold up the game at the moment it appears. Only behind something opaque.
+ */
+function rehearse(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+  const undo: (() => void)[] = [];
+  const set = <T extends object, K extends keyof T>(target: T, key: K, value: T[K]) => {
+    const before = target[key];
+    if (before === value) return;
+    target[key] = value;
+    undo.push(() => {
+      target[key] = before;
+    });
+  };
+  const lit = new Set<THREE.Object3D>();
+  scene.traverseVisible((o) => {
+    if ((o as THREE.Light).isLight) lit.add(o);
+  });
+  scene.traverse((o) => {
+    // One lamp more or less would mean other shaders for everything
+    if ((o as THREE.Light).isLight) set(o, 'visible', lit.has(o));
+    else set(o, 'visible', true);
+    set(o, 'frustumCulled', false);
+    const mesh = o as THREE.InstancedMesh;
+    if (mesh.isInstancedMesh && mesh.count === 0) set(mesh, 'count', 1);
+    if (mesh.geometry?.drawRange.count === 0) set(mesh.geometry.drawRange, 'count', 3);
+    for (const m of Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []) set(m, 'visible', true);
+  });
+  gl.shadowMap.needsUpdate = true;
+  gl.render(scene, camera);
+  while (undo.length) undo.pop()!();
+  gl.shadowMap.needsUpdate = true;
+}
+
+const COMPILE_LIMIT_MS = 20000;
+
+/**
+ * All shaders at the same time, instead of one after the other while the first picture waits for them. Until they are
+ * there nothing is drawn (FilmGrade holds the picture back) and the page stays awake.
+ */
+const CompileFirst = () => {
+  const { gl, scene, camera, invalidate } = useThree();
+  const frames = useRef(0);
+  useFrame(() => {
+    // By the second frame the reflections and all lamps are in place, and the shaders depend on both
+    if (++frames.current !== 2) return;
+    let done = false;
+    const open = () => {
+      if (done) return;
+      done = true;
+      rehearse(gl, scene, camera);
+      scene.userData.compiling = false;
+      invalidate();
+    };
+    window.setTimeout(open, COMPILE_LIMIT_MS);
+    gl.compileAsync(scene, camera).then(open, open);
+  });
+  return null;
+};
+
+/** What is new on the table reaches the graphics chip with its first pictures, and those take long */
+const DrawnProbe = ({ watch, onDrawn }: { watch: TableWatch; onDrawn: (id: string) => void }) => {
+  const { gl, scene, camera } = useThree();
+  const seen = useRef({ id: '', pictures: 0, even: 0, first: 0, last: 0, told: false });
+  useFrame(() => {
+    if (scene.userData.compiling) return;
+    const now = performance.now();
+    const s = seen.current;
+    if (s.id !== watch.id) {
+      seen.current = { id: watch.id, pictures: 1, even: 0, first: now, last: now, told: false };
+      if (watch.thorough) rehearse(gl, scene, camera);
+      return;
+    }
+    s.pictures += 1;
+    s.even = now - s.last < EVEN_MS ? s.even + 1 : 0;
+    s.last = now;
+    if (s.told) return;
+    if (watch.thorough ? s.even < EVEN_PICTURES && now - s.first < THOROUGH_LIMIT_MS : s.pictures < 3) return;
+    s.told = true;
+    onDrawn(watch.id);
+  });
+  return null;
+};
+
+const FallbackReady = ({ onReady, onFlat }: { onReady: () => void; onFlat?: (flat: boolean) => void }) => {
   useEffect(onReady, [onReady]);
+  useEffect(() => {
+    onFlat?.(true);
+    return () => onFlat?.(false);
+  }, [onFlat]);
   return null;
 };
 
@@ -341,7 +524,11 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
   attractMode = false,
   silentInit = false,
   initNonce = 0,
+  dealHold = false,
+  arrival = null,
   onReady,
+  watch = null,
+  onDrawn,
   clipboardOpen = false,
   cameraMode = 'overview',
   onCameraModeChange,
@@ -375,6 +562,15 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
   onTargetShield,
   onInspectBoardCard,
   onStampImpact,
+  lethal = false,
+  settling = false,
+  onEndTurn,
+  telegram = null,
+  leaning = false,
+  onPickTelegram,
+  boardCard = null,
+  onOpenCharts,
+  onFlat,
 }) => {
   const [webglReady] = useState(detectWebGLAvailable);
   const [contextLost, setContextLost] = useState(false);
@@ -405,7 +601,17 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
     readyCallback.current?.();
   }, []);
 
-  const [lampOn, setLampOn] = useState(true);
+  // Belongs to one quality preset: picking another in the settings starts again from full resolution
+  const [resolutionStep, setResolutionStep] = useState({ quality: graphicsSettings.quality, step: 0 });
+  const lowerResolution = useCallback(() => {
+    setResolutionStep((prev) => ({
+      quality: graphicsSettings.quality,
+      step: Math.min(RESOLUTION_STEPS.length - 1, (prev.quality === graphicsSettings.quality ? prev.step : 0) + 1),
+    }));
+  }, [graphicsSettings.quality]);
+
+  const [chainOn, setLampOn] = useState(true);
+  const lampOn = chainOn && arrival !== 'dark';
   const pullChain = useCallback(() => {
     audioDirector.playFlipClick();
     setLampOn(v => !v);
@@ -422,11 +628,22 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
 
   useEffect(() => {
     if (paused || !webglReady || ready.current) return;
-    // A hung request must never leave a player behind the loading screen.
-    const timer = window.setTimeout(() => {
-      if (!ready.current) setContextLost(true);
-    }, 18000);
-    return () => window.clearTimeout(timer);
+    // A hung request must never leave a player behind the loading screen. A slow line that still delivers may take its
+    // time: every file that arrives starts the wait again.
+    let timer = 0;
+    const wait = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!ready.current) setContextLost(true);
+      }, 40000);
+    };
+    wait();
+    const arrivals = new PerformanceObserver(wait);
+    arrivals.observe({ type: 'resource' });
+    return () => {
+      window.clearTimeout(timer);
+      arrivals.disconnect();
+    };
   }, [paused, webglReady]);
 
   useEffect(() => () => {
@@ -522,7 +739,8 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (isAnimating || e.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const target = e.target as HTMLElement | null;
-      if (e.key === 'Tab' && target?.closest('button, a, [role="tab"]')) return;
+      // Shift+Tab, and Tab once something has the focus, belong to the buttons behind the picture
+      if (e.key === 'Tab' && (e.shiftKey || target?.closest('button, a, [role="tab"]'))) return;
       if (
         target &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
@@ -550,12 +768,22 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [attractMode, isAnimating, cameraMode, onCameraModeChange]);
 
+  const hqTurnStartPower = choreography?.enemyHqTurnStartPower ?? state.boss.power;
+  const pendingHqDelta =
+    attractMode || state.outcome !== 'ongoing'
+      ? 0
+      : (choreography?.pendingHqDelta ?? state.boss.power - hqTurnStartPower);
+  // P previewed at 0 during the play phase is still pending; the crisis breaks when the settlement says so
+  const crisisShattered = state.boss.power <= 0 && state.outcome !== 'ongoing';
   const previewUid = attractMode || isAnimating ? null : (hoveredCardUid ?? selectedCardUid);
   const previewVal = previewUid ? validations[previewUid] : null;
   const selectedVal = !attractMode && !isAnimating && selectedCardUid ? validations[selectedCardUid] : null;
 
-  const costPreview = previewVal?.costPreview ?? {};
-  const dangerStats = previewVal?.dangerStats ?? [];
+  const costPreview = previewVal?.costPreview ?? NO_COST;
+  const dangerStats = previewVal?.dangerStats ?? NONE;
+  const previewCard = previewVal?.playable ? state.hand.find((c) => c.uid === previewUid)?.cardId : undefined;
+  const previewKind = previewCard ? CARD_CATALOG[previewCard]?.category : undefined;
+  const withClock = !practice || practice.lesson === 3;
 
   // Merge V3.4 choreography with optional legacy effects gracefully
   const shakeTrigger = choreography?.shakeTrigger ?? null;
@@ -579,7 +807,7 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
   const curseCaption = curseExit && <CurseCaption effect={curseExit} lang={lang} practice={practice}/>;
   const fallbackUI = (
     <>
-      <FallbackReady onReady={handleSceneReady} />
+      <FallbackReady onReady={handleSceneReady} onFlat={onFlat} />
       {curseCaption}
       <WebGLFallback
         practice={practice}
@@ -607,6 +835,7 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
   );
 
   const qualityCfg = getQualityConfig(graphicsSettings.quality);
+  const resolution = RESOLUTION_STEPS[resolutionStep.quality === graphicsSettings.quality ? resolutionStep.step : 0];
   const frameloop: 'always' | 'demand' | 'never' = paused
     ? 'never'
     : graphicsSettings.fpsCap === 'unlimited'
@@ -641,7 +870,7 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
           key={qualityCfg.antialias ? 'canvas-aa-on' : 'canvas-aa-off'}
           frameloop={frameloop}
           shadows={qualityCfg.shadows}
-          dpr={qualityCfg.dpr}
+          dpr={[qualityCfg.dpr[0] * resolution, qualityCfg.dpr[1] * resolution]}
           camera={{ fov: 40, position: [0.0, 3.58, 10.05], near: 0.1, far: 78 }}
           onPointerMissed={handleCanvasPointerMissed}
           gl={{
@@ -661,14 +890,21 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
             paused={paused}
           />
 
+          <FilmGrade reducedMotion={reducedMotion} />
+          {!paused && <ResolutionGuard fpsCap={graphicsSettings.fpsCap} onSlow={lowerResolution} />}
+
           <color attach="background" args={['#040507']} />
           <fog attach="fog" args={['#040507', 20.0, 39.0]} />
 
           <CameraRig lampOn={lampOn}
+            arrival={arrival}
+            leaning={leaning}
             attractMode={attractMode}
             outcome={state.outcome}
             cameraMode={cameraMode}
             cameraOverride={cameraOverride}
+            affectedZones={choreography?.affectedZones ?? null}
+            sequencerSpeed={sequencerSpeed}
             tutorialFocusTarget={tutorialFocusTarget}
             targetingActive={Boolean(selectedCardUid) || Boolean(undoSelecting)}
             isAnimating={isAnimating}
@@ -680,34 +916,42 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
             shockDimNonce={shockDimNonce}
           />
 
-          <Suspense fallback={null}>
-            <DeskEnvironment lampOn={lampOn} onPull={attractMode || isAnimating || paused ? undefined : pullChain}
+          <WhenDelivered>
+            <Still.BackRoom
+              lampOn={lampOn}
+              dimmed={!attractMode && state.outcome === 'defeat'}
+              reducedMotion={reducedMotion}
+            />
+            <Still.DeskEnvironment lampOn={lampOn} onPull={attractMode || isAnimating || paused ? undefined : pullChain}
               hideUnitLamp={practice !== undefined && practice.lesson < 3}
+              visibleStats={practice?.visibleStats}
               country={state.country}
               lang={lang}
               refundLamp={choreography?.refundLamp}
+              leverDown={settling}
               minionPlaysLeft={state.minionPlaysLeft}
               policyPlaysLeft={state.policyPlaysLeft}
-              stagedPolicyCards={state.stagedPolicyCards ?? []}
+              stagedPolicyCards={state.stagedPolicyCards ?? NONE}
               turnPlayerStatCons={state.turnPlayerStatCons}
               turnPlayerStatGains={state.turnPlayerStatGains}
               undoSelecting={undoSelecting}
               cameraMode={cameraMode}
               canToggleCamera={!attractMode && !isAnimating && Boolean(onCameraModeChange)}
               onToggleCameraMode={toggleCameraMode}
+              onOpenCharts={attractMode || isAnimating ? undefined : onOpenCharts}
               playerHqHit={choreography?.playerHqHit ?? null}
               projectedTurnEndNetDamage={
                 attractMode || cameraOverride === 'policy_refund' ? undefined : state.enemyNextAction?.projectedTurnEndNetDamage
               }
             />
 
-            <BlackMistBoss
+            <Still.BlackMistBoss
               bossPower={state.boss.power}
               outcome={state.outcome}
               lang={lang}
-              quality={graphicsSettings.quality}
+              lampOn={lampOn}
               canTarget={Boolean(selectedVal?.canTargetBoss)}
-              shattered={state.boss.power <= 0}
+              shattered={crisisShattered}
               reducedMotion={reducedMotion}
               practice={practice}
               enemyNextAction={attractMode || practice?.resolving ? undefined : state.enemyNextAction}
@@ -716,22 +960,28 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
               curseNonce={bossCurseNonce}
               damageNonce={bossDamageNonce}
               loomNonce={choreography?.bossLoomNonce ?? 0}
+              enemyMinions={state.enemyMinions}
               handSlam={choreography?.bossHandSlam ?? null}
               handSlamWave={choreography?.bossHandSlamWave ?? null}
               curseFling={choreography?.bossCurseFling ?? null}
               onTargetBoss={onTargetBoss}
               onInspectBoardCard={attractMode ? undefined : onInspectBoardCard}
+              onInspectWave={attractMode || isAnimating || !withClock ? undefined : handleInspectEnemyHq}
             />
 
-            {(!practice || practice.lesson === 3) && (
-            <CrisisFlipBar3D
+            <Still.CardDealer3D reducedMotion={reducedMotion} />
+
+            {withClock && (
+            <Still.CrisisFlipBar3D
+              lang={lang}
               bossPower={state.boss.power}
               targetP={state.boss.targetP}
               maxControlP={state.boss.maxControlP}
               stage={state.stage}
               subturn={state.subturn}
+              turns={turnsInStage(state)}
               canTargetBoss={Boolean(selectedVal?.canTargetBoss)}
-              shattered={state.boss.power <= 0}
+              shattered={crisisShattered}
               reducedMotion={reducedMotion}
               sequencerSpeed={sequencerSpeed}
               damageNonce={bossDamageNonce}
@@ -742,35 +992,25 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
               isEnemyHqView={cameraMode === 'enemy_hq'}
               onInspectEnemyHq={attractMode || isAnimating ? undefined : handleInspectEnemyHq}
               deferMidTurnFlap={!attractMode}
-              turnStartBossPower={choreography?.enemyHqTurnStartPower ?? state.boss.power}
+              turnStartBossPower={hqTurnStartPower}
+              pendingDelta={pendingHqDelta}
+              hologramDrop={choreography?.enemyHqHologramDrop ?? null}
               onTargetBoss={onTargetBoss}
               onHoverTarget={handleHoverTarget}
             />
             )}
 
-            {/* Upcoming Enemy Cards Archival Showcase floating cleanly above the Enemy HQ during manual close-up */}
-            {cameraMode === 'enemy_hq' &&
-              !attractMode &&
-              !cameraOverride &&
-              !tutorialFocusTarget &&
-              (!practice || practice.lesson === 3) && (
-                <EnemyHqUpcomingCards3D
-                  nextWave={
-                    practice
-                      ? []
-                      : state.nextEnemyWavePreview && state.nextEnemyWavePreview.length > 0
-                        ? state.nextEnemyWavePreview
-                        : (state.enemyNextAction?.nextEnemyWave ?? [])
-                  }
-                  enemyNextAction={practice?.resolving ? undefined : state.enemyNextAction}
-                  subturn={state.subturn}
-                  shattered={state.boss.power <= 0}
-                  lang={lang}
-                  practice={practice}
-                  reducedMotion={reducedMotion}
-                  onInspectBoardCard={onInspectBoardCard}
-                />
-              )}
+            {cameraMode === 'enemy_hq' && !attractMode && !cameraOverride && !tutorialFocusTarget && withClock && !practice && (
+              <NextWaveCards3D
+                cards={
+                  state.nextEnemyWavePreview && state.nextEnemyWavePreview.length > 0
+                    ? state.nextEnemyWavePreview
+                    : (state.enemyNextAction?.nextEnemyWave ?? NONE)
+                }
+                lang={lang}
+                reducedMotion={reducedMotion}
+              />
+            )}
 
             {/* Invisible desk-level blank-area click catcher strictly in close-up views (statues/Enemy HQ/cards sit above & stopPropagation) */}
             {(cameraMode === 'statues' || cameraMode === 'enemy_hq') &&
@@ -792,7 +1032,7 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
               </mesh>
             )}
 
-            <VitalPedestals
+            <Still.VitalPedestals
               visibleStats={practice?.visibleStats}
               stats={state.stats}
               costPreview={costPreview}
@@ -811,23 +1051,23 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
               onClickStatue={attractMode ? undefined : handleStatueClick}
             />
 
-            <BattlefieldSlots
+            <Still.BattlefieldSlots
               practice={practice}
               enemyMinions={state.enemyMinions}
               playerMinions={state.playerMinions}
               playerOngoing={state.playerOngoing}
               enemyOngoing={state.enemyOngoing}
-              stagedPolicyCards={state.stagedPolicyCards ?? []}
+              stagedPolicyCards={state.stagedPolicyCards ?? NONE}
               undoSelecting={undoSelecting}
               statuesView={cameraMode === 'statues' || cameraMode === 'enemy_hq'}
               lang={lang}
-              validEnemyTargetIds={selectedVal?.validEnemyTargetIds ?? []}
-              validShieldTargetIds={selectedVal?.validShieldTargetIds ?? []}
+              validEnemyTargetIds={selectedVal?.validEnemyTargetIds ?? NONE}
+              validShieldTargetIds={selectedVal?.validShieldTargetIds ?? NONE}
               minionLunge={choreography?.minionLunge ?? null}
               minionHit={choreography?.minionHit ?? null}
               minionIncapacitate={choreography?.minionIncapacitate ?? null}
               ongoingPulse={choreography?.ongoingPulse ?? null}
-              cardActivations={choreography?.cardActivations ?? []}
+              cardActivations={choreography?.cardActivations ?? NONE}
               stagedPolicyVanish={choreography?.stagedPolicyVanish ?? null}
               reducedMotion={reducedMotion}
               sceneResetKey={sceneResetKey}
@@ -838,13 +1078,22 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
               onTargetShield={onTargetShield}
               onSelectUndoPolicy={onSelectUndoPolicy}
               onHoverTarget={handleHoverTarget}
-              onInspectBoardCard={attractMode ? () => {} : onInspectBoardCard}
+              onInspectBoardCard={attractMode ? NOOP : onInspectBoardCard}
             />
 
             {!attractMode && (
               <HandArc3D
                 practice={practice}
                 hand={state.hand}
+                handKey={`${state.country}-${state.mode}-${state.stage}-${state.subturn}-${practice?.lesson ?? 0}-${initNonce}`}
+                // A lesson deals when it comes to the hand, not while it explains something else
+                dealHold={
+                  dealHold ||
+                  silentInit ||
+                  !sceneReadyState ||
+                  (tutorialFocusTarget !== null && tutorialFocusTarget !== 'hand_hq')
+                }
+                speed={sequencerSpeed}
                 lang={lang}
                 cameraMode={cameraMode}
                 clipboardOpen={clipboardOpen}
@@ -865,6 +1114,50 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
             )}
 
             {!attractMode && (
+              <Still.SettleConsole3D
+                lang={lang}
+                armed={
+                  Boolean(onEndTurn) &&
+                  state.phase === 'PLAYER_ACTION' &&
+                  state.outcome === 'ongoing' &&
+                  !isAnimating &&
+                  !dealHold &&
+                  !practice?.guiding &&
+                  !selectedCardUid &&
+                  !undoSelecting
+                }
+                settling={settling}
+                lethal={lethal}
+                unitsLeft={state.minionPlaysLeft}
+                policiesLeft={state.policyPlaysLeft}
+                withUnit={!practice || practice.lesson === 3}
+                spends={!previewKind ? null : previewKind === 'entity_shield' || previewKind === 'entity_auto' ? 'unit' : 'policy'}
+                reducedMotion={reducedMotion}
+                onPull={onEndTurn}
+              />
+            )}
+
+            {!attractMode && telegram && (
+              <Still.Telegram3D
+                text={telegram}
+                lang={lang}
+                reducedMotion={reducedMotion}
+                onPick={isAnimating || leaning ? undefined : onPickTelegram}
+              />
+            )}
+
+            {!attractMode && (
+              <HeldCard3D
+                state={state}
+                cardId={boardCard?.cardId ?? null}
+                instanceId={boardCard?.instanceId ?? null}
+                lang={lang}
+                practice={practice}
+                reducedMotion={reducedMotion}
+              />
+            )}
+
+            {!attractMode && (
               <TargetingArc3D
                 active={Boolean(selectedCardUid) && !isAnimating}
                 hoveredTargetRef={hoveredTargetRef}
@@ -879,22 +1172,29 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
               />
             )}
 
-            <EnactedStamp3D trigger={stampTrigger} onImpact={onStampImpact} />
+            <Still.EnactedStamp3D trigger={stampTrigger} onImpact={onStampImpact} />
 
             <TutorialSpotlight3D focusTarget={attractMode ? null : tutorialFocusTarget} />
 
-            <CardPlayFX3D
+            <ParticleLayer
+              quality={graphicsSettings.quality}
+              reducedMotion={reducedMotion}
+              sceneResetKey={sceneResetKey}
+            />
+
+            <Still.CardPlayFX3D
               practice={practice}
               lang={lang}
               flight={cardFlight}
               cardExit={cardExit}
               dustBurst={dustBurst}
               paperShatter={paperShatter}
-              conduitArcs={choreography?.conduitArcs ?? []}
+              conduitArcs={choreography?.conduitArcs ?? NONE}
               shieldRipple={choreography?.shieldRipple ?? null}
               shieldFortify={choreography?.shieldFortify ?? null}
-              cardActivations={choreography?.cardActivations ?? []}
-              floatingNumbers={choreography?.floatingNumbers ?? []}
+              cardActivations={choreography?.cardActivations ?? NONE}
+              particleBursts={choreography?.particleBursts ?? NONE}
+              floatingNumbers={choreography?.floatingNumbers ?? NONE}
               reducedMotion={reducedMotion}
               sceneResetKey={sceneResetKey}
               hitstopNonce={choreography?.hitstopNonce ?? 0}
@@ -912,15 +1212,22 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
             )}
             {curseExit && <CurseExit3D key={curseExit.nonce} effect={curseExit}
               lang={lang} practice={practice} reducedMotion={reducedMotion} />}
+            {choreography?.curseEntry && (
+              <CurseEntry3D
+                key={`entry_${choreography.curseEntry.nonce}`}
+                effect={choreography.curseEntry}
+                lang={lang}
+                practice={practice}
+                reducedMotion={reducedMotion}
+              />
+            )}
+            {!attractMode && <Understudies reducedMotion={reducedMotion} />}
+            {cardsReady && <CompileFirst />}
             {cardsReady && <SceneReadyProbe onReady={handleSceneReady} />}
-          </Suspense>
+            {cardsReady && watch && onDrawn && <DrawnProbe watch={watch} onDrawn={onDrawn} />}
+          </WhenDelivered>
         </Canvas>
         {curseCaption}
-        {choreography?.refundLamp && <div role="status" data-testid="policy-refund"
-          className="absolute rounded-sm border border-[#ae8f56] bg-[#172224] px-6 py-2 top-[19%] left-1/2 -translate-x-1/2 pointer-events-none font-songti text-2xl font-bold text-[#ffe1a0]"
-          style={{textShadow:'0 2px 4px #140a00,0 0 14px #321501'}}>
-          {lang==='en'?'Policy action +1':'政策行动 +1'}　{choreography.refundLamp} / 3
-        </div>}
       </div>
     </CanvasErrorBoundary>
   );

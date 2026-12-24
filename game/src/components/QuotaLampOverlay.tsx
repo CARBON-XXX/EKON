@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { LanguageMode } from '../engine/types';
+import './battleHud.css';
 
 export interface QuotaLampExtinguishEvent {
   nonce: number;
@@ -21,10 +22,10 @@ export interface QuotaLampOverlayProps {
 }
 
 /**
- * V3.4 Desk-Side Ceremonial Quota Lamp Overlay:
+ * V3.4 Desk-side quota notice:
  * Driven by post-dispatch state & events: dims newly spent lamps or crisply relights
  * refunded policy lamps when POLICY_REFUNDED triggers (+1 返还 / REFUND +1).
- * Restrained brass/archival styling, zero glassmorphism, honors reduced motion.
+ * Drawn as the same shells as the counter beside the settle button; honours reduced motion.
  */
 export const QuotaLampOverlay: React.FC<QuotaLampOverlayProps> = ({
   event,
@@ -124,30 +125,28 @@ export const QuotaLampOverlay: React.FC<QuotaLampOverlayProps> = ({
       data-refund-count={refundCount}
     >
       <div
-        className={`animate-lamp-overlay rounded bg-[#0F1C1E] border-2 px-4 py-3 shadow-[0_24px_60px_rgba(0,0,0,0.88)] flex flex-col items-center gap-2 min-w-[240px] ${
-          isRefunded ? 'border-[#C9A45C]' : 'border-[#9A7D52]'
-        }`}
+        className="hud-ui hud-panel animate-lamp-overlay px-4 py-3 flex flex-col items-center gap-2 min-w-[240px]"
       >
         {/* Top Enacted / Refunded Card Caption */}
         {isRefunded ? (
           <div className="flex items-center justify-center gap-2 flex-wrap">
-            <span className="font-times text-xs tracking-[0.2em] uppercase text-[#DEC082] font-bold">
+            <span className="text-xs tracking-[0.08em] text-[#dd9a45] font-bold">
               {isEn ? `ACTION REFUNDED · ${event.cardTitle}` : `行动返还 · ${event.cardTitle}`}
             </span>
             <span
               data-testid="quota-lamp-refund-badge"
-              className="px-1.5 py-0.5 rounded-sm bg-[#2B2111] border border-[#D4AF6A] font-songti text-[11px] font-bold tracking-[0.06em] text-[#F5DD9E] whitespace-nowrap"
+              className="px-1.5 py-0.5 bg-[#dd9a45] text-[11px] font-bold text-[#140d0a] whitespace-nowrap"
             >
               {isEn ? `REFUND +${refundCount}` : `+${refundCount} 返还`}
             </span>
           </div>
         ) : (
-          <div className="font-times text-xs tracking-[0.22em] uppercase text-[#B09468] font-bold">
+          <div className="text-xs tracking-[0.08em] text-[#a3958a] font-bold">
             {isEn ? `ACTION USED · ${event.cardTitle}` : `已消耗行动 · ${event.cardTitle}`}
           </div>
         )}
 
-        {/* 4 Sculpted Brass Oil/Filament Lamps */}
+        {/* One blue unit shell, three red policy shells */}
         <div className="flex items-center gap-3 pt-1">
           {lamps.map((lamp) => (
             <div key={lamp.idx} className="flex flex-col items-center gap-1.5 relative">
@@ -159,11 +158,11 @@ export const QuotaLampOverlay: React.FC<QuotaLampOverlayProps> = ({
                 />
               )}
 
-              {/* Crisp Brass +1 Tag on Relit Refunded Lamp */}
+              {/* +1 above a shell that came back */}
               {lamp.justRefunded && (
                 <span
                   aria-hidden="true"
-                  className={`pointer-events-none absolute -top-4 px-1 rounded-sm bg-[#2A2112] border border-[#D4AF6A] font-num text-[10px] font-bold leading-tight text-[#F5DC9C] transition-all duration-300 ease-out motion-reduce:transition-none ${
+                  className={`pointer-events-none absolute -top-4 px-1 bg-[#dd9a45] text-[10px] font-bold leading-tight text-[#140d0a] transition-all duration-300 ease-out motion-reduce:transition-none ${
                     relightLit || reducedMotion ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1'
                   }`}
                 >
@@ -171,56 +170,31 @@ export const QuotaLampOverlay: React.FC<QuotaLampOverlayProps> = ({
                 </span>
               )}
 
-              {/* Sculpted Brass Lamp Housing */}
-              <div
-                className={`w-9 h-9 rounded-full border-2 flex items-center justify-center transition-all duration-300 ease-out motion-reduce:transition-none ${
+              <span
+                data-testid={`quota-lamp-${lamp.idx}`}
+                data-state={
                   lamp.justRefunded
-                    ? relightLit || reducedMotion
-                      ? 'border-[#E5C274] bg-[#2C2212] shadow-[0_0_12px_rgba(222,185,120,0.42)]'
-                      : 'border-[#8C6D3F] bg-[#181510]'
+                    ? 'refunded'
                     : lamp.justExtinguished
-                      ? 'border-[#B83226] bg-[#1D1210]'
+                      ? 'extinguishing'
                       : lamp.isLit
-                        ? 'border-[#B89862] bg-[#241C12]'
-                        : 'border-[#2E3440] bg-[#121419]'
-                }`}
-              >
-                <span
-                  data-testid={`quota-lamp-${lamp.idx}`}
-                  data-state={
-                    lamp.justRefunded
-                      ? 'refunded'
-                      : lamp.justExtinguished
-                        ? 'extinguishing'
-                        : lamp.isLit
-                          ? 'lit'
-                          : 'spent'
-                  }
-                  className={`w-5 h-5 rounded-full block transition-all duration-300 ease-out motion-reduce:transition-none ${
-                    lamp.justRefunded
-                      ? relightLit || reducedMotion
-                        ? 'bg-[#EBC878] scale-110 shadow-[0_0_14px_rgba(235,200,120,0.68)]'
-                        : 'bg-[#5E4A2C] scale-90 opacity-65'
-                      : lamp.justExtinguished
-                        ? 'animate-lamp-extinguish'
-                        : lamp.isLit
-                          ? lamp.kind === 'unit'
-                            ? 'bg-[#90b6cb]'
-                            : 'bg-[#deb978]'
-                          : 'bg-[#1D2129] opacity-40'
-                  }`}
-                />
-              </div>
+                        ? 'lit'
+                        : 'spent'
+                }
+                data-kind={lamp.kind}
+                data-loaded={(lamp.justRefunded ? relightLit || reducedMotion : lamp.isLit) || undefined}
+                className="hud-quota-shell"
+              />
 
               <span
-                className={`font-songti text-xs font-bold ${
+                className={`text-xs font-bold ${
                   lamp.justRefunded
-                    ? 'text-[#F2D593]'
+                    ? 'text-[#dd9a45]'
                     : lamp.justExtinguished
-                      ? 'text-[#E06A60]'
+                      ? 'text-[#f0594a]'
                       : lamp.isLit
-                        ? 'text-[#E8E0D0]'
-                        : 'text-[#666D7A]'
+                        ? 'text-[#ddd3c1]'
+                        : 'text-[#7d6f68]'
                 }`}
               >
                 {lamp.label}
@@ -230,8 +204,8 @@ export const QuotaLampOverlay: React.FC<QuotaLampOverlayProps> = ({
         </div>
 
         {/* Crisp Remaining Turn Quota Readout */}
-        <div className="pt-2 border-t border-[#2A303B] w-full text-center">
-          <div className="font-songti font-bold text-sm sm:text-base text-[#F2ECE0]">
+        <div className="pt-2 border-t border-[#4a3a37] w-full text-center">
+          <div className="font-bold text-sm text-[#ddd3c1]">
             {isEn
               ? `Actions left: Unit ${event.minionPlaysLeft}/1 · Policy ${event.policyPlaysLeft}/3`
               : `剩余行动：机构 ${event.minionPlaysLeft}/1 · 政策 ${event.policyPlaysLeft}/3`}

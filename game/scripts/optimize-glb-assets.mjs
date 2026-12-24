@@ -43,7 +43,7 @@ async function loadDeps() {
   const meshopt = await import(resolvePkg('meshoptimizer/index.js'));
 
   const MeshoptSimplifier = meshopt.MeshoptSimplifier || meshopt.default;
-  await MeshoptSimplifier.ready;
+  await Promise.all([MeshoptSimplifier.ready, meshopt.MeshoptDecoder.ready]);
 
   return {
     NodeIO: core.NodeIO,
@@ -52,6 +52,7 @@ async function loadDeps() {
     dedup: functions.dedup,
     prune: functions.prune,
     MeshoptSimplifier,
+    MeshoptDecoder: meshopt.MeshoptDecoder,
   };
 }
 
@@ -106,47 +107,19 @@ const GLB_SPECS = {
   },
 
   'desk_environment.glb': {
-    pruneNodes: ['clipboard_stand'],
-    // office_window_panes is unconditionally replaced with solid #000000 MeshBasicMaterial
-    // in DeskEnvironment.tsx; clearing its 3 unused 1024x512 maps saves 8.0 MB VRAM.
-    clearMaterialTextures: {
-      mat_window_twilight: { baseColorFactor: [0.0, 0.0, 0.0, 1.0], emissiveFactor: [0.0, 0.0, 0.0] },
-    },
-    simplify: {
-      desk_brass_trim: { ratio: 0.22, error: 0.018, lockBorder: true },
-      office_mullions_and_arch: {
-        ratio: 0.29,
-        error: 0.018,
-        lockBorder: true,
-        weldCos: 0.50,
-        uvTol: 0.01,
-        autoSmoothDeg: 42,
-      },
-      office_fluted_pilasters: {
-        ratio: 0.31,
-        error: 0.018,
-        lockBorder: true,
-        weldCos: 0.50,
-        uvTol: 0.01,
-        autoSmoothDeg: 42,
-      },
-      desk_brass_corner_plates: { ratio: 0.26, error: 0.018, lockBorder: true },
-      office_wall_sconces: { ratio: 0.26, error: 0.018, lockBorder: true },
-      office_window_stone_trim: { ratio: 0.34, error: 0.018, lockBorder: true },
-      office_sconce_globes: { ratio: 0.22, error: 0.018, lockBorder: true },
-      desk_apron_and_legs: { ratio: 0.38, error: 0.018, lockBorder: true },
-      office_side_drapes: { ratio: 0.34, error: 0.018, lockBorder: true },
-      desk_pins: { ratio: 0.32, error: 0.018, lockBorder: true },
-      prop_wax_seals: { ratio: 0.42, error: 0.02, lockBorder: true },
-    },
-    mustExistNodes: [
-      'walnut_tabletop',
-      'desk_leather_inlay',
-      'desk_plank_inlays',
-      'desk_apron_and_legs',
-      'desk_brass_corner_plates',
+    // Never shown: props_desk.glb took the place of the props, back_room.glb that of the bank hall's walls
+    pruneNodes: [
+      'clipboard_stand',
       'desk_brass_trim',
       'desk_pins',
+      'quota_lamp_console',
+      'prop_lamp_cable',
+      'prop_pocket_watch_dial',
+      'prop_wax_seals',
+      'prop_inkwell_glass',
+      'prop_inkwell_fluid',
+      'prop_fountain_pen',
+      'prop_compass_dividers',
       'back_wainscot_wall',
       'office_window_panes',
       'office_mullions_and_arch',
@@ -157,33 +130,32 @@ const GLB_SPECS = {
       'office_side_drapes',
       'office_wall_sconces',
       'office_sconce_globes',
+    ],
+    simplify: {
+      desk_brass_corner_plates: { ratio: 0.26, error: 0.018, lockBorder: true },
+      desk_apron_and_legs: { ratio: 0.38, error: 0.018, lockBorder: true },
+    },
+    mustExistNodes: [
+      'walnut_tabletop',
+      'desk_leather_inlay',
+      'desk_plank_inlays',
+      'desk_apron_and_legs',
+      'desk_brass_corner_plates',
       'argentina_map_mesh',
-      'quota_lamp_console',
       'quota_lamp_minion',
       'quota_lamp_policy_1',
       'quota_lamp_policy_2',
       'quota_lamp_policy_3',
-      'prop_lamp_cable',
-      'prop_pocket_watch_dial',
-      'prop_inkwell_glass',
-      'prop_inkwell_fluid',
-      'prop_fountain_pen',
-      'prop_compass_dividers',
-      'prop_wax_seals',
     ],
     mustKeepExactTris: [
       'walnut_tabletop',
       'desk_leather_inlay',
       'desk_plank_inlays',
       'argentina_map_mesh',
-      'office_window_panes',
-      'quota_lamp_console',
       'quota_lamp_minion',
       'quota_lamp_policy_1',
       'quota_lamp_policy_2',
       'quota_lamp_policy_3',
-      'prop_lamp_cable',
-      'prop_pocket_watch_dial',
     ],
   },
 
@@ -397,6 +369,33 @@ const GLB_SPECS = {
     mustExistNodes: ['Armature', 'r_handMeshNode', 'wrist', 'thumb-tip', 'index-finger-tip'],
     mustKeepExactTris: ['r_handMeshNode'],
   },
+};
+
+/**
+ * Models our own Blender scripts write straight into the game, with the parts the scene asks for. They are checked but
+ * never backed up or rewritten: a backup would be out of date after the next build, and restoring it would undo that build.
+ */
+const HAND_NODES = ['Armature', 'wrist', 'thumb-tip', 'index-finger-tip'];
+const BUILT_MODELS = {
+  'back_room.glb': ['back_room_shell', 'back_room_reel'],
+  'enemy_banker.glb': ['banker_coat', 'banker_hat', 'banker_face', 'banker_lenses'],
+  'banker_hand_left.glb': [...HAND_NODES, 'l_handMeshNode'],
+  'banker_hand_right.glb': [...HAND_NODES, 'r_handMeshNode'],
+  'banker_arm.glb': ['arm_mesh', 'upper', 'fore', 'cuff'],
+  'props_statues.glb': [
+    'box_body', 'box_bulb', 'box_screen', 'riser_ct', 'riser_fs', 'candle_body', 'candle_holder', 'candle_top',
+    'cut_preview_ring', 'vault_cage', 'factory_body', 'factory_skylight_glass', 'flywheel',
+    ...Array.from({ length: 12 }, (_, i) => `window_group_${String(i + 1).padStart(2, '0')}`),
+  ],
+  'props_desk.glb': [
+    'clock_case', 'clutter', 'unit_socket', 'stamp', 'lamp', 'lamp_bulb', 'lamp_chain', 'lamp_lining',
+    'hq_plate', 'hq_hit_ring', 'hq_emblem_core',
+  ],
+  'props_console.glb': ['console_body', 'console_lever', 'console_labels', 'console_policy', 'console_sign', 'tag_body', 'tag_face'],
+  'props_dealer.glb': [
+    'dealer_base', 'dealer_head', 'dealer_feeder', 'dealer_deck', 'dealer_deck_face', 'dealer_roller_top',
+    'dealer_roller_low', 'dealer_wheel', 'dealer_pawl', 'dealer_lamp', 'dealer_counter',
+  ],
 };
 
 // ---------------------------------------------------------------------------
@@ -995,7 +994,7 @@ function sha256File(p) {
 
 async function ensureBackups() {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  const glbs = fs.readdirSync(MODELS_DIR).filter((f) => f.endsWith('.glb')).sort();
+  const glbs = fs.readdirSync(MODELS_DIR).filter((f) => f.endsWith('.glb') && !BUILT_MODELS[f]).sort();
   let created = 0;
   for (const f of glbs) {
     const src = path.join(MODELS_DIR, f);
@@ -1012,19 +1011,24 @@ async function main() {
   const verifyOnly = process.argv.includes('--verify-only');
   await ensureBackups();
 
-  const { NodeIO, PropertyType, ALL_EXTENSIONS, dedup, prune, MeshoptSimplifier } = await loadDeps();
-  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
+  const { NodeIO, PropertyType, ALL_EXTENSIONS, dedup, prune, MeshoptSimplifier, MeshoptDecoder } = await loadDeps();
+  const io = new NodeIO()
+    .registerExtensions(ALL_EXTENSIONS)
+    // Our own models are packed (scripts/pack-built-models.mjs)
+    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
 
-  const files = fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.glb')).sort();
+  const originals = fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.glb') && !BUILT_MODELS[f]);
+  const files = [...originals, ...Object.keys(BUILT_MODELS)].sort();
   const results = [];
   let failures = 0;
 
   for (const file of files) {
-    const spec = GLB_SPECS[file] || {};
-    const srcPath = path.join(BACKUP_DIR, file);
+    const built = BUILT_MODELS[file];
+    const spec = built ? { mustExistNodes: built } : GLB_SPECS[file] || {};
     const dstPath = path.join(MODELS_DIR, file);
+    const srcPath = built ? dstPath : path.join(BACKUP_DIR, file);
 
-    if (!verifyOnly) {
+    if (!verifyOnly && !built) {
       if (spec.untouchedCopy) {
         fs.copyFileSync(srcPath, dstPath);
       } else {
@@ -1250,7 +1254,7 @@ async function main() {
   const pct = (a, b) => (((b - a) / a) * 100).toFixed(1) + '%';
   console.log(
     [
-      'TOTAL (14 GLBs)'.padEnd(26),
+      `TOTAL (${results.length} GLBs)`.padEnd(26),
       `${(totBeforeSize / 1024).toFixed(0)}->${(totAfterSize / 1024).toFixed(0)}`.padStart(15),
       `${totBeforeTris}->${totAfterTris}`.padStart(16),
       `${totBeforeDraws}->${totAfterDraws}`.padStart(9),
@@ -1264,42 +1268,29 @@ async function main() {
     `Reductions: Size ${pct(totBeforeSize, totAfterSize)} | Tris ${pct(totBeforeTris, totAfterTris)} | Textures ${pct(totBeforeTex, totAfterTex)} | VRAM ${pct(totBeforeVram, totAfterVram)}`,
   );
 
-  // Also estimate active in-battle visible scene triangle budget:
-  // 1x boss + 2x hands + 1x desk + 1x candle + 3x pedestals + 1x plaque + 1x lamp
-  // + 1x crest + 1x vault(non-ingot) + 20x ingot + 1x factory + 1x crisis_bar + 1x stamp + 10x unlocked cards
+  // Estimated triangles of the battle scene, bare table with ten cards: the original models against the ones it loads now
   const byFile = new Map(results.map((r) => [r.file, r]));
-  const calcSceneTris = (which) => {
-    const t = (f) => byFile.get(f)?.[which].tris ?? 0;
-    const n = (f, node) => byFile.get(f)?.[which].nodeTris.get(node) ?? 0;
-    const bossVis =
-      t('enemy_black_mist_hat.glb') -
-      (which === 'before' ? 17424 : 0);
-    const deskVis = t('desk_environment.glb') - (which === 'before' ? 56 : 0);
-    const cardUnlocked = n('card_entity_3d.glb', 'front_face') + n('card_entity_3d.glb', 'back_face') + n('card_entity_3d.glb', 'edge_trim');
-    const ingotTris = n('vital_fs_vaultbox.glb', 'ingot_prototype');
-    const vaultFrame = t('vital_fs_vaultbox.glb') - ingotTris;
-    return (
-      bossVis +
-      t('enemy_hand_left.glb') +
-      t('enemy_hand_right.glb') +
-      deskVis +
-      t('vital_ct_candle.glb') +
-      t('pedestal_quantized.glb') * 3 +
-      t('trinity_plaque.glb') +
-      t('banker_lamp.glb') +
-      t('player_hq_crest.glb') +
-      vaultFrame +
-      ingotTris * 20 +
-      t('vital_ro_factory.glb') +
-      t('crisis_flip_bar.glb') +
-      t('enacted_stamp.glb') +
-      cardUnlocked * 10
-    );
-  };
-  const liveBefore = calcSceneTris('before');
-  const liveAfter = calcSceneTris('after');
+  const tris = (which, file, node) =>
+    (node ? byFile.get(file)?.[which].nodeTris.get(node) : byFile.get(file)?.[which].tris) ?? 0;
+  const sum = (which, files) => files.reduce((total, file) => total + tris(which, file), 0);
+  const tenCards = (which) =>
+    10 * ['front_face', 'back_face', 'edge_trim'].reduce((total, node) => total + tris(which, 'card_entity_3d.glb', node), 0);
+  const liveBefore =
+    sum('before', [
+      'enemy_black_mist_hat.glb', 'enemy_hand_left.glb', 'enemy_hand_right.glb', 'desk_environment.glb', 'vital_ct_candle.glb',
+      'trinity_plaque.glb', 'banker_lamp.glb', 'player_hq_crest.glb', 'vital_fs_vaultbox.glb', 'vital_ro_factory.glb',
+      'crisis_flip_bar.glb', 'enacted_stamp.glb',
+    ]) -
+    17424 - 56 + // hidden parts of the opponent and of the desk
+    3 * tris('before', 'pedestal_quantized.glb') +
+    19 * tris('before', 'vital_fs_vaultbox.glb', 'ingot_prototype') +
+    tenCards('before');
+  const liveAfter =
+    sum('after', ['desk_environment.glb', ...Object.keys(BUILT_MODELS)]) +
+    2 * ['box_body', 'box_bulb', 'box_screen'].reduce((total, node) => total + tris('after', 'props_statues.glb', node), 0) +
+    tenCards('after');
   console.log(
-    `Estimated Live Battle Scene Visible Triangles (3x pedestal, 20x ingots, 10x cards): ${liveBefore.toLocaleString()} -> ${liveAfter.toLocaleString()} (${pct(liveBefore, liveAfter)})`,
+    `Estimated battle scene triangles (3 gauges, 10 cards): ${liveBefore.toLocaleString()} -> ${liveAfter.toLocaleString()} (${pct(liveBefore, liveAfter)})`,
   );
 
   if (failures > 0) {

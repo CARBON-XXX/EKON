@@ -5,6 +5,7 @@ import type {
   EnemyRole,
   GameState,
   KillVariant,
+  MinionInstance,
   StatKey,
   Stats,
   SubturnNumber,
@@ -12,6 +13,8 @@ import type {
 import type { CameraPresetId, ManualCameraView } from '../scene/spatialAnchors';
 
 export type { CameraPresetId, ManualCameraView };
+import type { SettlementZone } from '../scene/spatialAnchors';
+export type { SettlementZone };
 
 export type SequencerSpeed = 1 | 2;
 export type VitalDialMode = 'silent_quick' | 'ceremonial';
@@ -43,6 +46,7 @@ export type ChoreographyBeatKind =
   | 'CARD_TO_CARD_LINK'
   | 'ONGOING_PULSE'
   | 'STAGED_POLICY_SETTLE'
+  | 'PLAYED_CARD_SETTLE'
   | 'STAGED_POLICY_VANISH'
   | 'CURSE_DROP'
   | 'CURSE_EXILE'
@@ -55,7 +59,7 @@ export interface StampTrigger {
   durationMs?: number;
   /** Ratio [0..1] when stamp slams down onto target */
   impactRatio?: number;
-  speed?: SequencerSpeed;
+  speed?: number;
   /** True for International comparator cards (Prussian-blue stamp ink accent) */
   isIntl?: boolean;
 }
@@ -72,11 +76,13 @@ export interface CardFlightTrigger {
   durationMs?: number;
   /** Ratio [0..1] when card lands / impacts tabletop */
   impactRatio?: number;
-  speed?: SequencerSpeed;
+  speed?: number;
   /** KARDS x Inscryption physical motion grammar */
   flightStyle?: CardFlightStyle;
   /** International comparator Prussian-blue accent */
   isIntl?: boolean;
+  /** Landing physics: building-weight slam, statute press, or a sheet of paper that flexes */
+  landing?: CardLandingKind;
 }
 
 export type DustBurstMode = 'paper_dust' | 'crimson_ink' | 'dark_ink' | 'ash' | 'prussian_ink';
@@ -89,7 +95,21 @@ export interface DustBurstTrigger {
   mode?: DustBurstMode;
   /** Expanding shockwave ink ring (used for Shock Policies & heavy slams) */
   inkWave?: boolean;
+  /** Dust weight when this burst is a card landing (defaults to 'medium') */
+  landing?: 'heavy' | 'medium' | 'light';
 }
+
+/** One-shot particle burst. Several can fire on the same frame (e.g. a policy that hits every enemy). */
+export interface ParticleBurst {
+  id: string;
+  kind: 'hit' | 'shield' | 'shield_break' | 'recover' | 'hologram';
+  pos: [number, number, number];
+  color?: string;
+  intensity?: number;
+}
+
+/** Card kinds that land differently on the desk. */
+export type CardLandingKind = 'unit' | 'regime' | 'instant';
 
 export interface PaperShatterTrigger {
   nonce: number;
@@ -187,15 +207,16 @@ export interface BossHandSlamTrigger {
 export interface BossHandSlamWaveItem {
   cardId: CardId;
   instanceId?: string;
+  /** What will lie there, for its face */
+  minion?: MinionInstance;
   targetPos: [number, number, number];
   slotIndex: number;
-  /** Staggered launch offset in ms from wave start (speed-scaled by sequencer) */
+  /** When the machine throws it and when it lies there face up, in ms from the start of the wave (speed-scaled by sequencer) */
   delayMs: number;
-  /** Per-card flight & slam duration in ms (speed-scaled by sequencer) */
-  durationMs: number;
-  /** Normalized [0..1] moment this card lands onto its tabletop slot */
-  impactRatio: number;
-  /** Preferred gloved hand side for alternating two-handed dealer choreography */
+  openMs: number;
+  /** How long he takes to turn it over, from reaching for it (speed-scaled by sequencer) */
+  turnMs: number;
+  /** The hand that turns this card over, as seen by the player */
   useLeftHand?: boolean;
 }
 
@@ -317,6 +338,8 @@ export interface CameraShakeTrigger {
   amp: number;
   durationMs: number;
   fovPunchDeg?: number;
+  /** 'vertical' only bumps the desk up and down (heavy card landings) */
+  axis?: 'vertical';
 }
 
 export interface EnemyHqFlapTrigger {
@@ -326,6 +349,27 @@ export interface EnemyHqFlapTrigger {
   durationMs: number;
   /** True when net delta === 0 so the split-flap still performs a crisp mechanical check-clack */
   checkPulseOnly?: boolean;
+  /** Which half of the two-part settlement this is: enemy cards push P up, then the player's total pulls it down */
+  direction?: 'up' | 'down';
+}
+
+/** The gold pending total accelerating down into the clock, right before the second flap leg. */
+export interface HologramDropTrigger {
+  nonce: number;
+  durationMs: number;
+}
+
+/** Entry close-up for a curse the enemy has just put into the player's hand. */
+export interface CurseEntry {
+  nonce: number;
+  cardId: CardId;
+  /** Hand (including the curse) as it will look once the card settles */
+  hand: CardId[];
+  slot: number;
+  durationMs: number;
+  /** Normalized end of the fly-in and start of the drop; the card is held still in between */
+  holdStartRatio: number;
+  holdEndRatio: number;
 }
 
 export interface EnemyHqNixieTrigger {
@@ -333,7 +377,7 @@ export interface EnemyHqNixieTrigger {
   fromSubturn: SubturnNumber;
   toSubturn: SubturnNumber;
   stageChanged?: boolean;
-  /** True when wave stays on 3/3 (stage verdict) or training lesson — runs plasma lock-in surge */
+  /** True when the wave stays on the stage's last turn (verdict) or in a training lesson — runs plasma lock-in surge */
   surgeOnly?: boolean;
   durationMs: number;
 }
@@ -380,6 +424,16 @@ export interface SceneChoreographyState {
   refundLamp: number | null;
   enemyExit: EnemyExit | null;
   curseExit: CurseExit | null;
+  curseEntry?: CurseEntry | null;
+  /** Areas of the desk the current settlement beat touches; drives the panorama / focus framing */
+  affectedZones?: SettlementZone[] | null;
+  /**
+   * Player-side Crisis Pressure change waiting to be settled (negative lowers P).
+   * `null` outside settlement: the scene then derives it live from the previewed boss power.
+   */
+  pendingHqDelta?: number | null;
+  enemyHqHologramDrop?: HologramDropTrigger | null;
+  particleBursts?: ParticleBurst[];
   shakeTrigger: CameraShakeTrigger | null;
   shockDimNonce: number;
   bossAttackNonce: number;
@@ -423,6 +477,11 @@ export function createInitialChoreographyState(): SceneChoreographyState {
     refundLamp: null,
     enemyExit: null,
     curseExit: null,
+    curseEntry: null,
+    affectedZones: null,
+    pendingHqDelta: null,
+    enemyHqHologramDrop: null,
+    particleBursts: [],
     shakeTrigger: null,
     shockDimNonce: 0,
     bossAttackNonce: 0,
@@ -479,6 +538,10 @@ export interface ChoreographyBeat {
   /** Optional tight pre-beat gap in ms (used for rapid dealer wave drops, multi-sweep chains & retaliations) */
   tightBufferMs?: number;
   cameraHint?: CameraPresetId;
+  /** Areas this settlement beat touches; `action_demo` beats are framed to exactly these */
+  affectedZones?: SettlementZone[];
+  /** Last beat of one card's settlement: the sequencer guarantees a short breath before moving on */
+  settlesCard?: boolean;
   statueTargets?: StatKey[];
   /** Executed immediately when beat begins */
   onStart?: (ctx: BeatRuntimeContext) => void;
@@ -493,7 +556,8 @@ export interface ChoreographyBeat {
 export interface BeatTimingSnapshot {
   durationMs: number;
   impactRatio: number;
-  speed: SequencerSpeed;
+  /** Authored length divided by real length: what a hand-timed part inside this beat has to be divided by */
+  speed: number;
 }
 
 export interface BeatRuntimeContext {
@@ -511,7 +575,7 @@ export interface BeatRuntimeContext {
     durationMs: number,
     style: ConduitStyle,
   ) => void;
-  triggerShake: (amp: number, durationMs: number, fovPunchDeg?: number) => void;
+  triggerShake: (amp: number, durationMs: number, fovPunchDeg?: number, axis?: 'vertical') => void;
   triggerHitstop: (ms: number) => void;
   fireApCommitFlash: (tab: APChartTab, cardId?: CardId) => void;
   emitCardActivation?: (params: Omit<CardActivationTrigger, 'id' | 'nonce'>) => void;

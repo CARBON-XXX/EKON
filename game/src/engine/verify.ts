@@ -3,6 +3,7 @@ import {
   computeFisherRates,
   createInitialState,
   gameReducer,
+  getStageConfig,
   previewCardPlay,
   round1,
   transitionToStage2,
@@ -113,8 +114,8 @@ assert.equal(fisherHigh.exactRealRate, -10.0);
 console.log('[PASS] Rounding, Argentina CountryMapper, Linear & Exact Fisher formulas');
 
 // ---------------------------------------------------------------------------
-// RUN 1A: Argentina Stage 1 Historical (BCRA Takeover -> Stalled Austral -> Curse-Fueled Bonex)
-//         -> Razor-Thin Pyrrhic Victory (P=24 <= 26)
+// RUN 1A: Argentina Stage 1 Historical (BCRA Takeover -> Rodrigazo -> Stalled Austral -> Bonex), four turns
+//         -> Razor-Thin Pyrrhic Victory (P=19 <= 26)
 // ---------------------------------------------------------------------------
 let s1 = createInitialState(1, 'historical');
 assert.deepEqual(s1.stats, { CT: 46, FS: 46, RO: 44 });
@@ -186,17 +187,30 @@ console.log(
   `[PASS] Run 1A S1.1 -> CT=${s1t1Snap.stats.CT}, FS=${s1t1Snap.stats.FS}, RO=${s1t1Snap.stats.RO}, P=${s1t1Snap.bossPower} (retaliate + overkill + escalation verified)`,
 );
 
-// S1.2: Plan Austral (stalled by BCRA Takeover!) + Tax Bureau (auto-audit) + Rodrigazo sweep + Brazil URV
-s1 = playCard(s1, 'ar1_austral_plan');
-s1 = playCard(s1, 'gl_tax_bureau');
+// S1.2 (1975-1984): Rodrigazo sweep + Tax Bureau (auto-audit) + Price Control and its curse
 s1 = playCard(s1, 'ar1_rodrigazo_adjust');
-s1 = playCard(s1, 'intl_brazil_urv');
+s1 = playCard(s1, 'gl_tax_bureau');
+s1 = playCard(s1, 'gl_price_control', {
+  enemyTargetId: enemyId(s1, 'em_sovereign_debt'),
+});
+s1 = playCard(s1, 'curse_black_fx', {
+  enemyTargetId: enemyId(s1, 'em_wage_price_spiral'),
+});
 s1 = endTurn(s1);
 
 assertOk(
   s1.lastEvents.some((e) => e.type === 'MINION_AUTO_ATTACK' && e.cardId === 'gl_tax_bureau'),
   'S1.2 endTurn emits MINION_AUTO_ATTACK from Tax Bureau',
 );
+
+// S1.3 (1985-1988): Plan Austral, stalled by the BCRA Takeover
+s1 = playCard(s1, 'ar1_austral_plan');
+s1 = playCard(s1, 'gl_fx_intervene', {
+  enemyTargetId: enemyId(s1, 'em_fiscal_deficit'),
+});
+s1 = playCard(s1, 'gl_rate_hike', { targetBoss: true });
+s1 = endTurn(s1);
+assert.equal(s1.subturn, 4, 'Argentina Stage 1 goes on to a fourth turn');
 assert.equal(
   s1.playerOngoing.find((o) => o.cardId === 'ar1_austral_plan')?.projectStalled,
   true,
@@ -208,30 +222,32 @@ assert.equal(
   'Stalled Plan Austral stays at 0/2',
 );
 
-// S1.3: Feed gl_price_control curse into ar1_plan_bonex (20 dmg ALL!) + ar1_indep_charter_draft (-16 P)
-s1 = playCard(s1, 'gl_price_control', {
-  enemyTargetId: enemyId(s1, 'em_vulture_fund'),
-});
+// S1.4 (1989-1990): Plan Bonex + Independence Charter, which dismantles the BCRA Takeover
 s1 = playCard(s1, 'ar1_plan_bonex');
-s1 = playCard(s1, 'ar1_indep_charter_draft', { targetBoss: true });
+s1 = playCard(s1, 'ar1_indep_charter_draft');
 s1 = endTurn(s1);
 
-assert.equal(s1.boss.power, 24, 'S1.3 Boss P (<= 26 maxControlP)');
-assert.equal(s1.outcome, 'pyrrhic_victory', 'S1.3 historical outcome = pyrrhic_victory');
+assert.equal(s1.boss.power, 19, 'S1.4 Boss P (<= 26 maxControlP)');
+assert.equal(s1.outcome, 'pyrrhic_victory', 'S1.4 historical outcome = pyrrhic_victory');
+assert.deepEqual(
+  s1.historyTrace.map((h) => h.inflationPct),
+  getStageConfig(1).historicalInflationRef,
+  'The Stage 1 reference line is the inflation of this route',
+);
 assert.equal(s1.victoryReason, 'NARROW_SURVIVAL');
 assertOk(s1.stats.CT > 0 && s1.stats.FS > 0 && s1.stats.RO > 0, 'All three vital statues survived > 0');
 console.log(
-  `[PASS] Run 1A S1.3 -> CT=${s1.stats.CT}, FS=${s1.stats.FS}, RO=${s1.stats.RO}, P=${s1.boss.power}/${s1.boss.maxControlP}, outcome=${s1.outcome}`,
+  `[PASS] Run 1A S1.4 -> CT=${s1.stats.CT}, FS=${s1.stats.FS}, RO=${s1.stats.RO}, P=${s1.boss.power}/${s1.boss.maxControlP}, outcome=${s1.outcome}`,
 );
 
 // ---------------------------------------------------------------------------
 // RUN 1B: Argentina Stage 1 Reform Line (2-Step Rentenmark 2/2 + Tax Bureau + URV) -> Clean Victory!
 // ---------------------------------------------------------------------------
 let s1Clean = createInitialState(1, 'historical');
-s1Clean = playCard(s1Clean, 'intl_germany_rentenmark');
 s1Clean = playCard(s1Clean, 'ar1_price_commission');
+s1Clean = playCard(s1Clean, 'intl_germany_rentenmark');
 s1Clean = playCard(s1Clean, 'gl_deficit_print', {
-  enemyTargetId: enemyId(s1Clean, 'em_fiscal_deficit'),
+  enemyTargetId: enemyId(s1Clean, 'em_credit_downgrade'),
 });
 s1Clean = endTurn(s1Clean);
 assert.equal(
@@ -240,15 +256,24 @@ assert.equal(
   'Rentenmark advances to 1/2 after Turn 1',
 );
 
-s1Clean = playCard(s1Clean, 'gl_tax_bureau');
 s1Clean = playCard(s1Clean, 'ar1_rodrigazo_adjust');
-s1Clean = playCard(s1Clean, 'ar1_austral_plan');
-s1Clean = playCard(s1Clean, 'intl_brazil_urv');
+s1Clean = playCard(s1Clean, 'gl_debt_restructure', {
+  enemyTargetId: enemyId(s1Clean, 'em_sovereign_debt'),
+});
 s1Clean = endTurn(s1Clean);
 assertOk(
   s1Clean.lastEvents.some((e) => e.type === 'PROJECT_COMPLETED' && e.cardId === 'intl_germany_rentenmark'),
   'Rentenmark reaches 2/2 and emits PROJECT_COMPLETED on Turn 2 end',
 );
+
+s1Clean = playCard(s1Clean, 'ar1_austral_plan');
+s1Clean = playCard(s1Clean, 'gl_fx_intervene', {
+  enemyTargetId: enemyId(s1Clean, 'em_fiscal_deficit'),
+});
+s1Clean = playCard(s1Clean, 'gl_rate_hike', {
+  enemyTargetId: enemyId(s1Clean, 'em_fiscal_deficit'),
+});
+s1Clean = endTurn(s1Clean);
 assert.equal(
   s1Clean.playerOngoing.find((o) => o.cardId === 'ar1_austral_plan')?.projectProgress,
   1,
@@ -256,9 +281,6 @@ assert.equal(
 );
 
 s1Clean = playCard(s1Clean, 'ar1_plan_bonex');
-s1Clean = playCard(s1Clean, 'ar1_indep_charter_draft', {
-  enemyTargetId: enemyId(s1Clean, 'em_shadow_mint'),
-});
 s1Clean = playCard(s1Clean, 'gl_deficit_print', {
   enemyTargetId: enemyId(s1Clean, 'em_parallel_dollar'),
 });
@@ -298,7 +320,7 @@ zwShatter = playCard(zwShatter, 'gl_rate_hike', {
 assert.equal(zwShatter.outcome, 'clean_victory', 'Early P=0 shatter ends immediately in clean_victory');
 assert.equal(zwShatter.victoryReason, 'CRISIS_SHATTERED', 'victoryReason is CRISIS_SHATTERED');
 assert.equal(zwShatter.boss.power, 0, 'Boss P clamped to 0');
-assert.equal(zwShatter.subturn, 2, 'Won early on Turn 2 before Turn 3!');
+assert.equal(zwShatter.subturn, 2, 'Won early on Turn 2 of 4');
 assertOk(
   zwShatter.lastEvents.some((e) => e.type === 'BOSS_SHATTERED' && e.victoryReason === 'CRISIS_SHATTERED'),
   'BOSS_SHATTERED event emitted on P=0 early victory',
@@ -352,20 +374,16 @@ assertOk(
   'Playing Currency Board emits AP_MODEL_COMMITTED',
 );
 s2A = playCard(s2A, 'gl_reserve_pool');
+s2A = endTurn(s2A);
+
+// S2.2A (1995-2000: Blindaje loan; Currency Board reaches 2/2 Hard-Peg Anchor at Turn 2 end!)
+const poolHp = playerMinion(s2A, 'gl_reserve_pool')!.hp;
 s2A = playCard(s2A, 'ar2_imf_blindaje', {
   shieldTargetId: playerMinion(s2A, 'gl_reserve_pool')?.instanceId,
 });
-assert.equal(playerMinion(s2A, 'gl_reserve_pool')?.hp, 34, 'Over-shield Reserve Pool 20 + 14 = 34');
-s2A = endTurn(s2A);
-
-// S2.2A (Currency Board reaches 2/2 Hard-Peg Anchor at Turn 2 end!)
-s2A = playCard(s2A, 'ar2_patacones');
-s2A = playCard(s2A, 'gl_fx_intervene', {
-  enemyTargetId: enemyId(s2A, 'em_credit_downgrade'),
-  shieldTargetId: playerMinion(s2A, 'gl_reserve_pool')?.instanceId,
-});
+assert.equal(playerMinion(s2A, 'gl_reserve_pool')?.hp, poolHp + 14, 'Blindaje adds 14 to the Reserve Pool');
 s2A = playCard(s2A, 'gl_debt_restructure', {
-  enemyTargetId: enemyId(s2A, 'em_sovereign_debt'),
+  enemyTargetId: enemyId(s2A, 'em_fiscal_deficit'),
 });
 s2A = endTurn(s2A);
 assertOk(
@@ -373,8 +391,14 @@ assertOk(
   'Currency Board completes 2/2 Hard-Peg Anchor on Turn 2 end',
 );
 
-// S2.3A (Corralito + Sovereign Default + Pesification Shock)
-s2A = playCard(s2A, 'gl_reserve_pool');
+// S2.3A (2001: Patacones + Debt Swap)
+s2A = playCard(s2A, 'ar2_patacones');
+s2A = playCard(s2A, 'gl_debt_restructure', {
+  enemyTargetId: enemyId(s2A, 'em_bank_run_mob'),
+});
+s2A = endTurn(s2A);
+
+// S2.4A (Corralito + Sovereign Default + Pesification Shock)
 const corralitoInst = s2A.hand.find((c) => c.cardId === 'ar2_corralito')!;
 const corralitoPreview = previewCardPlay(s2A, corralitoInst.uid, {
   shieldTargetId: playerMinion(s2A, 'gl_reserve_pool')?.instanceId,
@@ -391,28 +415,40 @@ s2A = playCard(s2A, 'ar2_sovereign_default', {
 s2A = playCard(s2A, 'ar2_pesification_shock');
 s2A = endTurn(s2A);
 
-assertOk(s2A.outcome.endsWith('victory'), `S2.3A victory (got ${s2A.outcome})`);
-assert.equal(s2A.macro.tAccount.depositsFrozen, true, 'S2.3A Corralito depositsFrozen');
+assertOk(s2A.outcome.endsWith('victory'), `S2.4A victory (got ${s2A.outcome})`);
+assert.deepEqual(
+  s2A.historyTrace.map((h) => h.inflationPct),
+  getStageConfig(2).historicalInflationRef,
+  'The Stage 2 reference line is the inflation of this route',
+);
+assert.equal(s2A.macro.tAccount.depositsFrozen, true, 'S2.4A Corralito depositsFrozen');
 assertOk(s2A.stats.CT > 0 && s2A.stats.FS > 0 && s2A.stats.RO > 0, 'All stats > 0');
 console.log(
-  `[PASS] Run 2 S2.3A -> CT=${s2A.stats.CT}, FS=${s2A.stats.FS}, RO=${s2A.stats.RO}, P=${s2A.boss.power}/${s2A.boss.maxControlP}, outcome=${s2A.outcome}`,
+  `[PASS] Run 2 S2.4A -> CT=${s2A.stats.CT}, FS=${s2A.stats.FS}, RO=${s2A.stats.RO}, P=${s2A.boss.power}/${s2A.boss.maxControlP}, outcome=${s2A.outcome}`,
 );
 
 // ---------------------------------------------------------------------------
 // RUN 3: Stage 2 Route B (Parallel Universe: Chile Float 2/2 + Sweden Securum + Swiss ELA)
 // ---------------------------------------------------------------------------
 let s2B = createInitialState(2, 'historical');
+s2B = playCard(s2B, 'gl_reserve_pool');
 s2B = playCard(s2B, 'gl_deficit_print', {
   enemyTargetId: enemyId(s2B, 'em_sovereign_debt'),
 });
 s2B = playCard(s2B, 'ar2_currency_board');
-s2B = playCard(s2B, 'gl_reserve_pool');
+s2B = playCard(s2B, 'intl_brazil_urv');
+s2B = endTurn(s2B);
+
+// S2.2B: Blindaje loan + Debt Swap on the deficit
 s2B = playCard(s2B, 'ar2_imf_blindaje', {
   shieldTargetId: playerMinion(s2B, 'gl_reserve_pool')?.instanceId,
 });
+s2B = playCard(s2B, 'gl_debt_restructure', {
+  enemyTargetId: enemyId(s2B, 'em_fiscal_deficit'),
+});
 s2B = endTurn(s2B);
 
-// S2.2B: Chile Float replaces Currency Board (+1 step -> 1/2 -> completes 2/2 Orderly Float on same turn end!)
+// S2.3B: Chile Float replaces Currency Board (+1 step -> 1/2 -> completes 2/2 Orderly Float on same turn end!)
 s2B = playCard(s2B, 'intl_chile_float');
 assert.equal(
   s2B.playerOngoing.find((o) => o.cardId === 'intl_chile_float')?.projectProgress,
@@ -425,34 +461,34 @@ s2B = playCard(s2B, 'gl_fx_intervene', {
   shieldTargetId: playerMinion(s2B, 'intl_sweden_securum')?.instanceId,
 });
 s2B = playCard(s2B, 'gl_debt_restructure', {
-  enemyTargetId: enemyId(s2B, 'em_sovereign_debt'),
+  enemyTargetId: enemyId(s2B, 'em_bank_run_mob'),
 });
 s2B = endTurn(s2B);
 
 assertOk(
   s2B.lastEvents.some((e) => e.type === 'PROJECT_COMPLETED' && e.cardId === 'intl_chile_float'),
-  'Chile Float reaches 2/2 Orderly Float at Turn 2 end',
+  'Chile Float reaches 2/2 Orderly Float at Turn 3 end',
 );
-assert.equal(s2B.routeBranch, 'B', 'S2.3B automatically switched to Route B hand');
+assert.equal(s2B.routeBranch, 'B', 'S2.4B automatically switched to Route B hand');
 
-// S2.3B: Debt Swap on Vulture Fund + SNB Backstop & Rate Hike overkill combo on FX Attack!
+// S2.4B: Debt Swap on Vulture Fund + Rate Hike on FX Attack + SNB Backstop on the contagion core
 s2B = playCard(s2B, 'gl_debt_restructure', {
   enemyTargetId: enemyId(s2B, 'em_vulture_fund'),
-});
-s2B = playCard(s2B, 'intl_swiss_ela', {
-  enemyTargetId: enemyId(s2B, 'em_speculative_attack'),
 });
 s2B = playCard(s2B, 'gl_rate_hike', {
   enemyTargetId: enemyId(s2B, 'em_speculative_attack'),
 });
+s2B = playCard(s2B, 'intl_swiss_ela', {
+  enemyTargetId: enemyId(s2B, 'em_contagion_core'),
+});
 s2B = endTurn(s2B);
 
-assertOk(s2B.boss.power <= s2B.boss.targetP, `S2.3B Boss P (${s2B.boss.power}) <= ${s2B.boss.targetP}`);
-assert.equal(s2B.outcome, 'clean_victory', 'S2.3B outcome = clean_victory');
-assert.equal(s2B.macro.tAccount.badAssets, 0, 'S2.3B Securum cleared bad assets');
-assert.equal(s2B.macro.tAccount.depositsFrozen, false, 'S2.3B avoided deposit freeze');
+assertOk(s2B.boss.power <= s2B.boss.targetP, `S2.4B Boss P (${s2B.boss.power}) <= ${s2B.boss.targetP}`);
+assert.equal(s2B.outcome, 'clean_victory', 'S2.4B outcome = clean_victory');
+assert.equal(s2B.macro.tAccount.badAssets, 0, 'S2.4B Securum cleared bad assets');
+assert.equal(s2B.macro.tAccount.depositsFrozen, false, 'S2.4B avoided deposit freeze');
 console.log(
-  `[PASS] Run 3 S2.3B -> CT=${s2B.stats.CT}, FS=${s2B.stats.FS}, RO=${s2B.stats.RO}, P=${s2B.boss.power}/${s2B.boss.targetP}, outcome=${s2B.outcome} (CPI=${s2B.macro.inflationPct}%)`,
+  `[PASS] Run 3 S2.4B -> CT=${s2B.stats.CT}, FS=${s2B.stats.FS}, RO=${s2B.stats.RO}, P=${s2B.boss.power}/${s2B.boss.targetP}, outcome=${s2B.outcome} (CPI=${s2B.macro.inflationPct}%)`,
 );
 
 console.log('\nALL V4 DETERMINISTIC CAMPAIGN & CONTRACT VERIFICATIONS PASSED 100%!');

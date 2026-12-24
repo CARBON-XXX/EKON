@@ -1,18 +1,15 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Stats, StatKey } from '../engine/types';
 import { createCandleFlameMaterial } from './shaders';
-import {
-  computeDialRollDurationMs,
-  computeSilentDialRollDurationMs,
-  createPedestalPanelTexture,
-  drawPedestalPanelCanvas,
-} from './PedestalCanvasTexture';
-import { Flywheel, createSteam, fitEngineDeck } from './FactoryActivity';
+import { computeDialRollDurationMs, computeSilentDialRollDurationMs } from './dialRoll';
+import { createPedestalPanelTexture, drawPedestalPanelCanvas } from './PedestalCanvasTexture';
+import { Flywheel, WINDOW_COUNT, createFactoryWindows, createSteam } from './FactoryActivity';
+import { candleLight, litByCandle, preloadDeskProps, useDeskProps } from './deskProps';
 import { STATUE_LAYOUT } from './spatialAnchors';
+import { VITAL_THRESHOLDS } from '../data/vitalColor';
 import { audioDirector } from '../audio/AudioDirector';
 import type { SequencerSpeed, StatuePulsesMap, StatuePulseTrigger } from '../sequencer/types';
 
@@ -47,73 +44,19 @@ const BARS_PER_TIER = 10;
 const INGOT_COUNT = 100;
 const barCount = (fs: number) => THREE.MathUtils.clamp(Math.round(fs), 0, INGOT_COUNT);
 const CANDLE_ASH_COUNT = 8;
+/** Where the shaft of the candle starts above its dish, and how long it is at 100 */
+const WAX_FOOT = 0.34;
+const WAX_LENGTH = 1.12;
+const CANDLE_POWER = 0.9;
 const PEDESTAL_SCALE = 0.68;
+const DIAL_GLOW = 0.16;
 
-const PEDESTAL_SHADOW_CASTERS = new Set(['pedestal_walnut_core', 'pedestal_mahogany_skirt']);
-const CANDLE_SHADOW_CASTERS = new Set(['candlestick_holder', 'candle_wax_mesh']);
-const VAULT_SHADOW_CASTERS = new Set(['vault_brass_cage', 'vault_interior_gold_tray']);
-const FACTORY_SHADOW_CASTERS = new Set([
-  'factory_brick_walls',
-  'factory_roofs',
-  'factory_stone_plinth',
-]);
-
-// Preserve the GLB relief and wood grain. The score belongs on the printed dial only.
-function useDeskFinish(scene: THREE.Group) {
-  useLayoutEffect(() => {
-    const restore: Array<() => void> = [];
-    scene.traverse((mesh) => {
-      if (!(mesh instanceof THREE.Mesh) || !(mesh.material instanceof THREE.MeshStandardMaterial)) return;
-      const key = mesh.name;
-      const nickel = ['pedestal_brass_fillets', 'alarm_bulb', 'ruler_ticks', 'cut_preview_ring'].includes(key);
-      const glass = key.startsWith('window_group_') || key === 'factory_skylight_glass';
-      const brick = key === 'factory_brick_walls' || key === 'factory_brick_trim';
-      const stone = key === 'factory_stone_plinth';
-      if (!nickel && !glass && !brick && !stone && key !== 'candle_wax_mesh') return;
-      const original = mesh.material;
-      const mat = original.clone();
-      mat.emissive.set(0);
-      mat.emissiveIntensity = 0;
-      if (nickel || glass) {
-        mat.map = null;
-        mat.metalnessMap = mat.roughnessMap = null;
-        mat.color.set(nickel ? '#E5E3D9' : '#9f8b72');
-        mat.metalness = nickel ? 0.65 : 0.1;
-        mat.roughness = nickel ? 0.34 : 0.39;
-      }
-      if (stone) {
-        mat.color.set('#aaa9ac');
-        mat.normalScale.setScalar(.45);
-      }
-      if (brick) {
-        mat.color.set(key === 'factory_brick_walls' ? '#965443' : '#834939');
-        mat.metalness = 0;
-        mat.roughness = .88;
-        mat.metalnessMap = mat.roughnessMap = null;
-        mat.normalScale.setScalar(.26);
-        // Separate red clay from neutral mortar in the original texture.
-        mat.onBeforeCompile = shader => {
-          shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
-            #ifdef USE_MAP
-              vec3 sampleRGB = texture2D(map, vMapUv).rgb;
-              float kiln = smoothstep(.20, .59, sampleRGB.r);
-              float mortar = smoothstep(.085, .245, sampleRGB.g);
-              vec3 clay = mix(vec3(.77,.78,.83), vec3(1.20,1.16,1.12), kiln);
-              diffuseColor.rgb *= mix(clay, vec3(1.04,1.57,1.65), mortar);
-            #endif
-          `);
-        };
-        mat.customProgramCacheKey = () => 'factoryFiredRedClay';
-      }
-      mesh.material = mat;
-      restore.push(() => {
-        mesh.material = original;
-        mat.dispose();
-      });
-    });
-    return () => restore.forEach(undo => undo());
-  }, [scene]);
-}
+/** Teardrop around the wick; the flame shader reads its height from uv.y */
+const flameGeometry = new THREE.LatheGeometry(
+  [[0.0001, 0], [0.034, 0.010], [0.068, 0.036], [0.094, 0.080], [0.104, 0.128], [0.098, 0.182], [0.078, 0.246], [0.050, 0.318], [0.024, 0.388], [0.0001, 0.45]]
+    .map(([x, y]) => new THREE.Vector2(x, y)),
+  28,
+);
 
 const PedestalBase: React.FC<{
   stat: StatKey;
@@ -154,10 +97,7 @@ const PedestalBase: React.FC<{
   onClickStatue,
   children,
 }) => {
-  const gltf = useGLTF('./assets/models/pedestal_quantized.glb');
-  const pedestalScene = useMemo(() => gltf.scene.clone(true), [gltf.scene]);
-
-  useDeskFinish(pedestalScene);
+  const { part, material } = useDeskProps('statues');
   const rootRef = useRef<THREE.Group>(null);
   const pulseTimer = useRef(0);
   const lastPulseDelta = useRef(0);
@@ -207,11 +147,22 @@ const PedestalBase: React.FC<{
     [stat],
   );
 
+  // A tired bulb behind the paper keeps the dial readable in the dark
+  const dialMaterial = useMemo(() => {
+    const map = panelTexBundle.texture;
+    return new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: '#ffdca8', emissiveIntensity: DIAL_GLOW, roughness: 0.34 });
+  }, [panelTexBundle]);
+  const alarmMaterial = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#4a0d08', emissive: '#ff2410', emissiveIntensity: 0, roughness: 0.22 }),
+    [],
+  );
+  useEffect(() => () => alarmMaterial.dispose(), [alarmMaterial]);
   useEffect(() => {
     return () => {
       panelTexBundle.texture.dispose();
+      dialMaterial.dispose();
     };
-  }, [panelTexBundle]);
+  }, [panelTexBundle, dialMaterial]);
 
   useEffect(() => {
     if (pulseNonce === lastPulseNonceRef.current) return;
@@ -228,43 +179,6 @@ const PedestalBase: React.FC<{
       }
     }
   }, [pulseNonce, pulseDelta, dialMode]);
-
-  useEffect(() => {
-    const replacedMats: Array<{
-      mesh: THREE.Mesh;
-      original: THREE.Material | THREE.Material[];
-      cloned: THREE.Material;
-    }> = [];
-
-    pedestalScene.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      obj.raycast = NOOP_RAYCAST;
-      obj.castShadow = PEDESTAL_SHADOW_CASTERS.has(obj.name);
-      obj.receiveShadow = true;
-
-      if (obj.name === 'panel_screen') {
-        const orig = obj.material;
-        const mat = (orig as THREE.MeshStandardMaterial).clone();
-        mat.map = panelTexBundle.texture;
-        mat.color.set('#FFFFFF');
-        mat.emissive.set(0);
-        mat.emissiveMap = null;
-        mat.emissiveIntensity = 0;
-        mat.roughness = 0.69;
-        mat.metalness = 0.02;
-        mat.needsUpdate = true;
-        obj.material = mat;
-        replacedMats.push({ mesh: obj, original: orig, cloned: mat });
-      }
-    });
-
-    return () => {
-      for (const item of replacedMats) {
-        item.mesh.material = item.original;
-        item.cloned.dispose();
-      }
-    };
-  }, [pedestalScene, panelTexBundle]);
 
   // Trigger magnitude-scaled mechanical wheel roll when stat value changes (direct silent .set() on loading/init/reset!)
   useEffect(() => {
@@ -400,6 +314,11 @@ const PedestalBase: React.FC<{
     if (tapNudgeTimer.current > 0) {
       tapNudgeTimer.current = Math.max(0, tapNudgeTimer.current - dt);
     }
+
+    // The caged lamp warns of a card this gauge cannot pay for, and of a gauge that is nearly empty
+    const alarm = metaRef.current.isDanger || rollRef.current.targetVal <= VITAL_THRESHOLDS.red;
+    const alarmGlow = !alarm ? 0 : reducedMotion ? 1.5 : 1.35 + 0.85 * Math.sin(t * 5.2);
+    alarmMaterial.emissiveIntensity = THREE.MathUtils.damp(alarmMaterial.emissiveIntensity, alarmGlow, 14, dt);
 
     // Drive continuous 3D rolling-wheel counter canvas + progressive ratchet ticks (ceremonial only)
     const r = rollRef.current;
@@ -646,42 +565,11 @@ const PedestalBase: React.FC<{
         <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
       </mesh>
 
-      {/* Low Ornate Mahogany & Patinated-Bronze Architectural Instrument Plinth */}
+      {/* The candle stands on a card cabinet, the strongbox on its shipping crate, the works on the table itself */}
       {riserHeight > 0.02 && (
-        <group position={[position[0], 0, position[2]]} rotation={[0, rotationY, 0]}>
-          {/* Molded wide plinth foot */}
-          <mesh position={[0, 0.032, 0]} receiveShadow raycast={NOOP_RAYCAST}>
-            <boxGeometry args={[1.54, 0.064, 1.18]} />
-            <meshStandardMaterial color="#170F0A" roughness={0.8} metalness={0.14} />
-          </mesh>
-          {/* Patinated bronze base fillet */}
-          <mesh position={[0, 0.072, 0]} receiveShadow raycast={NOOP_RAYCAST}>
-            <boxGeometry args={[1.48, 0.02, 1.13]} />
-            <meshStandardMaterial color="#7C633E" roughness={0.44} metalness={0.76} />
-          </mesh>
-          {/* Recessed dark walnut body (main plinth silhouette shadow caster) */}
-          <mesh position={[0, riserHeight * 0.5, 0]} castShadow receiveShadow raycast={NOOP_RAYCAST}>
-            <boxGeometry args={[1.38, Math.max(0.04, riserHeight - 0.04), 1.04]} />
-            <meshStandardMaterial color="#231710" roughness={0.76} metalness={0.1} />
-          </mesh>
-          {/* Four vertical antique-bronze corner pilasters */}
-          {[
-            [-0.67, -0.5],
-            [0.67, -0.5],
-            [-0.67, 0.5],
-            [0.67, 0.5],
-          ].map(([cx, cz], idx) => (
-            <mesh key={idx} position={[cx, riserHeight * 0.5, cz]} raycast={NOOP_RAYCAST}>
-              <boxGeometry args={[0.072, riserHeight, 0.072]} />
-              <meshStandardMaterial color="#8A6E44" roughness={0.4} metalness={0.8} />
-            </mesh>
-          ))}
-          {/* Beveled patinated antique-bronze top cornice crown */}
-          <mesh position={[0, riserHeight - 0.022, 0]} receiveShadow raycast={NOOP_RAYCAST}>
-            <boxGeometry args={[1.46, 0.044, 1.12]} />
-            <meshStandardMaterial color="#8A6F46" roughness={0.4} metalness={0.78} />
-          </mesh>
-        </group>
+        <mesh geometry={part(stat === 'CT' ? 'riser_ct' : 'riser_fs')} material={material}
+          position={[position[0], 0, position[2]]} rotation={[0, rotationY, 0]}
+          castShadow receiveShadow raycast={NOOP_RAYCAST} />
       )}
 
       <group
@@ -690,7 +578,9 @@ const PedestalBase: React.FC<{
         rotation={[0, rotationY, 0]}
         scale={PEDESTAL_SCALE}
       >
-        <primitive object={pedestalScene} />
+        <mesh geometry={part('box_body')} material={material} castShadow receiveShadow raycast={NOOP_RAYCAST} />
+        <mesh geometry={part('box_screen')} material={dialMaterial} receiveShadow raycast={NOOP_RAYCAST} />
+        <mesh geometry={part('box_bulb')} material={alarmMaterial} raycast={NOOP_RAYCAST} />
         {/* Mount each vital prop flush on top deck at local [0, 0.72, -0.07] */}
         <group position={[0, 0.72, -0.07]}>{children}</group>
       </group>
@@ -699,8 +589,8 @@ const PedestalBase: React.FC<{
 };
 
 /**
- * Vital 01: CT Currency Trust Candle (`vital_ct_candle.glb` + `candleFlameShader`)
- * The brass rule tracks wax height. Its nickel collar marks a pending cost.
+ * Vital 01: CT. A tallow candle beside a steel rule. The wax burns down with the value, and a red wire on the rule
+ * marks what a card would leave.
  */
 const CTCandleProp: React.FC<{
   value: number;
@@ -711,13 +601,14 @@ const CTCandleProp: React.FC<{
   silentInit?: boolean;
   silentResetKey?: string;
 }> = ({ value, cost, pulseNonce, pulseDelta, sequencerSpeed = 1, silentInit = false, silentResetKey = '' }) => {
-  const gltf = useGLTF('./assets/models/vital_ct_candle.glb');
-  const scene = useMemo(() => gltf.scene.clone(true), [gltf.scene]);
-  useDeskFinish(scene);
+  const { part, material } = useDeskProps('statues');
+  const waxMaterial = useMemo(() => litByCandle(material.clone(), 1), [material]);
+  useEffect(() => () => waxMaterial.dispose(), [waxMaterial]);
 
-  const candleBodyRef = useRef<THREE.Object3D | null>(null);
-  const flameMeshRef = useRef<THREE.Mesh | null>(null);
-  const cutRingRef = useRef<THREE.Object3D | null>(null);
+  const candleBodyRef = useRef<THREE.Mesh>(null);
+  const candleTopRef = useRef<THREE.Mesh>(null);
+  const flameMeshRef = useRef<THREE.Mesh>(null);
+  const cutRingRef = useRef<THREE.Mesh>(null);
   const ashRef = useRef<THREE.InstancedMesh>(null);
   const currentScaleY = useRef(Math.max(0.08, value / 100));
   const lastSilentKeyRef = useRef(silentResetKey);
@@ -771,27 +662,8 @@ const CTCandleProp: React.FC<{
     }
   }, [pulseNonce, pulseDelta]);
 
-  useEffect(() => {
-    scene.traverse((obj) => {
-      if (obj.name === 'candle_body') candleBodyRef.current = obj;
-      if (obj.name === 'cut_preview_ring') {
-        cutRingRef.current = obj;
-        obj.visible = false;
-      }
-      if (obj instanceof THREE.Mesh) {
-        obj.raycast = NOOP_RAYCAST;
-        if (obj.name === 'candle_flame') {
-          obj.material = flameMat;
-          obj.castShadow = false;
-          obj.receiveShadow = false;
-          flameMeshRef.current = obj;
-        } else {
-          obj.castShadow = CANDLE_SHADOW_CASTERS.has(obj.name);
-          obj.receiveShadow = true;
-        }
-      }
-    });
-  }, [scene, flameMat]);
+  // A light that stays behind when the candle is gone would shine on the other gauges
+  useEffect(() => () => { candleLight.power.value = 0; }, []);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -811,7 +683,9 @@ const CTCandleProp: React.FC<{
       candleBodyRef.current.scale.y = currentScaleY.current;
     }
 
-    const flameY = 0.34 + 1.12 * currentScaleY.current + 0.025;
+    const waxTop = WAX_FOOT + WAX_LENGTH * currentScaleY.current;
+    if (candleTopRef.current) candleTopRef.current.position.y = waxTop;
+    const flameY = waxTop + 0.048;
     if (flameMeshRef.current) {
       flameMeshRef.current.position.y = flameY;
       flameMeshRef.current.visible = value > 0;
@@ -830,6 +704,10 @@ const CTCandleProp: React.FC<{
           ? 1 + Math.sin((meltTimer.current / 0.56) * Math.PI) * 0.24
           : 1;
       flameMeshRef.current.scale.set(widthScale, Math.max(0.32, surge), widthScale);
+      flameMeshRef.current.getWorldPosition(candleLight.position.value);
+      candleLight.position.value.y += 0.10;
+      const flicker = 1 + 0.07 * Math.sin(t * 7.3) + 0.05 * Math.sin(t * 12.7 + 1.9) + 0.03 * Math.sin(t * 23.1);
+      candleLight.power.value = value > 0 ? CANDLE_POWER * flicker * (0.55 + 0.45 * currentScaleY.current) * Math.max(0.4, surge) : 0;
     }
 
     flameMat.uniforms.uTime.value = t;
@@ -859,14 +737,19 @@ const CTCandleProp: React.FC<{
       cutRingRef.current.visible = showRing;
       if (showRing) {
         const afterRatio = THREE.MathUtils.clamp((value - cost) / 100, 0.08, 1.0);
-        cutRingRef.current.position.y = 0.34 + 1.12 * afterRatio;
+        cutRingRef.current.position.y = WAX_FOOT + WAX_LENGTH * afterRatio;
       }
     }
   });
 
   return (
     <group scale={0.94}>
-      <primitive object={scene} />
+      <mesh geometry={part('candle_holder')} material={material} castShadow receiveShadow raycast={NOOP_RAYCAST} />
+      <mesh ref={candleBodyRef} geometry={part('candle_body')} material={waxMaterial} position={[0, WAX_FOOT, 0]}
+        castShadow receiveShadow raycast={NOOP_RAYCAST} />
+      <mesh ref={candleTopRef} geometry={part('candle_top')} material={waxMaterial} receiveShadow raycast={NOOP_RAYCAST} />
+      <mesh ref={cutRingRef} geometry={part('cut_preview_ring')} material={material} visible={false} raycast={NOOP_RAYCAST} />
+      <mesh ref={flameMeshRef} geometry={flameGeometry} material={flameMat} position={[0.022, 0, 0.005]} raycast={NOOP_RAYCAST} />
       <instancedMesh
         ref={ashRef}
         args={[undefined, undefined, CANDLE_ASH_COUNT]}
@@ -949,10 +832,7 @@ function createBullionBar() {
   return geometry;
 }
 
-/**
- * Vital 02: FS Financial Stability Reserve Vault (`vital_fs_vaultbox.glb` + 100 instanced bars)
- * Ten interlocked courses of cast gold sit on the interior tray.
- */
+/** Vital 02: FS. A cash cage with one bar of gold for every point, ten courses laid crosswise in turn. */
 const FSVaultProp: React.FC<{
   value: number;
   cost: number;
@@ -962,9 +842,7 @@ const FSVaultProp: React.FC<{
   silentInit?: boolean;
   silentResetKey?: string;
 }> = ({ value, cost, pulseNonce, pulseDelta, sequencerSpeed = 1, silentInit = false, silentResetKey = '' }) => {
-  const gltf = useGLTF('./assets/models/vital_fs_vaultbox.glb');
-  const scene = useMemo(() => gltf.scene.clone(true), [gltf.scene]);
-  useDeskFinish(scene);
+  const { part, material } = useDeskProps('statues');
 
   const instRef = useRef<THREE.InstancedMesh>(null);
   const dummy = useMemo(() => new THREE.Object3D(), []);
@@ -988,29 +866,14 @@ const FSVaultProp: React.FC<{
     }
   }, [pulseNonce, pulseDelta]);
 
-  const { ingotGeom, ingotMat } = useMemo(() => {
-    const prototype = scene.getObjectByName('ingot_prototype');
-    const grain = prototype instanceof THREE.Mesh ? prototype.material.normalMap : null;
-    if (prototype) prototype.visible = false;
-    return {
-      ingotGeom: createBullionBar(),
-      ingotMat: new THREE.MeshStandardMaterial({
-        color: '#ffe29c', metalness: .79, roughness: .33, envMapIntensity: 3.25,
-        map: createAssayStamp(),
-        normalMap: grain, normalScale: new THREE.Vector2(.58,.58),
-        vertexColors: true,
-      }),
-    };
-  }, [scene]);
-
-  useLayoutEffect(() => {
-    scene.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      obj.raycast = NOOP_RAYCAST;
-      obj.castShadow = VAULT_SHADOW_CASTERS.has(obj.name);
-      obj.receiveShadow = obj.name !== 'glass_case';
-    });
-  }, [scene]);
+  const { ingotGeom, ingotMat } = useMemo(() => ({
+    ingotGeom: createBullionBar(),
+    ingotMat: new THREE.MeshStandardMaterial({
+      color: '#ecb850', metalness: .92, roughness: .36, envMapIntensity: 2.3,
+      map: createAssayStamp(),
+      vertexColors: true,
+    }),
+  }), []);
 
   useEffect(() => {
     return () => {
@@ -1068,6 +931,16 @@ const FSVaultProp: React.FC<{
   useEffect(() => {
     dirtyRef.current = true;
   }, [cost]);
+
+  // No two bars were cast from quite the same melt
+  useEffect(() => {
+    const tone = new THREE.Color();
+    for (let i = 0; i < INGOT_COUNT; i++) {
+      const v = Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1;
+      instRef.current?.setColorAt(i, tone.setRGB(0.72 + 0.36 * v, 0.70 + 0.34 * v, 0.62 + 0.30 * v));
+    }
+    if (instRef.current?.instanceColor) instRef.current.instanceColor.needsUpdate = true;
+  }, []);
 
   useFrame(({ clock }, rawDelta) => {
     if (!instRef.current) return;
@@ -1164,7 +1037,7 @@ const FSVaultProp: React.FC<{
 
   return (
     <group scale={1.0}>
-      <primitive object={scene} />
+      <mesh geometry={part('vault_cage')} material={material} castShadow receiveShadow raycast={NOOP_RAYCAST} />
       <group position={[0, 0.109, 0]}>
         <instancedMesh
           ref={instRef}
@@ -1178,7 +1051,10 @@ const FSVaultProp: React.FC<{
   );
 };
 
-// Output drives steam through the twin chimneys + tactile piston chug / dark-soot shudder on statue feedback.
+/** The output that lights each window, left to right along each row; the last one is the glass in the roof */
+const WINDOW_THRESHOLDS = [76, 88, 96, 36, 52, 67, 1, 17, 10, 25, 44, 60, 80];
+
+/** Vital 03: RO. Output lights the windows one by one, turns the flywheel and feeds the two stacks. */
 const ROFactoryProp: React.FC<{
   value: number;
   pulseNonce: number;
@@ -1186,9 +1062,7 @@ const ROFactoryProp: React.FC<{
   sequencerSpeed?: SequencerSpeed;
   reducedMotion: boolean;
 }> = ({ value, pulseNonce, pulseDelta, sequencerSpeed = 1, reducedMotion }) => {
-  const gltf = useGLTF('./assets/models/vital_ro_factory.glb');
-  const scene = useMemo(() => gltf.scene.clone(true), [gltf.scene]);
-  useDeskFinish(scene);
+  const { part, material } = useDeskProps('statues');
 
   const factoryGrpRef = useRef<THREE.Group>(null);
   const steam = useMemo(createSteam, []);
@@ -1197,23 +1071,9 @@ const ROFactoryProp: React.FC<{
   const lastPulseNonceRef = useRef(pulseNonce);
   const pulseTimerRef = useRef(0);
   const pulseDeltaRef = useRef(0);
-  const panes = useRef<Array<{ mat: THREE.MeshStandardMaterial; threshold: number }>>([]);
-  useLayoutEffect(() => fitEngineDeck(scene), [scene]);
+  const windows = useMemo(() => createFactoryWindows(part), [part]);
+  useEffect(() => () => { windows.geometry.dispose(); windows.material.dispose(); }, [windows]);
   useEffect(() => () => { steam.geometry.dispose(); steam.material.dispose(); }, [steam]);
-  useLayoutEffect(() => {
-    const thresholds = [76, 88, 96, 36, 52, 67, 1, 17, 10, 25, 44, 60];
-    panes.current = [];
-    scene.traverse(obj => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      const match = /^window_group_(\d+)$/.exec(obj.name);
-      if (!match && obj.name !== 'factory_skylight_glass') return;
-      const mat = obj.material as THREE.MeshStandardMaterial;
-      mat.color.set('#494749');
-      mat.emissive.set('#ffbf79');
-      panes.current.push({mat,threshold:match ? thresholds[Number(match[1])-1] : 80});
-    });
-  }, [scene]);
-
   useEffect(() => {
     if (value !== prevValueRef.current) {
       prevValueRef.current = value;
@@ -1229,15 +1089,6 @@ const ROFactoryProp: React.FC<{
       pulseDeltaRef.current = pulseDelta;
     }
   }, [pulseNonce, pulseDelta]);
-
-  useLayoutEffect(() => {
-    scene.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      obj.raycast = NOOP_RAYCAST;
-      obj.castShadow = FACTORY_SHADOW_CASTERS.has(obj.name);
-      obj.receiveShadow = true;
-    });
-  }, [scene]);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -1273,10 +1124,11 @@ const ROFactoryProp: React.FC<{
     }
 
     const surge = Math.sin(pFrac * Math.PI) * (isGain ? 1 : -1);
-    for (const {mat,threshold} of panes.current) {
-      const target = value >= threshold ? .12 + activity*.43 + surge*.08 : 0;
-      mat.emissiveIntensity = reducedMotion || value === 0 ? target
-        : THREE.MathUtils.damp(mat.emissiveIntensity,target,10,dt);
+    const { uLevel, uTime } = windows.material.uniforms;
+    if (!reducedMotion) uTime.value = t;
+    for (let i = 0; i < WINDOW_COUNT; i++) {
+      const target = value >= WINDOW_THRESHOLDS[i] ? 0.62 + activity * 0.38 + surge * 0.18 : 0;
+      uLevel.value[i] = reducedMotion || value === 0 ? target : THREE.MathUtils.damp(uLevel.value[i], target, 10, dt);
     }
     const {flow, outputLevel, pulse} = steam.material.uniforms;
     if (!reducedMotion) flow.value += dt * (.32 + activity*.47 + Math.abs(surge)*.18);
@@ -1286,8 +1138,9 @@ const ROFactoryProp: React.FC<{
 
   return (
     <group ref={factoryGrpRef} scale={1.02}>
-      <primitive object={scene} />
-      <Flywheel speed={activity} still={reducedMotion} />
+      <mesh geometry={part('factory_body')} material={material} castShadow receiveShadow raycast={NOOP_RAYCAST} />
+      <mesh geometry={windows.geometry} material={windows.material} raycast={NOOP_RAYCAST} />
+      <Flywheel geometry={part('flywheel')} material={material} speed={activity} still={reducedMotion} />
       <mesh visible={activity > 0} geometry={steam.geometry} material={steam.material}
         raycast={NOOP_RAYCAST} frustumCulled={false} />
     </group>
@@ -1421,7 +1274,4 @@ export const VitalPedestals: React.FC<VitalPedestalsProps> = ({
   );
 };
 
-useGLTF.preload('./assets/models/pedestal_quantized.glb');
-useGLTF.preload('./assets/models/vital_ct_candle.glb');
-useGLTF.preload('./assets/models/vital_fs_vaultbox.glb');
-useGLTF.preload('./assets/models/vital_ro_factory.glb');
+preloadDeskProps('statues');

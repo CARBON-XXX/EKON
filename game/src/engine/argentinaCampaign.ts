@@ -77,12 +77,14 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
       targetP: 16,
       maxControlP: 26,
     },
-    // Mapped from Stage 1 Historical Route CT trajectory
-    historicalInflationRef: [11.7, 148.5, 375.3, 328.8],
+    // Inflation along the scripted historical route (played and compared in verify.ts, Run 1A)
+    historicalInflationRef: [18.0, 71.2, 158.7, 181.2, 113.8],
     subturns: [
       {
         subturn: 1,
         yearLabel: '1946–1974',
+        until: '1974',
+        record: { en: 'Inflation of 24% in 1974', zh: '1974 年通胀 24%' },
         shock: { ms: 1, dlf: 1 },
         headline: {
           en: 'BCRA Nationalization & Deficit Printing',
@@ -102,33 +104,59 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
       },
       {
         subturn: 2,
-        yearLabel: '1975–1988',
+        yearLabel: '1975–1984',
+        until: '1984',
+        record: { en: 'Inflation of 444% in 1976', zh: '1976 年通胀 444%' },
         shock: { piE: 8, md: -1, rp: 2 },
         headline: {
-          en: 'El Rodrigazo & Plan Austral',
-          zh: '休克调价与奥币计划',
+          en: 'El Rodrigazo & Foreign Debt',
+          zh: '休克调价与外债',
         },
         bossPowerIncrease: 26,
         spawnEnemyId: 'em_wage_price_spiral',
-        spawnEnemyIds: ['em_wage_price_spiral', 'em_panic_rumor'],
+        spawnEnemyIds: ['em_wage_price_spiral', 'em_sovereign_debt'],
+        historicalHand: [
+          'ar1_rodrigazo_adjust',
+          'gl_price_control',
+          'gl_tax_bureau',
+          'gl_debt_restructure',
+          'intl_brazil_urv',
+        ],
+        milestoneCardIds: ['ar1_rodrigazo_adjust'],
+      },
+      {
+        subturn: 3,
+        yearLabel: '1985–1988',
+        until: '1988',
+        record: { en: 'Inflation of 672% in 1985', zh: '1985 年通胀 672%' },
+        shock: { piE: 4, res: -2, dep: -2 },
+        headline: {
+          en: 'Plan Austral & the Price Freeze',
+          zh: '奥币计划与物价冻结',
+        },
+        bossPowerIncrease: 28,
+        spawnEnemyId: 'em_fiscal_deficit',
+        spawnEnemyIds: ['em_fiscal_deficit', 'em_panic_rumor'],
         historicalHand: [
           'ar1_austral_plan',
           'gl_price_control',
-          'ar1_rodrigazo_adjust',
-          'gl_tax_bureau',
-          'intl_brazil_urv',
+          'gl_reserve_pool',
+          'gl_fx_intervene',
+          'gl_rate_hike',
         ],
         milestoneCardIds: ['ar1_austral_plan'],
       },
       {
-        subturn: 3,
+        subturn: 4,
         yearLabel: '1989–1990',
+        until: '1990',
+        record: { en: 'Inflation of 3,079% in 1989', zh: '1989 年通胀 3,079%' },
         shock: { piE: 15, md: -2, res: -3, dep: -3 },
         headline: {
           en: '1989 Inflation Peak & Plan Bonex',
           zh: '1989 年通胀峰值与定存换债',
         },
-        bossPowerIncrease: 26,
+        bossPowerIncrease: 29,
         spawnEnemyId: 'em_parallel_dollar',
         spawnEnemyIds: ['em_parallel_dollar', 'em_shadow_mint', 'em_vulture_fund'],
         historicalHand: [
@@ -176,12 +204,14 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
       targetP: 16,
       maxControlP: 27,
     },
-    // Mapped from Stage 2 Route A CT trajectory
-    historicalInflationRef: [18.0, 4.9, 15.6, 236.2],
+    // Inflation along the scripted historical route (played and compared in verify.ts, Run 2)
+    historicalInflationRef: [20.8, 14.5, 15.6, 25.6, 44.4],
     subturns: [
       {
         subturn: 1,
-        yearLabel: '1991–2000',
+        yearLabel: '1991–1994',
+        until: '1994',
+        record: { en: 'Inflation of 3.9% by late 1994', zh: '1994 年末通胀 3.9%' },
         shock: { slf: 1, dlf: 2 },
         headline: {
           en: 'Convertibility Law & Reserve Pool',
@@ -195,19 +225,43 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
           'gl_ela_window',
           'ar2_currency_board',
           'gl_reserve_pool',
-          'ar2_imf_blindaje',
+          'intl_brazil_urv',
         ],
         milestoneCardIds: ['ar2_currency_board'],
       },
       {
         subturn: 2,
+        yearLabel: '1995–2000',
+        until: '2000',
+        record: { en: 'Prices fell 1.8% in 1999', zh: '1999 年物价下跌 1.8%' },
+        shock: { res: -3, dep: -3, dlf: 1, rp: 2 },
+        headline: {
+          en: 'Tequila Shock & Recession',
+          zh: '龙舌兰冲击与衰退',
+        },
+        bossPowerIncrease: 28,
+        spawnEnemyId: 'em_contagion_core',
+        spawnEnemyIds: ['em_contagion_core', 'em_fiscal_deficit'],
+        historicalHand: [
+          'ar2_imf_blindaje',
+          'gl_fiscal_austerity',
+          'gl_ela_window',
+          'gl_debt_restructure',
+          'gl_rate_hike',
+        ],
+        milestoneCardIds: ['ar2_imf_blindaje'],
+      },
+      {
+        subturn: 3,
         yearLabel: '2001 (Q1–Q3)',
+        until: '2001/9',
+        record: { en: 'Prices fell 1.5% in 2001', zh: '2001 年物价下跌 1.5%' },
         shock: { res: -6, dep: -6, slf: -2, rp: 3 },
         headline: {
           en: 'Bank Run & Exchange-Rate Fork',
           zh: '存款挤兑与汇率分叉',
         },
-        bossPowerIncrease: 24,
+        bossPowerIncrease: 28,
         spawnEnemyId: 'em_bank_run_mob',
         spawnEnemyIds: ['em_bank_run_mob', 'em_credit_downgrade'],
         historicalHand: [
@@ -220,14 +274,16 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
         milestoneCardIds: ['ar2_patacones'],
       },
       {
-        subturn: 3,
+        subturn: 4,
         yearLabel: 'Dec 2001 – Jan 2002',
+        until: '2002/1',
+        record: { en: 'Inflation of 41% in 2002', zh: '2002 年通胀 41%' },
         shock: { slf: -2, rp: 4, piE: 4 },
         headline: {
           en: 'Corralito Freeze & Sovereign Default',
           zh: '存款冻结与主权违约',
         },
-        bossPowerIncrease: 22,
+        bossPowerIncrease: 28,
         spawnEnemyId: 'em_speculative_attack',
         spawnEnemyIds: ['em_speculative_attack', 'em_contagion_core', 'em_vulture_fund'],
         // Route A (intl_chile_float NOT active)
@@ -308,18 +364,31 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 1,
     subturn: 2,
     mode: 'historical',
-    headlineZh: '奥币与通胀',
-    headlineEn: '1975–1988 · El Rodrigazo and Plan Austral',
+    headlineZh: '休克调价',
+    headlineEn: '1975–1984 · El Rodrigazo and Foreign Debt',
     bodyZh:
-      '1975 年“罗德里加索”大幅贬值后，物价涨幅突破三位数，工资与房租普遍按月与通胀挂钩。1985 年政府发行新币奥斯特拉尔并固定汇率，但未能停止赤字发钞，外汇储备持续消耗，固定汇率最终难以维持。',
+      '1975 年 6 月，经济部长罗德里戈把美元官价一次上调约 160%，燃料价格最多上调 180%，次年通胀率达到 444%。此后工资与合同普遍跟着物价调整，政府大量举借外债，1982 年债务危机后又回头依靠央行发钞。',
     bodyEn:
-      'After the 1975 El Rodrigazo devaluation, inflation crossed triple digits and wages and contracts became indexed to past prices. In 1985 Plan Austral introduced a pegged currency, but continued deficit printing drained foreign reserves and undermined the peg.',
+      'In June 1975 minister Celestino Rodrigo raised the official dollar rate by about 160% and fuel prices by up to 180%; inflation hit 444% in 1976. Wages and contracts then followed prices, and the state borrowed abroad until the 1982 debt crisis sent it back to printing.',
   }),
 
   s1_t3: buildBriefing({
     key: 's1_t3',
     stage: 1,
     subturn: 3,
+    mode: 'historical',
+    headlineZh: '奥币计划',
+    headlineEn: '1985–1988 · Plan Austral and the Price Freeze',
+    bodyZh:
+      '1985 年 6 月，政府以 1 奥斯特拉尔兑换 1,000 旧比索，同时冻结物价、工资与汇率，月通胀率从近 30% 降到 2% 左右。但财政赤字没有消除，发钞再度增加，守住汇率不断消耗外储，到 1988 年通胀重新加速。',
+    bodyEn:
+      'In June 1985 one austral replaced 1,000 old pesos while prices, wages and the exchange rate were frozen. Monthly inflation fell from nearly 30% to about 2%. Deficits remained, printing resumed, defending the rate used up reserves, and by 1988 inflation was speeding up again.',
+  }),
+
+  s1_t4: buildBriefing({
+    key: 's1_t4',
+    stage: 1,
+    subturn: 4,
     mode: 'historical',
     headlineZh: '通胀峰值',
     headlineEn: '1989–1990 · 3,079% CPI Peak and Plan Bonex',
@@ -336,7 +405,7 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     subturn: 1,
     mode: 'historical',
     headlineZh: '货币局法案',
-    headlineEn: '1991–2000 · The Convertibility Law and Dollar Debt',
+    headlineEn: '1991–1994 · The Convertibility Law and Dollar Debt',
     bodyZh:
       '1991 年阿根廷通过《可兑换法》，立法规定 1 比索等于 1 美元且须由 100% 外汇储备背书，三年内年通胀率降至 3.9%。但央行由此丧失自主发钞与最后贷款人职能，财政缺口主要依赖发行美元外债弥补，债务负担不断累积。',
     bodyEn:
@@ -348,6 +417,19 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 2,
     subturn: 2,
     mode: 'historical',
+    headlineZh: '龙舌兰冲击',
+    headlineEn: '1995–2000 · Tequila Shock and Recession',
+    bodyZh:
+      '1994 年底墨西哥比索贬值，资金随即撤离阿根廷，储户大量提款，而货币局不允许央行自由放贷救助。1998 年起经济陷入衰退，物价转为下跌，税收减少。2000 年 12 月，国际货币基金组织牵头提供约 400 亿美元的“金融装甲”贷款。',
+    bodyEn:
+      'Mexico’s devaluation in December 1994 pulled capital and deposits out of Argentina while the currency board barred free central-bank lending. Recession began in 1998, prices fell and tax revenue shrank. In December 2000 the IMF led a rescue package of about $40 billion.',
+  }),
+
+  s2_t3: buildBriefing({
+    key: 's2_t3',
+    stage: 2,
+    subturn: 3,
+    mode: 'historical',
     headlineZh: '存款挤兑',
     headlineEn: '2001 · Systemic Bank Run and Provincial Patacones',
     bodyZh:
@@ -356,10 +438,10 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
       'In its fourth year of recession in 2001, cash-strapped provinces issued Patacones bonds to pay salaries, undermining market faith in the 1:1 dollar peg. Depositors withdrew roughly 20% of bank deposits over the year, depleting banking reserves.',
   }),
 
-  s2_t3: buildBriefing({
-    key: 's2_t3',
+  s2_t4: buildBriefing({
+    key: 's2_t4',
     stage: 2,
-    subturn: 3,
+    subturn: 4,
     mode: 'historical',
     headlineZh: '存款冻结令',
     headlineEn: 'Dec 2001 – Jan 2002 · Corralito and $95B Default',
@@ -369,10 +451,10 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
       'On Dec 1, 2001, the government imposed the Corralito cap limiting withdrawals to $250/week, triggering nationwide protests and rapid presidential turnover. On Dec 23 Congress halted ~$95B–$100B in foreign debt; in Jan 2002 Convertibility ended and real GDP fell 10.9%.',
   }),
 
-  s2_t3_b: buildBriefing({
-    key: 's2_t3_b',
+  s2_t4_b: buildBriefing({
+    key: 's2_t4_b',
     stage: 2,
-    subturn: 3,
+    subturn: 4,
     mode: 'historical',
     headlineZh: '浮动汇率退出',
     headlineEn: 'Dec 2001 · Floating Exit and Backstop Defense',
@@ -402,17 +484,30 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     subturn: 2,
     mode: 'random',
     headlineZh: '物价螺旋',
-    headlineEn: '1975–1988 · Wage-Price Spiral Escalation',
+    headlineEn: '1975–1984 · Wage-Price Spiral and Foreign Debt',
     bodyZh:
-      '1975 年大幅贬值后，工资与物价全面指数化，通胀形成自我强化机制。请留意具有阻挡效果的敌方牌，及时清理再压低危机压力。',
+      '1975 年大幅贬值后，工资与物价互相追赶，通胀自我强化，外债也同步攀升。本回合的两张敌方牌都有阻挡效果，请先清理它们，再直接压低危机压力。',
     bodyEn:
-      'Following the 1975 devaluation, indexed wages and contracts made inflation self-reinforcing. Watch for enemy cards with Block and clear them before reducing Crisis Pressure directly.',
+      'After the 1975 devaluation wages and prices chased each other, inflation fed itself and foreign debt climbed. Both enemy cards of this turn Block; clear them before reducing Crisis Pressure directly.',
   }),
 
   random_s1_t3: buildBriefing({
     key: 'random_s1_t3',
     stage: 1,
     subturn: 3,
+    mode: 'random',
+    headlineZh: '新币试验',
+    headlineEn: '1985–1988 · A New Currency on Trial',
+    bodyZh:
+      '1985 年发行的新币一度压低了物价，但赤字与发钞没有停止，市场信心很快回落。本回合的「财政赤字」每存活一回合就会变强，请尽早清理，为最后的压力判定留出余量。',
+    bodyEn:
+      'The new currency of 1985 slowed prices for a while, but deficits and printing went on and confidence faded. This turn’s Fiscal Deficit card grows with every turn it survives; clear it early and leave room for the final pressure check.',
+  }),
+
+  random_s1_t4: buildBriefing({
+    key: 'random_s1_t4',
+    stage: 1,
+    subturn: 4,
     mode: 'random',
     headlineZh: '地下美元',
     headlineEn: '1989–1990 · Currency Substitution and Resolution',
@@ -428,7 +523,7 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     subturn: 1,
     mode: 'random',
     headlineZh: '美元外债',
-    headlineEn: '1991–2000 · Dollar Debt and Peg Pressure',
+    headlineEn: '1991–1994 · Dollar Debt and Peg Pressure',
     bodyZh:
       '1991 年货币局法案迅速压低了通胀，但美元外债不断攀升，且央行失去了自由提供流动性的空间。请尽早建立银行护盾，准备应对后续提现冲击。',
     bodyEn:
@@ -440,6 +535,19 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 2,
     subturn: 2,
     mode: 'random',
+    headlineZh: '危机传染',
+    headlineEn: '1995–2000 · Contagion and Recession',
+    bodyZh:
+      '墨西哥危机引发的资金外流波及阿根廷，1998 年后经济又陷入衰退，赤字扩大。本回合的「连锁抛售潮」会不断生成新的抛盘，请先消灭源头，再加固银行护盾。',
+    bodyEn:
+      'Capital flight after Mexico’s crisis spread to Argentina, and the recession from 1998 widened the deficit. This turn’s Contagion card keeps spawning new selling; remove the source first, then reinforce your banking shields.',
+  }),
+
+  random_s2_t3: buildBriefing({
+    key: 'random_s2_t3',
+    stage: 2,
+    subturn: 3,
+    mode: 'random',
     headlineZh: '银行挤兑',
     headlineEn: '2001 · Depositor Withdrawals and Reserves',
     bodyZh:
@@ -448,10 +556,10 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
       'In 2001 provincial scrip undermined peg credibility and triggered a 20% deposit run. Decide whether to reinforce bank buffers, bypass regime locks, or switch to a floating exchange rate.',
   }),
 
-  random_s2_t3: buildBriefing({
-    key: 'random_s2_t3',
+  random_s2_t4: buildBriefing({
+    key: 'random_s2_t4',
     stage: 2,
-    subturn: 3,
+    subturn: 4,
     mode: 'random',
     headlineZh: '汇率狙击',
     headlineEn: 'Dec 2001 – Jan 2002 · Speculative Attack',
@@ -490,9 +598,9 @@ export function getSubturnBriefing(
       return SUBTURN_BRIEFINGS[randKey];
     }
   }
-  if (stage === 2 && subturn === 3 && routeBranch === 'B' && SUBTURN_BRIEFINGS.s2_t3_b) {
-    return SUBTURN_BRIEFINGS.s2_t3_b;
-  }
   const histKey = `s${stage}_t${subturn}`;
+  if (routeBranch === 'B' && SUBTURN_BRIEFINGS[`${histKey}_b`]) {
+    return SUBTURN_BRIEFINGS[`${histKey}_b`];
+  }
   return SUBTURN_BRIEFINGS[histKey] ?? SUBTURN_BRIEFINGS.s1_t1;
 }

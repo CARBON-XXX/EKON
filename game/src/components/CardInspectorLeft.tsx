@@ -7,7 +7,6 @@ import {
   TrendingUp,
   Landmark,
   Scale,
-  ChevronRight,
 } from 'lucide-react';
 import { audioDirector } from '../audio/AudioDirector';
 import type {
@@ -24,6 +23,9 @@ import type {
 } from '../engine/types';
 import { CARD_CATALOG, CORRALITO_GATE_TOKEN, ENEMY_ROLE_SHORT_LABEL } from '../engine/cards';
 import { getCardArtPath } from '../data/artManifest';
+
+/** Same-zone card-to-card crossfade; keep in step with `--ekon-card-switch-ms` in index.css. */
+const CARD_SWITCH_MS = 72;
 
 export interface CardInspectorLeftProps {
   cardId: CardId | null;
@@ -87,7 +89,7 @@ const TYPE_RIBBON_PALETTE: Record<
   },
   unit: {
     fillTop: '#1B3E35',
-    fillBot: '#0F241F',
+    fillBot: '#140f0e',
     stroke: '#C4A675',
     text: '#F5EFE2',
   },
@@ -218,7 +220,7 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
       dissolveTimerRef.current = window.setTimeout(() => {
         setDissolvingArt(null);
         dissolveTimerRef.current = null;
-      }, 165);
+      }, CARD_SWITCH_MS + 10);
     } else if (!activeCardId) {
       setDissolvingArt(null);
     }
@@ -498,7 +500,7 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
               right: 'auto',
             }),
         transitionProperty: 'opacity',
-        transitionDuration: reducedMotion ? '0ms' : '150ms',
+        transitionDuration: reducedMotion ? '0ms' : `${CARD_SWITCH_MS}ms`,
         transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
       }
     : {
@@ -523,11 +525,9 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
       data-spotlight={spotlightMode ? 'true' : 'false'}
       data-tabletop-inspect={tabletopBoardInspect ? 'true' : 'false'}
       data-dock-edge={isTabletopEdgeDocked ? resolvedDockEdge : pairAligned ? 'paired' : 'solo'}
-      data-switch-duration="150ms"
+      data-switch-duration={`${CARD_SWITCH_MS}ms`}
     >
-      {/* Tucked-Behind Loose-Leaf Aged Parchment Stack (3 staggered worn sheets + mini binder tab hints).
-          Clicking this parchment stack draws it out from behind the card and straightens it parallel alongside the card.
-          Disabled completely during click-through Tabletop board inspection to prevent hover-oscillation/SFX spam. */}
+      {/* The charts behind the card: a click lets them down beside it. Not while cards on the table are looked at in passing. */}
       {!tabletopBoardInspect && onToggleApClipboard && !practiceFace && !apOpen && !spotlightMode && (
         <button
           type="button"
@@ -543,6 +543,7 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
             onInspectorPointerEnter?.();
             audioDirector.playHover(0.35);
           }}
+          data-sound="off"
           data-testid="card-expand-ap-btn"
           aria-expanded={false}
           title={
@@ -550,110 +551,20 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
               ? 'Open macroeconomic charts (stays open when switching cards)'
               : '展开宏观经济图表（切换卡牌时保持打开）'
           }
-          className="parchment-peek-slip pointer-events-auto group absolute top-[6px] bottom-[-6px] left-[22%] right-[-42px] z-0 rounded-[14px] cursor-pointer select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#D4B782]"
+          className="chart-peek pointer-events-auto cursor-pointer select-none"
         >
-          {/* Sheet 3 (Bottom-most darkened aged parchment layer in the stack) */}
-          <span
-            aria-hidden="true"
-            className="parchment-peek-layer-3 pointer-events-none absolute inset-0 rounded-[14px] bg-[#CDB487] border border-[#614729]/80 shadow-[6px_12px_22px_rgba(0,0,0,0.62)]"
-          />
-
-          {/* Sheet 2 (Middle aged parchment layer with subtle offset) */}
-          <span
-            aria-hidden="true"
-            className="parchment-peek-layer-2 pointer-events-none absolute inset-0 rounded-[14px] bg-[#DFCBA3] border border-[#6E512E]/85 shadow-[4px_9px_16px_rgba(0,0,0,0.45)]"
-          />
-
-          {/* Three Mini Binder Index Tab Tips peeking out from behind the top parchment sheet */}
-          <span
-            aria-hidden="true"
-            className="parchment-peek-tabs pointer-events-none absolute top-[26px] right-[-8px] flex flex-col gap-2"
-          >
-            <span className="block w-3 h-11 rounded-r-[4px] bg-[#E3D1AC] border border-l-0 border-[#735531] border-r-[3px] border-r-[#8E1B16] shadow-[2px_3px_6px_rgba(0,0,0,0.42)]" />
-            <span className="block w-2.5 h-11 rounded-r-[4px] bg-[#D8CFBA] border border-l-0 border-[#6E5535] border-r-[3px] border-r-[#234B6E] shadow-[2px_3px_6px_rgba(0,0,0,0.42)]" />
-            <span className="block w-2.5 h-11 rounded-r-[4px] bg-[#D6D0B8] border border-l-0 border-[#6A5434] border-r-[3px] border-r-[#2A5745] shadow-[2px_3px_6px_rgba(0,0,0,0.42)]" />
-          </span>
-
-          {/* Sheet 1 (Top peeking parchment sheet — worn deckled silhouette + micro-creases + speckles) */}
-          <svg
-            viewBox="0 0 240 420"
-            preserveAspectRatio="none"
-            className="parchment-peek-layer-1 pointer-events-none absolute inset-0 w-full h-full drop-shadow-[5px_11px_18px_rgba(0,0,0,0.6)]"
-            aria-hidden="true"
-          >
-            <defs>
-              <linearGradient id="peekParchmentFill" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor="#F5ECD7" />
-                <stop offset="52%" stopColor="#E9DCBE" />
-                <stop offset="100%" stopColor="#D7C39A" />
-              </linearGradient>
-              <linearGradient id="peekParchmentEdgeShade" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stopColor="#6B4F2C" stopOpacity="0.28" />
-                <stop offset="72%" stopColor="#8A693C" stopOpacity="0.04" />
-                <stop offset="94%" stopColor="#8A693C" stopOpacity="0.16" />
-                <stop offset="100%" stopColor="#4A351D" stopOpacity="0.34" />
-              </linearGradient>
-            </defs>
-            {/* Slightly worn archival paper edge with subtle deckled nicks on right rim */}
-            <path
-              d="M16,4 L220,4 Q236,4 236,20 L236,78 L234,84 L236.5,91 L236,192 L233.5,197 L236,204 L235.5,318 L233.8,324 L236,331 L236,400 Q236,416 220,416 L16,416 Q4,416 4,400 L4,20 Q4,4 16,4 Z"
-              fill="url(#peekParchmentFill)"
-              stroke="#6B5130"
-              strokeWidth="2.4"
-            />
-            <path
-              d="M16,4 L220,4 Q236,4 236,20 L236,400 Q236,416 220,416 L16,416 Q4,416 4,400 L4,20 Q4,4 16,4 Z"
-              fill="url(#peekParchmentEdgeShade)"
-            />
-            {/* Delicate diagonal micro-creases & aged fold marks along the peeking margin */}
-            <path
-              d="M235,34 L206,58 M235,44 L216,60"
-              stroke="#7A5C35"
-              strokeOpacity="0.28"
-              strokeWidth="1.2"
-              fill="none"
-            />
-            <path
-              d="M234,344 L202,382 M235,358 L214,386"
-              stroke="#7A5C35"
-              strokeOpacity="0.32"
-              strokeWidth="1.3"
-              fill="none"
-            />
-            <path
-              d="M225,110 Q221,168 226,238 Q223,280 227,316"
-              stroke="#8A6B40"
-              strokeOpacity="0.18"
-              strokeWidth="1.1"
-              fill="none"
-            />
-            {/* Fine aged paper speckles */}
-            <circle cx="221" cy="128" r="1.4" fill="#6E5230" fillOpacity="0.28" />
-            <circle cx="228" cy="248" r="1.2" fill="#6E5230" fillOpacity="0.24" />
-            <circle cx="218" cy="306" r="1.5" fill="#6E5230" fillOpacity="0.22" />
-            <circle cx="226" cy="72" r="1.1" fill="#6E5230" fillOpacity="0.24" />
-          </svg>
-
-          {/* Inked Vertical Archival Marginalia Stamp visible on the peeking right edge */}
-          <span className="parchment-peek-layer-1 pointer-events-none absolute right-[7px] top-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5 text-[#4A341B] group-hover:text-[#7D1D16] transition-colors">
-            <ChevronRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
-            <span className="font-kaiti font-bold text-[12px] tracking-[0.18em] leading-none">
-              {isEn ? (
-                <span className="font-times text-[10.5px] uppercase tracking-[0.14em]" style={{ writingMode: 'vertical-rl' }}>
-                  ECONOMIC CHARTS
-                </span>
-              ) : (
-                <span style={{ writingMode: 'vertical-rl' }}>经济图表</span>
-              )}
-            </span>
-          </span>
+          <span aria-hidden="true" className="chart-peek-leaf" />
+          <span aria-hidden="true" className="chart-tab" style={{ top: 30 }} />
+          <span aria-hidden="true" className="chart-tab" style={{ top: 98 }} />
+          <span aria-hidden="true" className="chart-peek-leaf" />
+          <span className="chart-peek-word">{isEn ? 'Economic charts' : '经济图表'}</span>
         </button>
       )}
       {/* Solemn Crimson-Brass Archival Reveal Banner for Newly Deployed Enemy Cards */}
       {spotlightMode && spotlightHeader && (
         <div
           data-testid="enemy-spotlight-banner"
-          className="pointer-events-none absolute bottom-full mb-2.5 left-0 right-0 z-20 px-3.5 py-2 rounded bg-[#210A09] border-2 border-[#C84A3E] text-[#F9E7DF] font-songti font-bold text-xs sm:text-sm tracking-[0.06em] shadow-[0_14px_34px_rgba(0,0,0,0.92)] flex items-center gap-2"
+          className="pointer-events-none absolute bottom-full mb-2.5 left-0 right-0 z-20 hud-ui hud-panel hud-notice px-3.5 py-2 flex items-center gap-2"
         >
           <Skull className="w-4 h-4 text-[#F07A6E] shrink-0" />
           <span className="truncate">{spotlightHeader}</span>
@@ -662,16 +573,16 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
 
       {/* Optional Enemy Next-Action Banner anchored cleanly ABOVE card without shifting vertical center */}
       {!spotlightMode && upcomingBadge && (
-        <div className="pointer-events-none absolute bottom-full mb-2 left-0 right-0 z-20 px-3 py-1.5 rounded bg-[#210D0C] border-2 border-[#B83228] text-[#F7E2DE] font-songti font-bold text-xs sm:text-sm tracking-wide shadow-xl flex items-center gap-2">
+        <div className="pointer-events-none absolute bottom-full mb-2 left-0 right-0 z-20 hud-ui hud-panel hud-notice px-3 py-1.5 flex items-center gap-2">
           <Skull className="w-4 h-4 text-[#E8695E] shrink-0" />
           <span className="truncate">{upcomingBadge}</span>
         </div>
       )}
 
-      {/* V3.6 SAME-HEIGHT, CENTER-PAIRED BORDERLESS 2:3 COLLECTOR CARD (sits cleanly ABOVE tucked parchment slip!) */}
+      {/* V3.6 SAME-HEIGHT, CENTER-PAIRED BORDERLESS 2:3 COLLECTOR CARD (above the leaves behind it) */}
       <div
         ref={cardRootRef}
-        className={`pointer-events-none relative z-10 rounded-[12px] overflow-hidden vellum-card-base select-none will-change-transform ${
+        className={`pointer-events-none relative z-10 rounded-[5px] overflow-hidden vellum-card-base select-none will-change-transform ${
           spotlightMode
             ? 'shadow-[0_32px_82px_rgba(0,0,0,0.96),0_0_26px_rgba(164,34,26,0.48)] ring-2 ring-inset ring-[#D95C4E]/90'
             : apOpen
@@ -950,7 +861,7 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
               </div>
             )}
             {retaliateDmg === 0 && autoStrikeDmg > 0 && (
-              <div className="px-2 py-0.5 rounded bg-[#152B25] border border-[#C4A675] text-[#E8E2CE] font-songti font-bold text-[11px] leading-none shadow">
+              <div className="px-2 py-0.5 rounded bg-[#1d1514] border border-[#C4A675] text-[#E8E2CE] font-songti font-bold text-[11px] leading-none shadow">
                 {isEn ? `TURN END ${autoStrikeDmg}` : `每回伤 ${autoStrikeDmg}`}
               </div>
             )}
@@ -1056,7 +967,7 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
           {/* 7. CLEAN TEXT CARD <-> POLICY CORRESPONDENCE FOOTER (No decorative arrow) */}
           <div
             data-testid="card-linked-model-badge"
-            className="shrink-0 px-3.5 [@media(max-height:780px)]:px-2.5 py-1.5 [@media(max-height:780px)]:py-1 bg-[#0F1C1E] border-t-2 border-[#B4986B] flex items-center justify-between gap-2 text-[#EFE9DC]"
+            className="shrink-0 px-3.5 [@media(max-height:780px)]:px-2.5 py-1.5 [@media(max-height:780px)]:py-1 bg-[#140f0e] border-t-2 border-[#B4986B] flex items-center justify-between gap-2 text-[#EFE9DC]"
           >
             <div className="flex items-center gap-1.5 min-w-0">
               <LinkedModelIcon className="w-3.5 h-3.5 text-[#D4B782] shrink-0" />
@@ -1067,8 +978,8 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
             <div
               className={`px-2 py-0.5 rounded-sm border font-songti font-bold text-xs leading-tight shrink-0 transition-colors ${
                 apOpen
-                  ? 'bg-[#21383B] border-[#D4B782] text-[#FBF4E4]'
-                  : 'bg-[#162729] border-[#7E6846] text-[#E6D9BE]'
+                  ? 'bg-[#4a3a37] border-[#D4B782] text-[#FBF4E4]'
+                  : 'bg-[#2a1e1c] border-[#7E6846] text-[#E6D9BE]'
               }`}
             >
               <span>{practiceFace ? typeLabelText : (isEn ? linkedModelInfo.en : linkedModelInfo.zh)}</span>

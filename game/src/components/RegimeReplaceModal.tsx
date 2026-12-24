@@ -1,218 +1,146 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Scale, X, AlertCircle, Shield } from 'lucide-react';
+import React, { Fragment, useEffect, useRef, useState } from 'react';
+import { audioDirector } from '../audio/AudioDirector';
 import type { CardDef, LanguageMode, MinionInstance, OngoingInstance } from '../engine/types';
+import { CardFace } from './CardFace';
+import { Gone, Held, place, Print } from './Held';
 
 export interface RegimeReplaceModalProps {
   open: boolean;
   incomingCard: CardDef | null;
   existingRegimes: OngoingInstance[];
-  /** Unified 5-slot player board institutions eligible for replacement alongside regimes */
+  /** Units on the same five places, which can make room just as well */
   existingMinions?: MinionInstance[];
   lang: LanguageMode;
   onSelectReplace: (instanceId: string) => void;
   onCancel: () => void;
 }
 
-function prefersReducedMotion(): boolean {
-  try {
-    return (
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    );
-  } catch {
-    return false;
-  }
-}
+/** Until the torn card is gone; the same time as in held.css */
+const TORN_MS = 380;
+/** Where the cards lie on the photograph, from left to right; the new one apart from the rest */
+const PLACES = [-34.8, -9.4, 16, 41.4, 66.8];
+const NEW = -66.8;
 
-/**
- * V4 Unified 5-Slot Persistent Board Replacement Modal (Institutions + Regimes/Projects):
- * - Features crisp <=360ms Shred / Dust Delete animation (.animate-shred-out) on the replaced slot card.
- * - Zero glassmorphism; dignified archival headings.
- */
-export const RegimeReplaceModal: React.FC<RegimeReplaceModalProps> = ({
-  open,
-  incomingCard,
-  existingRegimes,
-  existingMinions = [],
-  lang,
-  onSelectReplace,
-  onCancel,
-}) => {
-  const [shreddingId, setShreddingId] = useState<string | null>(null);
-  const timerRef = useRef<number | null>(null);
+/** All five places on the table are taken: the cards on them are picked up, and one of them has to go */
+export const RegimeReplaceModal: React.FC<RegimeReplaceModalProps> = ({ open, incomingCard, existingRegimes, existingMinions = [], lang, onSelectReplace, onCancel }) => {
+  const shown = open && incomingCard !== null;
+  return (
+    <Held open={shown} label={lang === 'en' ? 'Make room for the new card' : '撤下一张牌'} picture="cards" testId="regime-replace-modal" onClose={onCancel} paper>
+      {shown && <FiveCards incoming={incomingCard} regimes={existingRegimes} units={existingMinions} lang={lang} onTake={onSelectReplace} onCancel={onCancel} />}
+    </Held>
+  );
+};
+
+const FiveCards: React.FC<{
+  incoming: CardDef;
+  regimes: OngoingInstance[];
+  units: MinionInstance[];
+  lang: LanguageMode;
+  onTake: (instanceId: string) => void;
+  onCancel: () => void;
+}> = ({ incoming, regimes, units, lang, onTake, onCancel }) => {
+  const [torn, setTorn] = useState<string | null>(null);
+  const take = useRef(onTake);
+  take.current = onTake;
+  const en = lang === 'en';
+  const say = (zh: string, english: string) => (en ? english : zh);
 
   useEffect(() => {
-    if (!open) {
-      setShreddingId(null);
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    }
-    return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    };
-  }, [open]);
+    if (!torn) return;
+    const still = document.documentElement.dataset.reducedMotion === 'true';
+    const timer = window.setTimeout(() => take.current(torn), still ? 0 : TORN_MS);
+    return () => window.clearTimeout(timer);
+  }, [torn]);
 
-  if (!open || !incomingCard) return null;
-  const isEn = lang === 'en';
-
-  const unifiedEntries = [
-    ...existingRegimes.map((reg) => ({
-      kind: 'regime' as const,
-      instanceId: reg.instanceId,
-      cardId: reg.cardId,
-      name: reg.name,
-      slotIndex: reg.slotIndex,
-      projectProgress: reg.projectProgress,
-      projectTarget: reg.projectTarget,
-      projectCompleted: reg.projectCompleted,
+  const cards = [
+    ...regimes.map((ongoing) => ({
+      ...ongoing,
+      face: { cardId: ongoing.cardId, lang, stamped: true, ongoing },
+      loses: ongoing.projectTarget
+        ? ongoing.projectCompleted
+          ? say('已完成', 'completed')
+          : say(`进度 ${ongoing.projectProgress ?? 0}/${ongoing.projectTarget} 作废`, `loses ${ongoing.projectProgress ?? 0}/${ongoing.projectTarget} progress`)
+        : say('持续效果停止', 'its effect stops'),
     })),
-    ...existingMinions.map((m) => ({
-      kind: 'minion' as const,
-      instanceId: m.instanceId,
-      cardId: m.cardId,
-      name: m.name,
-      slotIndex: m.slotIndex,
-      hp: m.hp,
-      guardStat: m.guardStat,
+    ...units.map((minion) => ({
+      ...minion,
+      face: { cardId: minion.cardId, lang, hp: minion.hp, baseMaxHp: minion.baseMaxHp, minion },
+      loses: say(`失去 ${minion.hp} 点护盾`, `loses a shield of ${minion.hp}`),
     })),
   ].sort((a, b) => a.slotIndex - b.slotIndex);
 
-  const hasMinions = existingMinions.length > 0;
-  const slotTotal = Math.max(5, unifiedEntries.length);
-
-  const handleRepealClick = (instanceId: string) => {
-    if (shreddingId) return;
-    if (prefersReducedMotion()) {
-      onSelectReplace(instanceId);
-      return;
-    }
-    setShreddingId(instanceId);
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      setShreddingId(null);
-      onSelectReplace(instanceId);
-    }, 360);
-  };
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#081012]/90 p-4"
-      data-testid="regime-replace-modal"
-    >
-      <div className="w-full max-w-xl parchment-panel rounded-lg border-2 border-[#9A7D52] p-6 text-[#1A1612]">
-        <div className="flex items-start justify-between gap-3 border-b border-[#8C7552]/40 pb-3 mb-4">
-          <div className="flex items-center gap-2.5">
-            <Scale className="w-6 h-6 text-[#8E1B16] shrink-0" />
-            <div>
-              <h3 className="font-songti font-bold text-xl">
-                {isEn
-                  ? `Board Slots Full (${unifiedEntries.length}/${slotTotal}): Select Card to Replace`
-                  : `常驻槽位已满（${unifiedEntries.length}/${slotTotal}）：选择要替换的机构或体制`}
-              </h3>
-              <p className="text-sm text-[#4A4136] font-songti mt-0.5">
-                {isEn
-                  ? `Deploying "${incomingCard.name.en}" requires vacating one persistent board slot.`
-                  : `部署「${incomingCard.name.zh}」前，须先移除一项当前场上的常驻机构或体制。`}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={Boolean(shreddingId)}
-            className="p-1.5 rounded hover:bg-[#1A1612]/10 disabled:opacity-45 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="space-y-2.5 max-h-[56vh] overflow-y-auto archival-scroll pr-1">
-          {unifiedEntries.map((entry) => {
-            const isShredding = shreddingId === entry.instanceId;
-            return (
+    <>
+      <Print on="table" ink="chalk" box={[-76, -46, 152, 16]} className="held-title">
+        <h2>{say(`桌上没有空位了，撤下一张给「${incoming.name.zh}」`, `No room on the table: take one card off for ${incoming.name.en}`)}</h2>
+        <p>{say('撤下的牌立刻失效，不能收回手里', 'It stops working at once and does not return to your hand')}</p>
+      </Print>
+      <Print on="c0" ink="flat" className="card-spot">
+        <CardFace card={{ cardId: incoming.id, lang }} label={incoming.name[en ? 'en' : 'zh']} />
+      </Print>
+      {PLACES.map((_, i) => {
+        const on = `c${i + 1}`;
+        const card = cards[i];
+        if (!card) return <Gone key={on} on={on} />;
+        const going = torn === card.instanceId;
+        return (
+          <Fragment key={card.instanceId}>
+            {going && <Gone on={on} />}
+            <Print on={on} ink="flat" loose={going} className={going ? 'card-spot card-torn' : 'card-spot'}>
               <button
-                key={entry.instanceId}
                 type="button"
-                disabled={Boolean(shreddingId)}
-                data-testid={`regime-repeal-${entry.cardId}`}
-                data-shredding={isShredding ? 'true' : 'false'}
-                onClick={() => handleRepealClick(entry.instanceId)}
-                className={`relative w-full text-left p-3.5 rounded border border-[#8C7552]/65 bg-[#F8F3E8] hover:bg-[#EFE4CC] hover:border-[#8E1B16] transition flex items-center justify-between gap-3 cursor-pointer overflow-hidden ${
-                  isShredding ? 'animate-shred-out border-[#8E1B16] bg-[#F2DFDC]' : ''
-                }`}
+                className="card-take"
+                data-first={i === 0 || undefined}
+                data-testid={`regime-repeal-${card.cardId}`}
+                data-shredding={going}
+                data-sound="off"
+                disabled={torn !== null}
+                onPointerEnter={(e) => {
+                  if (e.pointerType === 'touch') return;
+                  // One cross at a time, wherever the keyboard was before
+                  e.currentTarget.focus({ preventScroll: true });
+                  audioDirector.playCardHover(i - 2);
+                }}
+                onClick={() => {
+                  audioDirector.playWaxCrack();
+                  setTorn(card.instanceId);
+                }}
               >
-                <div className="min-w-0">
-                  <div className="font-songti font-bold text-lg text-[#1A1612] flex flex-wrap items-center gap-2">
-                    <span>{isEn ? entry.name.en : entry.name.zh}</span>
-                    {entry.kind === 'minion' ? (
-                      <span className="px-1.5 py-0.5 rounded-sm bg-[#163147] text-[#F5EFE2] font-num text-xs inline-flex items-center gap-1">
-                        <Shield className="w-3 h-3 text-[#9CC6E6]" />
-                        <span>
-                          {isEn ? 'UNIT' : '机构'} · HP {entry.hp}
-                          {entry.guardStat ? ` (${entry.guardStat})` : ''}
-                        </span>
-                      </span>
-                    ) : (
-                      <span className="px-1.5 py-0.5 rounded-sm bg-[#2D241B] text-[#EEDFC2] font-songti text-xs">
-                        {typeof entry.projectTarget === 'number' && entry.projectTarget > 0
-                          ? entry.projectCompleted
-                            ? isEn
-                              ? 'COMPLETED'
-                              : '已完成'
-                            : isEn
-                              ? `STEP ${entry.projectProgress ?? 0}/${entry.projectTarget}`
-                              : `进度 ${entry.projectProgress ?? 0}/${entry.projectTarget}`
-                          : isEn
-                            ? 'REGIME'
-                            : '体制'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs font-times font-bold text-[#665947] mt-0.5">
-                    {isEn ? `Slot #${entry.slotIndex + 1}` : `常驻槽位 #${entry.slotIndex + 1}`}
-                  </div>
-                </div>
-                <span className="px-3.5 py-1.5 rounded bg-[#8E1B16] text-[#F7F2E7] text-sm font-songti font-bold shrink-0">
-                  {isShredding
-                    ? isEn
-                      ? 'REPLACING...'
-                      : '替换中...'
-                    : isEn
-                      ? 'REPLACE'
-                      : '替换'}
+                {/* Two halves of the same card: whole until it is torn */}
+                <span>
+                  <CardFace card={card.face} label={card.name[en ? 'en' : 'zh']} />
+                </span>
+                <span aria-hidden="true">
+                  <CardFace card={card.face} label="" />
                 </span>
               </button>
-            );
-          })}
-        </div>
-
-        <div className="mt-5 flex items-center justify-between gap-3 text-sm text-[#4A4136] font-songti">
-          <span className="flex items-center gap-1.5">
-            <AlertCircle className="w-4 h-4 text-[#8C7552] shrink-0" />
-            {hasMinions
-              ? isEn
-                ? 'Replacing a slot card immediately removes its ongoing shield, turn-end effect, project progress, or card locks.'
-                : '替换该常驻牌将立即移除其护盾、回合末效果、完成进度或附带的出牌限制。'
-              : isEn
-                ? 'Replacing an active regime immediately removes its ongoing turn-end effects and any card locks it enforces.'
-                : '替换当前体制将立即解除其回合末持续效果及附带的出牌限制。'}
+            </Print>
+            {!going && (
+              <Print on={on} ink="wax" className="card-cross">
+                <svg viewBox="0 0 100 150" aria-hidden="true">
+                  <path d="M14 26C38 52 63 88 88 126" />
+                  <path d="M87 22C66 56 40 92 13 130" />
+                </svg>
+              </Print>
+            )}
+          </Fragment>
+        );
+      })}
+      <Print on="table" ink="chalk" box={[-85, 19.5, 170, 9]} className="card-notes">
+        <span className="held-place" style={place(NEW - 13, -4.5, 26, 9)} data-new>
+          {say('新牌', 'New card')}
+        </span>
+        {cards.map((card, i) => (
+          <span key={card.instanceId} className="held-place" style={place(PLACES[i] - 13, -4.5, 26, 9)}>
+            {card.loses}
           </span>
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={Boolean(shreddingId)}
-            className="px-4 py-1.5 rounded border border-[#544A3E]/60 hover:bg-[#1A1612]/10 disabled:opacity-45 font-bold cursor-pointer shrink-0"
-          >
-            {isEn ? 'Cancel' : '取消'}
-          </button>
-        </div>
-      </div>
-    </div>
+        ))}
+      </Print>
+      <Print on="table" ink="chalk" box={[-40, 38, 80, 10]} className="held-centre">
+        <button type="button" className="chalk-word" disabled={torn !== null} onClick={onCancel}>
+          {say('算了，先不出这张', 'Keep them, do not play it')} <kbd>Esc</kbd>
+        </button>
+      </Print>
+    </>
   );
 };

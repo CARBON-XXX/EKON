@@ -7,8 +7,13 @@ Balatro x Inscryption-grade tactile mechanical clockwork + antique brass harmoni
 plus bespoke miniature physical Foley for CT Candle, FS Vault, and RO Factory inspection.
 
 Outputs into game/public/assets/audio/:
-  - sfx_hover.wav          (0.095s) Crisp escapement micro-ratchet + lacquered card snap + faint brass ping
-  - sfx_card_hover.wav     (0.092s) Dry, crisp, refreshing cardstock-on-cardstock paper rustle (zero metallic ring)
+  - sfx_hover.wav          (0.095s) Vintage walnut fingertip touch + felt-lined card breath (320-2100 Hz, soft 3-6ms attack)
+  - sfx_card_hover.wav     (0.135s) Real recorded card-slide friction, reshaped into a warm "sha-sha" hand-switch rustle
+  - sfx_ui_click_soft.wav  (0.095s) Warm wooden key press for ordinary buttons
+  - sfx_ui_toggle_soft.wav (0.105s) Same key with a second, slightly brighter detent for tabs / switches
+  - sfx_forbidden_buzz.wav (0.19s)  Short low damped double-pulse "not allowed" buzz (95-240 Hz, no square-wave edge)
+  - sfx_land_heavy.wav     (0.34s)  Building-weight tabletop thud + low rubble dust (institutions / regimes)
+  - sfx_paper_settle.wav   (0.20s)  Light policy sheet flexing and settling onto the ledger
   - sfx_gold_clink.wav     (0.42s)  Two-stage brass-steel shield clasp lock + crystalline fifth resonance
   - sfx_card_dissolve.wav  (0.46s)  Mechanical cancellation clamp + cascading crisp paper-strip shear + brass chime
   - sfx_paper_burn.wav     (0.40s)  Dry crisp parchment fracture + discrete micro-spark pops + clean harmonic tail
@@ -18,10 +23,15 @@ Outputs into game/public/assets/audio/:
   - sfx_statue_ct.wav      (0.68s)  CT Candle inspection: match-strike ignition puff + brass ruler harmonic ping
   - sfx_statue_fs.wav      (0.72s)  FS Vault inspection: 3 brass tumbler ratchet clicks + solid 999.9 bullion clink
   - sfx_statue_ro.wav      (0.74s)  RO Factory inspection: 4 flywheel wind-up clicks + crisp brass steam valve chirp
+  - sfx_dealer_motor.wav   (2.10s)  Automatic dealer: relay, geared motor running up, then an even hum that loops from 0.60 to 2.10 s
+  - sfx_dealer_shot.wav    (0.30s)  Automatic dealer: solenoid, rubber rollers grabbing a card, the card leaving
+  - sfx_dealer_tick.wav    (0.085s) Automatic dealer: heavy pawl dropping onto the next tooth as the head turns
+  - sfx_palm_slam.wav      (0.42s)  Gloved palm coming down on a card: table thud, leather slap, loose things rattling
 """
 
 from __future__ import annotations
 
+import argparse
 import math
 import wave
 from pathlib import Path
@@ -188,30 +198,64 @@ def save_wav(path: Path, samples: np.ndarray, peak_db: float = -2.4, fo_s: float
 
 
 # ---------------------------------------------------------------------------
-# 1. sfx_hover.wav — Card Hover / Switch (Balatro x Watch-Escapement Crisp Snap)
+# 1. sfx_hover.wav — UI Hover (Vintage Walnut Touch + Felt Card Breath)
 # ---------------------------------------------------------------------------
+def soft_attack(n: int, attack_s: float) -> np.ndarray:
+    """Raised-cosine onset: reaches 1.0 at `attack_s` with zero slope at both ends (no click)."""
+    t = np.arange(n, dtype=np.float64) / SR
+    u = np.minimum(1.0, t / max(1e-5, attack_s))
+    return 0.5 - 0.5 * np.cos(math.pi * u)
+
+
+def felt_breath(
+    dur_s: float,
+    rng: np.random.Generator,
+    hp_hz: float,
+    lp_hz: float,
+    attack_s: float,
+    decay_s: float,
+) -> np.ndarray:
+    """Band-limited noise shaped AFTER filtering, so the onset stays as soft as `attack_s` asks for."""
+    n = max(1, int(round(dur_s * SR)))
+    t = np.arange(n, dtype=np.float64) / SR
+    noise = spectral_filter(rng.standard_normal(n), hp_hz=hp_hz, lp_hz=lp_hz, order=2)
+    out = noise * soft_attack(n, attack_s) * np.exp(-np.maximum(0.0, t - attack_s) / max(1e-4, decay_s))
+    return out / (float(np.max(np.abs(out))) + 1e-12)
+
+
+def wood_tap(
+    dur_s: float,
+    modes: Iterable[Tuple[float, float, float]],
+    attack_s: float,
+    pitch_drop: float = 0.05,
+) -> np.ndarray:
+    """Damped wooden-key resonance with a cushioned fingertip onset."""
+    body = modal_ring(dur_s, modes, attack_s=1e-5, pitch_drop=pitch_drop, drop_tau_s=0.010)
+    out = body * soft_attack(len(body), attack_s)
+    return out / (float(np.max(np.abs(out))) + 1e-12)
+
+
 def build_sfx_hover() -> np.ndarray:
     rng = np.random.default_rng(1001)
     dur = 0.095
     canvas = np.zeros(int(SR * dur), dtype=np.float64)
 
-    # Crisp watch-escapement pawl click + stiff lacquered card-edge flick
-    tick = ratchet_click(rng, pitch_mul=1.18, weight=0.65, metal_tail=0.18)
-    card_flick = crisp_impulse(0.022, rng, bp_hz=2850.0, bp_q=1.35, decay_s=0.0042, attack_s=0.0004)
-    # Subtle antique brass lamella pitch confirmation (clean harmonic sparkle, zero mud!)
-    lamella = modal_ring(
-        0.088,
+    # Fingertip resting on oiled walnut: close, inharmonic, quickly damped modes (no octave ladder = no "ping")
+    walnut = wood_tap(
+        dur,
         [
-            (1174.66, 0.24, 0.026),  # D6
-            (2349.32, 0.14, 0.018),  # D7
-            (3520.00, 0.07, 0.011),  # A7
+            (392.0, 1.00, 0.0165),
+            (638.0, 0.62, 0.0125),
+            (1015.0, 0.34, 0.0090),
+            (1560.0, 0.15, 0.0062),
         ],
-        attack_s=0.0007,
+        attack_s=0.0052,
     )
-    mix_at(canvas, tick, 0.000, 0.85)
-    mix_at(canvas, card_flick, 0.001, 0.42)
-    mix_at(canvas, lamella, 0.002, 0.48)
-    return spectral_filter(canvas, hp_hz=180.0, lp_hz=16000.0)
+    felt = felt_breath(0.080, rng, hp_hz=520.0, lp_hz=1900.0, attack_s=0.0060, decay_s=0.0150)
+    mix_at(canvas, walnut, 0.0, 0.78)
+    mix_at(canvas, felt, 0.0, 0.40)
+    # Two gentle second-order slopes: nothing sharp survives above 4 kHz
+    return spectral_filter(canvas, hp_hz=300.0, lp_hz=2500.0, order=2)
 
 
 # ---------------------------------------------------------------------------
@@ -237,49 +281,174 @@ def paper_burst(
     return filtered / pk
 
 
+def load_wav_segment(name: str, start_s: float, end_s: float) -> np.ndarray:
+    """Read a mono float segment from a WAV that already ships in OUT_DIR (44.1 kHz, 16-bit)."""
+    with wave.open(str(OUT_DIR / name), "rb") as wf:
+        if wf.getframerate() != SR or wf.getsampwidth() != 2:
+            raise ValueError(f"{name}: expected {SR} Hz 16-bit PCM")
+        raw = np.frombuffer(wf.readframes(wf.getnframes()), dtype="<i2").astype(np.float64)
+        x = raw.reshape(-1, wf.getnchannels()).mean(axis=1) / 32768.0
+    return x[int(start_s * SR) : int(end_s * SR)]
+
+
+def friction_bed(segment: np.ndarray, n: int, rng: np.random.Generator) -> np.ndarray:
+    """Level a short recorded slide and overlap-add random grains of it into an even friction texture."""
+    win = max(8, int(SR * 0.006))
+    level = np.sqrt(np.convolve(segment**2, np.ones(win) / win, mode="same")) + 1e-4
+    flat = segment / level
+    grain = min(len(flat) - 1, int(SR * 0.024))
+    hop = grain // 2
+    window = np.hanning(grain)
+    # One spare grain ahead of t=0: otherwise the first window's fade-in gets levelled into a hard edge
+    out = np.zeros(n + 3 * grain, dtype=np.float64)
+    for i0 in range(0, n + 2 * grain, hop):
+        src = int(rng.integers(0, len(flat) - grain))
+        out[i0 : i0 + grain] += flat[src : src + grain] * window
+    out = out[grain : grain + n]
+    # Second levelling pass: grain overlaps must not add accents of their own
+    smooth = max(8, int(SR * 0.010))
+    padded = np.pad(out**2, smooth, mode="reflect")
+    out /= np.sqrt(np.convolve(padded, np.ones(smooth) / smooth, mode="same")[smooth:-smooth]) + 1e-6
+    return out / (float(np.sqrt(np.mean(out**2))) + 1e-12)
+
+
 def build_sfx_card_hover() -> np.ndarray:
-    """Crisp, clean, dry cardstock-on-cardstock paper rustle with zero metallic/crystal tones."""
+    """Warm thick-cardstock slide ("sha-sha") cut from the recorded cardSlide1/4 friction, no edge click."""
     rng = np.random.default_rng(1055)
-    dur = 0.092
-    n_tot = int(round(SR * dur))
-    canvas = np.zeros(n_tot, dtype=np.float64)
+    dur = 0.135
+    n = int(round(SR * dur))
+    t = np.arange(n, dtype=np.float64) / SR
 
-    # Fine linen-cardstock surface grain modulation (150-420 Hz stochastic micro-texture)
-    grain_raw = spectral_filter(rng.standard_normal(n_tot), hp_hz=150.0, lp_hz=420.0, order=2)
-    grain = grain_raw / (float(np.max(np.abs(grain_raw))) + 1e-12)
-    texture_mod = 1.0 + 0.30 * grain
+    # Only the steady sliding part of each recording is used; the landing knock on either side is left out.
+    slide_a = friction_bed(load_wav_segment("sfx_cardSlide1.wav", 0.140, 0.182), n, rng)
+    slide_b = friction_bed(load_wav_segment("sfx_cardSlide4.wav", 0.100, 0.142), n, rng)
+    body = spectral_filter(slide_a, hp_hz=760.0, lp_hz=2500.0, order=3)
+    fibre = spectral_filter(slide_b, hp_hz=1300.0, lp_hz=3700.0, order=3)
+    body /= float(np.sqrt(np.mean(body**2))) + 1e-12
+    fibre /= float(np.sqrt(np.mean(fibre**2))) + 1e-12
 
-    # 1) Crisp dry cardstock-edge initial slip transient (t=0.000s, zero metallic ring)
-    edge_catch = paper_burst(0.020, rng, hp_hz=1350.0, lp_hz=5800.0, attack_s=0.0010, decay_s=0.0044, order=2)
-    mix_at(canvas, edge_catch, 0.000, 0.72)
+    # Two overlapping strokes give the "sha-sha" contour of one card passing over its neighbour
+    def stroke(t0: float, attack_s: float, decay_s: float) -> np.ndarray:
+        u = np.clip((t - t0) / attack_s, 0.0, 1.0)
+        return (0.5 - 0.5 * np.cos(math.pi * u)) * np.exp(-np.maximum(0.0, t - t0 - attack_s) / decay_s)
 
-    # 2) Staggered 3-band cardstock-on-cardstock brush (paper body -> dry fiber core -> airy edge lift)
-    paper_body = paper_burst(0.062, rng, hp_hz=850.0, lp_hz=2450.0, attack_s=0.0055, decay_s=0.0155, order=2)
-    fiber_core = paper_burst(0.074, rng, hp_hz=2200.0, lp_hz=5400.0, attack_s=0.0095, decay_s=0.0205, order=2)
-    air_brush = paper_burst(0.078, rng, hp_hz=4800.0, lp_hz=10800.0, attack_s=0.0135, decay_s=0.0215, order=2)
+    env = stroke(0.0, 0.015, 0.026) + 0.62 * stroke(0.048, 0.016, 0.024)
 
-    mix_at(canvas, paper_body, 0.0015, 0.78)
-    mix_at(canvas, fiber_core, 0.0030, 0.72)
-    mix_at(canvas, air_brush, 0.0055, 0.42)
+    # Slow paper-fibre unevenness (60-210 Hz) keeps it organic without adding ticks
+    grain = spectral_filter(rng.standard_normal(n), hp_hz=60.0, lp_hz=210.0, order=2)
+    grain /= float(np.max(np.abs(grain))) + 1e-12
+    paper = 0.80 * body + 0.52 * fibre
+    # Even out the narrow-band beating (6 ms window, 85%) so the audible onset is the drawn 12 ms one
+    k = int(SR * 0.006)
+    level = np.sqrt(np.convolve(np.pad(paper**2, k, mode="reflect"), np.ones(k) / k, mode="same")[k:-k])
+    paper /= (level / float(np.mean(level)) + 1e-3) ** 0.85
+    canvas = paper * env * (1.0 + 0.16 * grain)
+    return spectral_filter(canvas, hp_hz=700.0, lp_hz=4000.0, order=4)
 
-    # Apply subtle embossed-cardstock friction texture across the glide
-    canvas *= texture_mod
 
-    # 3) Subtle staggered dry cardstock micro-fiber ticks ('sha-sha' paper granularity)
-    for t0, hp, lp, dec, g in [
-        (0.009, 1900.0, 5600.0, 0.0032, 0.22),
-        (0.020, 2600.0, 7000.0, 0.0038, 0.24),
-        (0.033, 3300.0, 8400.0, 0.0044, 0.16),
-    ]:
-        flick = paper_burst(0.018, rng, hp_hz=hp, lp_hz=lp, attack_s=0.0012, decay_s=dec, order=2)
-        mix_at(canvas, flick, t0, g)
+# ---------------------------------------------------------------------------
+# 1c. sfx_ui_click_soft.wav / sfx_ui_toggle_soft.wav — Wooden Key Press & Detent
+# ---------------------------------------------------------------------------
+def build_sfx_ui_click_soft() -> np.ndarray:
+    rng = np.random.default_rng(1101)
+    dur = 0.095
+    canvas = np.zeros(int(SR * dur), dtype=np.float64)
+    press = wood_tap(
+        dur,
+        [(268.0, 1.00, 0.0185), (437.0, 0.84, 0.0145), (718.0, 0.46, 0.0100), (1130.0, 0.18, 0.0068)],
+        attack_s=0.0030,
+        pitch_drop=0.10,
+    )
+    pad = felt_breath(0.045, rng, hp_hz=380.0, lp_hz=1500.0, attack_s=0.0035, decay_s=0.0085)
+    mix_at(canvas, press, 0.0, 0.86)
+    mix_at(canvas, pad, 0.0, 0.30)
+    return spectral_filter(canvas, hp_hz=130.0, lp_hz=2300.0, order=2)
 
-    # 4) Feather-light trailing card-edge lift whisper into clean silence
-    release = paper_burst(0.052, rng, hp_hz=3000.0, lp_hz=9000.0, attack_s=0.009, decay_s=0.015, order=2)
-    mix_at(canvas, release, 0.026, 0.26)
 
-    # Strip all muddy low rumble (<480 Hz) and overly harsh fizz (>12 kHz)
-    return spectral_filter(canvas, hp_hz=480.0, lp_hz=12000.0, order=3)
+def build_sfx_ui_toggle_soft() -> np.ndarray:
+    rng = np.random.default_rng(1102)
+    dur = 0.105
+    canvas = np.zeros(int(SR * dur), dtype=np.float64)
+    press = wood_tap(
+        0.070,
+        [(294.0, 1.00, 0.0150), (472.0, 0.72, 0.0115), (780.0, 0.38, 0.0080)],
+        attack_s=0.0030,
+        pitch_drop=0.08,
+    )
+    detent = wood_tap(
+        0.066,
+        [(352.0, 1.00, 0.0145), (566.0, 0.66, 0.0110), (930.0, 0.32, 0.0075)],
+        attack_s=0.0032,
+        pitch_drop=0.05,
+    )
+    pad = felt_breath(0.040, rng, hp_hz=450.0, lp_hz=1700.0, attack_s=0.0035, decay_s=0.0080)
+    mix_at(canvas, press, 0.0, 0.62)
+    mix_at(canvas, pad, 0.0, 0.24)
+    mix_at(canvas, detent, 0.036, 0.78)
+    return spectral_filter(canvas, hp_hz=150.0, lp_hz=2500.0, order=2)
+
+
+# ---------------------------------------------------------------------------
+# 1d. sfx_forbidden_buzz.wav — Low Damped Double-Pulse Rejection
+# ---------------------------------------------------------------------------
+def build_sfx_forbidden_buzz() -> np.ndarray:
+    dur = 0.190
+    n = int(round(SR * dur))
+    t = np.arange(n, dtype=np.float64) / SR
+    canvas = np.zeros(n, dtype=np.float64)
+    # Summed sines only: a 27 Hz amplitude flutter supplies the "bzz" without square-wave edges
+    for t0, f0, amp in ((0.0, 118.0, 1.0), (0.088, 104.0, 0.86)):
+        u = np.maximum(0.0, t - t0)
+        gate = np.clip(u / 0.007, 0.0, 1.0)
+        env = (0.5 - 0.5 * np.cos(math.pi * gate)) * np.exp(-np.maximum(0.0, u - 0.030) / 0.017)
+        flutter = 0.80 + 0.20 * np.cos(2.0 * math.pi * 27.0 * u)
+        tone = (
+            np.sin(2.0 * math.pi * f0 * u)
+            + 0.62 * np.sin(2.0 * math.pi * f0 * 2.0 * u + 0.7)
+            + 0.13 * np.sin(2.0 * math.pi * f0 * 3.0 * u + 1.9)
+        )
+        canvas += amp * env * flutter * tone
+    return spectral_filter(canvas, hp_hz=70.0, lp_hz=420.0, order=2)
+
+
+# ---------------------------------------------------------------------------
+# 1e. sfx_land_heavy.wav / sfx_paper_settle.wav — Weight-Graded Card Landings
+# ---------------------------------------------------------------------------
+def build_sfx_land_heavy() -> np.ndarray:
+    rng = np.random.default_rng(1201)
+    dur = 0.340
+    canvas = np.zeros(int(SR * dur), dtype=np.float64)
+    thud = modal_ring(
+        dur,
+        [(62.0, 1.00, 0.070), (98.0, 0.86, 0.055), (157.0, 0.48, 0.036), (268.0, 0.20, 0.020)],
+        attack_s=0.0022,
+        pitch_drop=0.34,
+        drop_tau_s=0.016,
+    )
+    slab = felt_breath(0.060, rng, hp_hz=140.0, lp_hz=720.0, attack_s=0.0025, decay_s=0.0140)
+    rubble = felt_breath(0.260, rng, hp_hz=260.0, lp_hz=1500.0, attack_s=0.0300, decay_s=0.0620)
+    mix_at(canvas, thud / (float(np.max(np.abs(thud))) + 1e-12), 0.0, 0.95)
+    mix_at(canvas, slab, 0.0, 0.40)
+    mix_at(canvas, rubble, 0.022, 0.13)
+    # One small compaction rebound sells the weight
+    mix_at(canvas, modal_ring(0.12, [(84.0, 0.8, 0.034), (142.0, 0.4, 0.022)], attack_s=0.004), 0.096, 0.17)
+    return spectral_filter(canvas, hp_hz=42.0, lp_hz=2200.0, order=2)
+
+
+def build_sfx_paper_settle() -> np.ndarray:
+    rng = np.random.default_rng(1202)
+    dur = 0.200
+    n = int(round(SR * dur))
+    t = np.arange(n, dtype=np.float64) / SR
+    slide = friction_bed(load_wav_segment("sfx_cardSlide1.wav", 0.140, 0.182), n, rng)
+    slide = spectral_filter(slide, hp_hz=620.0, lp_hz=3000.0, order=3)
+    slide /= float(np.max(np.abs(slide))) + 1e-12
+    u = np.clip(t / 0.014, 0.0, 1.0)
+    canvas = slide * (0.5 - 0.5 * np.cos(math.pi * u)) * np.exp(-np.maximum(0.0, t - 0.014) / 0.040)
+    canvas *= 0.62
+    pat = wood_tap(0.090, [(188.0, 1.0, 0.020), (322.0, 0.5, 0.013)], attack_s=0.0040)
+    mix_at(canvas, pat, 0.006, 0.15)
+    return spectral_filter(canvas, hp_hz=120.0, lp_hz=3600.0, order=3)
 
 
 # ---------------------------------------------------------------------------
@@ -813,11 +982,136 @@ def build_sfx_nixie_ignite() -> np.ndarray:
     return spectral_filter(canvas, hp_hz=80.0, lp_hz=17000.0)
 
 
+# ---------------------------------------------------------------------------
+# 11. sfx_dealer_*.wav / sfx_palm_slam.wav — Automatic Card Dealer & the Hand That Follows It
+# ---------------------------------------------------------------------------
+DEALER_LOOP = (0.60, 2.10)
+
+
+def looped_noise(n: int, rng: np.random.Generator, centre_hz: float, width_hz: float) -> np.ndarray:
+    """Band of noise that repeats without a seam after `n` samples."""
+    freqs = np.fft.rfftfreq(n, 1.0 / SR)
+    spec = np.exp(-0.5 * ((freqs - centre_hz) / width_hz) ** 2) * np.exp(2j * math.pi * rng.random(len(freqs)))
+    spec[0] = 0.0
+    x = np.fft.irfft(spec, n=n)
+    return x / (float(np.sqrt(np.mean(x**2))) + 1e-12)
+
+
+def build_sfx_dealer_motor() -> np.ndarray:
+    rng = np.random.default_rng(9301)
+    loop = DEALER_LOOP[1] - DEALER_LOOP[0]
+    period = int(round(loop * SR))
+    total = int(round(DEALER_LOOP[1] * SR))
+    t = np.arange(total, dtype=np.float64) / SR
+    # Speed of the shaft: comes up in half a second and is constant from there, so whole turns fit into the loop
+    speed = 1.0 - np.exp(-t / 0.115)
+    speed[t >= 0.52] = 1.0
+    shaft = np.cumsum(speed) / SR
+    shaft -= shaft[int(DEALER_LOOP[0] * SR)]
+
+    def turns(hz: float) -> np.ndarray:
+        return 2.0 * math.pi * round(hz * loop) / loop * shaft
+
+    mains = np.sin(2 * math.pi * 100.0 * t) + 0.42 * np.sin(2 * math.pi * 200.0 * t + 0.6) + 0.16 * np.sin(2 * math.pi * 300.0 * t)
+    whine = np.sin(turns(318.0) + 0.5 * np.sin(turns(12.0))) + 0.46 * np.sin(turns(636.0) + 0.9) + 0.20 * np.sin(turns(954.0))
+    teeth = np.maximum(0.0, np.sin(turns(26.0))) ** 14
+    whir = np.tile(looped_noise(period, rng, 820.0, 330.0), 3)[:total]
+    chatter = np.tile(looped_noise(period, rng, 1750.0, 520.0), 3)[:total]
+
+    canvas = 0.34 * mains * np.minimum(1.0, t / 0.05) + 0.30 * whine * speed**1.5
+    canvas += 0.16 * whir * speed**2 * (0.72 + 0.28 * np.sin(turns(26.0)))
+    canvas += 0.24 * chatter * teeth * speed
+    relay = np.zeros(total, dtype=np.float64)
+    mix_at(relay, modal_ring(0.10, [(142.0, 1.0, 0.020), (318.0, 0.6, 0.013), (910.0, 0.36, 0.007)], attack_s=0.0010, pitch_drop=0.14), 0.0, 1.5)
+    mix_at(relay, crisp_impulse(0.018, rng, bp_hz=2100.0, bp_q=1.3, decay_s=0.0030, attack_s=0.0006), 0.0, 0.55)
+    out = spectral_filter(np.concatenate([canvas, canvas[int(DEALER_LOOP[0] * SR) :][: SR // 4]]), hp_hz=70.0, lp_hz=3000.0, order=2)[:total]
+    return out + spectral_filter(relay, hp_hz=80.0, lp_hz=4200.0, order=2)
+
+
+def build_sfx_dealer_shot() -> np.ndarray:
+    rng = np.random.default_rng(9302)
+    dur = 0.300
+    n = int(round(SR * dur))
+    t = np.arange(n, dtype=np.float64) / SR
+    canvas = np.zeros(n, dtype=np.float64)
+    solenoid = modal_ring(
+        0.12,
+        [(118.0, 1.00, 0.026), (236.0, 0.72, 0.018), (540.0, 0.44, 0.011), (1260.0, 0.24, 0.006)],
+        attack_s=0.0012,
+        pitch_drop=0.20,
+        drop_tau_s=0.010,
+    )
+    clack = crisp_impulse(0.020, rng, bp_hz=1900.0, bp_q=1.2, decay_s=0.0036, attack_s=0.0007)
+    mix_at(canvas, solenoid, 0.0, 0.78)
+    mix_at(canvas, clack, 0.0, 0.30)
+    # Rubber takes hold of the card: friction that climbs in pitch, then lets go of it
+    slide = friction_bed(load_wav_segment("sfx_cardSlide1.wav", 0.140, 0.182), n, rng)
+    grab = spectral_filter(slide, hp_hz=620.0, lp_hz=2100.0, order=3)
+    release = spectral_filter(slide, hp_hz=1500.0, lp_hz=4600.0, order=3)
+    grab /= float(np.sqrt(np.mean(grab**2))) + 1e-12
+    release /= float(np.sqrt(np.mean(release**2))) + 1e-12
+    env_grab = np.clip((t - 0.014) / 0.030, 0.0, 1.0) * np.exp(-np.maximum(0.0, t - 0.060) / 0.020)
+    env_release = np.clip((t - 0.050) / 0.028, 0.0, 1.0) * np.exp(-np.maximum(0.0, t - 0.086) / 0.044)
+    canvas += 0.17 * grab * env_grab + 0.15 * release * env_release
+    # The spring plate falls back
+    mix_at(canvas, modal_ring(0.09, [(196.0, 0.8, 0.016), (430.0, 0.5, 0.011), (980.0, 0.2, 0.006)], attack_s=0.0016), 0.128, 0.26)
+    return spectral_filter(canvas, hp_hz=75.0, lp_hz=5600.0, order=2)
+
+
+def build_sfx_dealer_tick() -> np.ndarray:
+    rng = np.random.default_rng(9303)
+    dur = 0.085
+    canvas = np.zeros(int(SR * dur), dtype=np.float64)
+    tooth = modal_ring(
+        dur,
+        [(214.0, 1.00, 0.014), (468.0, 0.76, 0.010), (1120.0, 0.46, 0.0075), (2140.0, 0.20, 0.0045)],
+        attack_s=0.0009,
+        pitch_drop=0.10,
+        drop_tau_s=0.004,
+    )
+    snap = crisp_impulse(0.014, rng, bp_hz=1700.0, bp_q=1.3, decay_s=0.0024, attack_s=0.0006)
+    mix_at(canvas, tooth, 0.0, 0.84)
+    mix_at(canvas, snap, 0.0, 0.32)
+    return spectral_filter(canvas, hp_hz=120.0, lp_hz=4200.0, order=2)
+
+
+def build_sfx_palm_slam() -> np.ndarray:
+    rng = np.random.default_rng(9304)
+    dur = 0.420
+    canvas = np.zeros(int(SR * dur), dtype=np.float64)
+    table = modal_ring(
+        dur,
+        [(58.0, 1.00, 0.085), (91.0, 0.92, 0.062), (146.0, 0.55, 0.040), (247.0, 0.26, 0.022)],
+        attack_s=0.0018,
+        pitch_drop=0.26,
+        drop_tau_s=0.020,
+    )
+    # Leather and card stock flattened together: broad, short, nothing bright in it
+    slap = paper_burst(0.070, rng, hp_hz=260.0, lp_hz=1500.0, attack_s=0.0011, decay_s=0.0125)
+    edge = paper_burst(0.045, rng, hp_hz=1100.0, lp_hz=3400.0, attack_s=0.0009, decay_s=0.0060)
+    mix_at(canvas, table, 0.0, 0.92)
+    mix_at(canvas, slap, 0.0, 0.62)
+    mix_at(canvas, edge, 0.0004, 0.20)
+    # Everything loose on the table jumps and comes down again
+    for start, freq, level in ((0.046, 1.00, 0.10), (0.078, 1.24, 0.075), (0.104, 0.86, 0.060), (0.151, 1.12, 0.036), (0.205, 0.94, 0.020)):
+        rattle = modal_ring(0.09, [(830.0 * freq, 1.0, 0.012), (1560.0 * freq, 0.7, 0.009), (2710.0 * freq, 0.3, 0.006)], attack_s=0.0006)
+        mix_at(canvas, rattle, start, level)
+    return spectral_filter(canvas, hp_hz=42.0, lp_hz=5200.0, order=2)
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Render EKON tactile SFX")
+    parser.add_argument("--only", nargs="+", metavar="WAV", help="render only these file names")
+    args = parser.parse_args()
     print(f"Mastering crisp 44.1 kHz tactile mechanical SFX -> {OUT_DIR}")
     jobs = [
-        ("sfx_hover.wav", build_sfx_hover, -3.2, 0.016),
-        ("sfx_card_hover.wav", build_sfx_card_hover, -3.8, 0.020),
+        ("sfx_hover.wav", build_sfx_hover, -6.0, 0.024),
+        ("sfx_card_hover.wav", build_sfx_card_hover, -7.0, 0.030),
+        ("sfx_ui_click_soft.wav", build_sfx_ui_click_soft, -4.5, 0.026),
+        ("sfx_ui_toggle_soft.wav", build_sfx_ui_toggle_soft, -4.5, 0.026),
+        ("sfx_forbidden_buzz.wav", build_sfx_forbidden_buzz, -3.0, 0.030),
+        ("sfx_land_heavy.wav", build_sfx_land_heavy, -2.4, 0.090),
+        ("sfx_paper_settle.wav", build_sfx_paper_settle, -5.0, 0.050),
         ("sfx_gold_clink.wav", build_sfx_gold_clink, -2.2, 0.045),
         ("sfx_card_dissolve.wav", build_sfx_card_dissolve, -2.0, 0.055),
         ("sfx_paper_burn.wav", build_sfx_paper_burn, -2.2, 0.045),
@@ -831,7 +1125,16 @@ def main() -> None:
         ("sfx_split_flap_latch.wav", build_sfx_split_flap_latch, -1.6, 0.055),
         ("sfx_nixie_relay.wav", build_sfx_nixie_relay, -2.4, 0.018),
         ("sfx_nixie_ignite.wav", build_sfx_nixie_ignite, -1.8, 0.085),
+        ("sfx_dealer_motor.wav", build_sfx_dealer_motor, -7.0, 0.0),
+        ("sfx_dealer_shot.wav", build_sfx_dealer_shot, -3.4, 0.040),
+        ("sfx_dealer_tick.wav", build_sfx_dealer_tick, -5.0, 0.020),
+        ("sfx_palm_slam.wav", build_sfx_palm_slam, -2.4, 0.060),
     ]
+    if args.only:
+        unknown = set(args.only) - {job[0] for job in jobs}
+        if unknown:
+            parser.error(f"unknown output file(s): {', '.join(sorted(unknown))}")
+        jobs = [job for job in jobs if job[0] in args.only]
     for fname, fn, peak_db, fo_s in jobs:
         save_wav(OUT_DIR / fname, fn(), peak_db=peak_db, fo_s=fo_s)
     print(f"[DONE] All {len(jobs)} crisp tactile SFX mastered.")

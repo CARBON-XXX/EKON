@@ -11,6 +11,10 @@ export interface QualityPresetConfig {
   dpr: [number, number];
   shadows: false | 'percentage' | 'soft';
   antialias: boolean;
+  /** Ring-buffer size of the shared GPU particle system */
+  particleCap: number;
+  /** Per-emission particle count multiplier, matched to the cap so low tiers never overwrite live bursts */
+  particleDensity: number;
   labelZh: string;
   labelEn: string;
   summaryZh: string;
@@ -35,6 +39,8 @@ const QUALITY_PRESETS: Record<GraphicsQuality, QualityPresetConfig> = {
     dpr: [1, 1],
     shadows: false,
     antialias: false,
+    particleCap: 300,
+    particleDensity: 0.42,
     labelZh: '低画质',
     labelEn: 'Low',
     summaryZh: '关闭阴影与抗锯齿，降低设备负载',
@@ -45,6 +51,8 @@ const QUALITY_PRESETS: Record<GraphicsQuality, QualityPresetConfig> = {
     dpr: [1, 1.25],
     shadows: 'percentage',
     antialias: true,
+    particleCap: 650,
+    particleDensity: 0.75,
     labelZh: '中画质',
     labelEn: 'Medium',
     summaryZh: '开启基础阴影与抗锯齿（默认推荐）',
@@ -55,6 +63,8 @@ const QUALITY_PRESETS: Record<GraphicsQuality, QualityPresetConfig> = {
     dpr: [1, 1.5],
     shadows: 'soft',
     antialias: true,
+    particleCap: 1100,
+    particleDensity: 1,
     labelZh: '高画质',
     labelEn: 'High',
     summaryZh: '高分辨率与柔和阴影',

@@ -2,13 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { StageNumber, SubturnNumber } from '../engine/types';
+import type { LanguageMode, StageNumber, SubturnNumber } from '../engine/types';
 import type {
   EnemyHqFlapTrigger,
   EnemyHqNixieTrigger,
+  HologramDropTrigger,
   SequencerSpeed,
 } from '../sequencer/types';
 import { audioDirector } from '../audio/AudioDirector';
+import { tableLabel } from '../components/tableLabel';
+import { ClockTags3D } from './ClockTags3D';
+import { useDeskProps } from './deskProps';
 import { ANCHOR_POSITIONS } from './spatialAnchors';
 
 export interface CrisisFlipBar3DProps {
@@ -17,6 +21,8 @@ export interface CrisisFlipBar3DProps {
   maxControlP?: number;
   stage: StageNumber;
   subturn: SubturnNumber;
+  /** How many turns the stage has: the number behind the slash */
+  turns: number;
   canTargetBoss: boolean;
   damageNonce?: number;
   onTargetBoss: () => void;
@@ -43,6 +49,11 @@ export interface CrisisFlipBar3DProps {
   deferMidTurnFlap?: boolean;
   /** Turn-start Crisis Pressure snapshot held while deferMidTurnFlap is active */
   turnStartBossPower?: number;
+  /** Player's unsettled change to Crisis Pressure this turn, floated in gold above the clock (0 hides it) */
+  pendingDelta?: number;
+  /** Sends the gold total accelerating down into the clock */
+  hologramDrop?: HologramDropTrigger | null;
+  lang?: LanguageMode;
 }
 
 type PressureSeverity = 'safe' | 'strained' | 'uncontrolled';
@@ -55,22 +66,19 @@ const DEFAULT_MESH_RAYCAST: THREE.Object3D['raycast'] = THREE.Mesh.prototype.ray
 const HALF_PI = Math.PI / 2;
 
 // =========================================================================
-// V4.2 ORTHOGRAPHIC LAYOUT CONSTANTS (Swapped Left Mechanical Split-Flap & Right Half-Enclosed Nixie)
+// LAYOUT, shared with clock_case() in scripts/props_desk.py
 // =========================================================================
 
-// Lower two-tier front fascia (strictly level across Left "CRISIS PRESSURE" & Right "STAGE")
+// Console: the two signs on one line, the zone lamps below them
 const LOWER_LEFT_CX = -0.4325;
 const LOWER_RIGHT_CX = 0.565;
 const PLAQUE_Y = 0.342;
-const FASCIA_MID_Y = 0.292;
 const LOWER_TIER_Y = 0.242;
 const LED_XS = [-0.576, -0.4325, -0.289] as const;
 
-// Center fluted antique-brass architectural divider column
-const DIVIDER_X = 0.12;
 const ROOF_Y = 0.978;
 
-// Left Mechanical Split-Flap Crisis Pressure Clock (00..99)
+// Left bay: split-flap pressure gauge (00..99)
 const DRUM_AXLE_Y = 0.695;
 const DRUM_AXLE_Z = 0.045;
 const TENS_DRUM_X = -0.63;
@@ -89,7 +97,7 @@ const UPPER_PINION_Z = DRUM_AXLE_Z - 0.123;
 const LOWER_RATCHET_Y = DRUM_AXLE_Y - 0.180;
 const LOWER_RATCHET_Z = DRUM_AXLE_Z + 0.117;
 
-// Right Half-Enclosed Rounded-Rectangle Casing + 3 Wave Nixie Tubes ("1", "/", "3")
+// Right bay: three nixie tubes ("1", "/", "3")
 const NIXIE_DECK_Y = 0.418;
 const NIXIE_Z = 0.184;
 const NIXIE_DIGIT_Y = 0.696;
@@ -159,78 +167,22 @@ const SLOT_STEP_THRESHOLDS = [0.0, 0.085, 0.16, 0.23, 0.31, 0.41, 0.54, 0.70, 0.
 const SURGE_SLOT_DIGITS = [8, 0, 5, 9, 6] as const;
 const SURGE_STEP_THRESHOLDS = [0.0, 0.16, 0.34, 0.56, 0.78] as const;
 
-// Old-Master High-Saturation Low-Value Chiaroscuro Oil-Painting Palettes for Split-Flap Number Cards
-const FLAP_OIL_PALETTE: Record<
+/** Enamel of the pressure flaps. The zones keep their meaning: green in hand, ochre strained, red out of control. */
+const FLAP_PALETTE: Record<
   PressureSeverity,
-  {
-    topLit: string;
-    upperMid: string;
-    midBody: string;
-    hingeShadow: string;
-    lowerCatch: string;
-    lowerMid: string;
-    bottomVignette: string;
-    centerGlow: string;
-    strokes: readonly string[];
-    impastoRidge: string;
-    vignetteRgba: string;
-    borderAccent: string;
-    emissiveHex: string;
-    seedBase: number;
-  }
+  { lit: string; body: string; seam: string; low: string; emissiveHex: string; seedBase: number }
 > = {
-  // 危险区间 (p > maxControlP) — 深茜素油画红 (Deep Alizarin Crimson / Venetian Carmine)
-  uncontrolled: {
-    topLit: '#5D1411',
-    upperMid: '#4E100E',
-    midBody: '#440D0B',
-    hingeShadow: '#1D0404',
-    lowerCatch: '#4D110E',
-    lowerMid: '#3A0A09',
-    bottomVignette: '#280606',
-    centerGlow: 'rgba(132, 36, 25, 0.24)',
-    strokes: ['#721B15', '#330908', '#561310', '#2E0707', '#671813'],
-    impastoRidge: '#842419',
-    vignetteRgba: 'rgba(20, 3, 3, 0.62)',
-    borderAccent: 'rgba(232, 186, 128, 0.34)',
-    emissiveHex: '#280907',
-    seedBase: 3100,
-  },
-  // 紧张区间 (targetP < p <= maxControlP) — 伦勃朗黄赭/印度黄油画黄 (Rembrandt Yellow-Ochre / Indian Yellow, hue 44–48°)
-  strained: {
-    topLit: '#91700E',
-    upperMid: '#82640B',
-    midBody: '#725608',
-    hingeShadow: '#2E2203',
-    lowerCatch: '#7E600A',
-    lowerMid: '#5E4606',
-    bottomVignette: '#443204',
-    centerGlow: 'rgba(194, 155, 26, 0.22)',
-    strokes: ['#AB8613', '#523D05', '#87680C', '#473404', '#9B7810'],
-    impastoRidge: '#C29B1A',
-    vignetteRgba: 'rgba(34, 24, 2, 0.56)',
-    borderAccent: 'rgba(248, 222, 146, 0.36)',
-    emissiveHex: '#382A04',
-    seedBase: 4200,
-  },
-  // 安全区间 (p <= targetP) — 深维里迪安油画绿 (Deep Viridian / Antique Banker Emerald)
-  safe: {
-    topLit: '#124E35',
-    upperMid: '#0E422C',
-    midBody: '#0B3826',
-    hingeShadow: '#04160F',
-    lowerCatch: '#0F442E',
-    lowerMid: '#092E1F',
-    bottomVignette: '#062016',
-    centerGlow: 'rgba(35, 109, 75, 0.24)',
-    strokes: ['#1A6445', '#07281B', '#114A32', '#051E14', '#16583C'],
-    impastoRidge: '#236D4B',
-    vignetteRgba: 'rgba(3, 16, 10, 0.62)',
-    borderAccent: 'rgba(220, 198, 146, 0.34)',
-    emissiveHex: '#062115',
-    seedBase: 5300,
-  },
+  // p > maxControlP
+  uncontrolled: { lit: '#ab2a1e', body: '#8c1c14', seam: '#1a0403', low: '#5a110b', emissiveHex: '#4a0f0a', seedBase: 3100 },
+  // targetP < p <= maxControlP
+  strained: { lit: '#c0901e', body: '#9c7414', seam: '#241a03', low: '#674c0b', emissiveHex: '#4a3706', seedBase: 4200 },
+  // p <= targetP
+  safe: { lit: '#2b7a58', body: '#1c6245', seam: '#04140d', low: '#103f2b', emissiveHex: '#0a3322', seedBase: 5300 },
 };
+
+/** Fonts that exist everywhere with much the same width; the flap squeezes them anyway */
+const FLAP_FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+const SIGN_FONT = '"Arial Narrow", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
 
 function getSeverityForPower(
   power: number,
@@ -295,246 +247,6 @@ function mulberry32(seed: number): () => number {
 // =========================================================================
 // ARCHITECTURAL & MECHANICAL PROCEDURAL GEOMETRY BUILDERS
 // =========================================================================
-
-function buildRoundedRectSideBlock(
-  xCenter: number,
-  widthX: number,
-  yMin: number,
-  yMax: number,
-  zMin: number,
-  zMax: number,
-  topRadius = 0.048,
-  bottomRadius = 0.006,
-  bevelThickness = 0.006,
-  bevelSize = 0.005,
-): THREE.BufferGeometry {
-  const rTop = Math.min(topRadius, (yMax - yMin) * 0.35, (zMax - zMin) * 0.35);
-  const rBot = Math.min(bottomRadius, (yMax - yMin) * 0.2, (zMax - zMin) * 0.2);
-  const shape = new THREE.Shape();
-  shape.moveTo(zMin + rBot, yMin);
-  shape.lineTo(zMax - rBot, yMin);
-  if (rBot > 0.001) shape.quadraticCurveTo(zMax, yMin, zMax, yMin + rBot);
-  shape.lineTo(zMax, yMax - rTop);
-  if (rTop > 0.001) shape.quadraticCurveTo(zMax, yMax, zMax - rTop, yMax);
-  shape.lineTo(zMin + rTop, yMax);
-  if (rTop > 0.001) shape.quadraticCurveTo(zMin, yMax, zMin, yMax - rTop);
-  shape.lineTo(zMin, yMin + rBot);
-  if (rBot > 0.001) shape.quadraticCurveTo(zMin, yMin, zMin + rBot, yMin);
-  shape.closePath();
-
-  const extrude = new THREE.ExtrudeGeometry(shape, {
-    depth: widthX,
-    bevelEnabled: bevelThickness > 0 && bevelSize > 0,
-    bevelThickness,
-    bevelSize,
-    bevelSegments: 2,
-    curveSegments: 12,
-  });
-  extrude.translate(0, 0, -widthX * 0.5);
-  extrude.rotateY(-HALF_PI);
-  extrude.translate(xCenter, 0, 0);
-  return extrude;
-}
-
-/** Horizontal beveled rounded-rect slab extruded vertically along Y (for stepped ogee mahogany plinth tiers) */
-function buildBeveledPlanSlab(
-  cx: number,
-  yBottom: number,
-  cz: number,
-  widthX: number,
-  heightY: number,
-  depthZ: number,
-  cornerRadius = 0.022,
-  bevelThickness = 0.006,
-  bevelSize = 0.006,
-): THREE.BufferGeometry {
-  const hw = widthX * 0.5;
-  const hd = depthZ * 0.5;
-  const r = Math.min(cornerRadius, hw * 0.35, hd * 0.35);
-  const shape = new THREE.Shape();
-  shape.moveTo(-hw + r, -hd);
-  shape.lineTo(hw - r, -hd);
-  shape.quadraticCurveTo(hw, -hd, hw, -hd + r);
-  shape.lineTo(hw, hd - r);
-  shape.quadraticCurveTo(hw, hd, hw - r, hd);
-  shape.lineTo(-hw + r, hd);
-  shape.quadraticCurveTo(-hw, hd, -hw, hd - r);
-  shape.lineTo(-hw, -hd + r);
-  shape.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
-  shape.closePath();
-
-  const extrude = new THREE.ExtrudeGeometry(shape, {
-    depth: heightY,
-    bevelEnabled: bevelThickness > 0 && bevelSize > 0,
-    bevelThickness,
-    bevelSize,
-    bevelSegments: 2,
-    curveSegments: 8,
-  });
-  extrude.rotateX(-HALF_PI);
-  extrude.translate(cx, yBottom, cz);
-  return extrude;
-}
-
-/** Ornate Victorian notched/scalloped brass nameplate silhouette matching V4.2 FRONT */
-function buildNotchedPlaqueGeometry(
-  cx: number,
-  cy: number,
-  cz: number,
-  width: number,
-  height: number,
-  depth: number,
-  bevel = 0.0028,
-): THREE.BufferGeometry {
-  const hw = width * 0.5;
-  const hh = height * 0.5;
-  const notch = Math.min(hh * 0.42, 0.011);
-  const ear = Math.min(width * 0.055, 0.022);
-
-  const shape = new THREE.Shape();
-  shape.moveTo(-hw + ear, hh);
-  shape.lineTo(hw - ear, hh);
-  // Top-right concave/stepped notch ear
-  shape.quadraticCurveTo(hw - ear * 0.45, hh - notch * 0.65, hw, hh - notch);
-  shape.lineTo(hw, -hh + notch);
-  // Bottom-right notch ear
-  shape.quadraticCurveTo(hw - ear * 0.45, -hh + notch * 0.65, hw - ear, -hh);
-  shape.lineTo(-hw + ear, -hh);
-  // Bottom-left notch ear
-  shape.quadraticCurveTo(-hw + ear * 0.45, -hh + notch * 0.65, -hw, -hh + notch);
-  shape.lineTo(-hw, hh - notch);
-  // Top-left notch ear
-  shape.quadraticCurveTo(-hw + ear * 0.45, hh - notch * 0.65, -hw + ear, hh);
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth,
-    bevelEnabled: bevel > 0,
-    bevelThickness: bevel,
-    bevelSize: bevel * 0.85,
-    bevelSegments: 2,
-    curveSegments: 6,
-  });
-  geo.translate(cx, cy, cz);
-  return geo;
-}
-
-/** Subtle curved architectural brass arch crest atop the Left Split-Flap front top rail (V4.2 FRONT) */
-function buildLeftTopArchCrest(
-  cx: number,
-  yBase: number,
-  zCenter: number,
-  halfSpan: number,
-  baseH: number,
-  archRise: number,
-  depthZ: number,
-): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  shape.moveTo(-halfSpan, 0);
-  shape.lineTo(halfSpan, 0);
-  shape.lineTo(halfSpan, baseH);
-  shape.lineTo(0.115, baseH);
-  shape.bezierCurveTo(0.072, baseH, 0.054, baseH + archRise, 0, baseH + archRise);
-  shape.bezierCurveTo(-0.054, baseH + archRise, -0.072, baseH, -0.115, baseH);
-  shape.lineTo(-halfSpan, baseH);
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: depthZ,
-    bevelEnabled: true,
-    bevelThickness: 0.003,
-    bevelSize: 0.0025,
-    bevelSegments: 2,
-    curveSegments: 14,
-  });
-  geo.translate(cx, yBase, zCenter - depthZ * 0.5);
-  return geo;
-}
-
-/** Right Nixie bay front rounded-rectangle brass surround frame (flat top, rounded top-right corner, open front window) */
-function buildNixieFrontArchFrame(
-  xMin: number,
-  xMax: number,
-  yMin: number,
-  yMax: number,
-  zFront: number,
-  depthZ: number,
-  frameW = 0.044,
-  topRightRadius = 0.056,
-): THREE.BufferGeometry {
-  const outer = new THREE.Shape();
-  outer.moveTo(xMin, yMin);
-  outer.lineTo(xMax, yMin);
-  outer.lineTo(xMax, yMax - topRightRadius);
-  outer.quadraticCurveTo(xMax, yMax, xMax - topRightRadius, yMax);
-  outer.lineTo(xMin, yMax);
-  outer.closePath();
-
-  const ixMin = xMin + frameW * 0.85;
-  const ixMax = xMax - frameW;
-  const iyMin = yMin + 0.004;
-  const iyMax = yMax - frameW;
-  const ir = Math.max(0.012, topRightRadius - frameW * 0.65);
-
-  const hole = new THREE.Path();
-  hole.moveTo(ixMin, iyMin);
-  hole.lineTo(ixMax, iyMin);
-  hole.lineTo(ixMax, iyMax - ir);
-  hole.quadraticCurveTo(ixMax, iyMax, ixMax - ir, iyMax);
-  hole.lineTo(ixMin, iyMax);
-  hole.closePath();
-  outer.holes.push(hole);
-
-  const geo = new THREE.ExtrudeGeometry(outer, {
-    depth: depthZ,
-    bevelEnabled: true,
-    bevelThickness: 0.0045,
-    bevelSize: 0.004,
-    bevelSegments: 2,
-    curveSegments: 14,
-  });
-  geo.translate(0, 0, zFront - depthZ);
-  return geo;
-}
-
-/**
- * Watertight concave curved dark-iron alcove shell recessed behind one Nixie tube.
- * Shape is drawn in (x, -z) and rotated -PI/2 about X so Y runs [yMin..yMax] and normals face +Z cleanly.
- */
-function buildConcaveAlcoveBack(
-  cx: number,
-  halfW: number,
-  yMin: number,
-  yMax: number,
-  zBack: number,
-  zApex: number,
-  zFront: number,
-  curveSegs = 16,
-): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  shape.moveTo(cx - halfW, -zFront);
-  for (let i = 1; i <= curveSegs; i++) {
-    const t = i / curveSegs; // 0..1 across width
-    const u = -1 + 2 * t; // -1..1
-    const x = cx + u * halfW;
-    // Deep parabolic-circular concave dish curving back to zApex behind the tube center
-    const arch = Math.sqrt(Math.max(0, 1 - u * u));
-    const z = zFront - (zFront - zApex) * arch;
-    shape.lineTo(x, -z);
-  }
-  shape.lineTo(cx + halfW, -zBack);
-  shape.lineTo(cx - halfW, -zBack);
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: yMax - yMin,
-    bevelEnabled: false,
-    curveSegments: 8,
-  });
-  geo.rotateX(-HALF_PI);
-  geo.translate(0, yMin, 0);
-  return geo;
-}
 
 /** Precision machined multi-spoke brass spur gear with stepped rim collars, tapered spokes, and bolted center hub */
 function buildSpurGearGeometry(
@@ -1062,12 +774,9 @@ function buildNixieWireGeometry(
 }
 
 interface StatueStaticGeometries {
-  mahogany: THREE.BufferGeometry;
-  mahoganyDark: THREE.BufferGeometry;
   brassAged: THREE.BufferGeometry;
   brassBright: THREE.BufferGeometry;
   brassDark: THREE.BufferGeometry;
-  castIron: THREE.BufferGeometry;
   castIronDark: THREE.BufferGeometry;
   steelAxle: THREE.BufferGeometry;
   ceramic: THREE.BufferGeometry;
@@ -1090,376 +799,19 @@ interface StatueStaticGeometries {
   digits: THREE.BufferGeometry[];
 }
 
+/** The works: shafts, gears, drums and tubes. The case they are bolted into is `clock_case` in scripts/props_desk.py. */
 function buildStatueGeometries(): StatueStaticGeometries {
-  const mahogany: THREE.BufferGeometry[] = [];
-  const mahoganyDark: THREE.BufferGeometry[] = [];
   const brassAged: THREE.BufferGeometry[] = [];
   const brassBright: THREE.BufferGeometry[] = [];
   const brassDark: THREE.BufferGeometry[] = [];
-  const castIron: THREE.BufferGeometry[] = [];
   const castIronDark: THREE.BufferGeometry[] = [];
   const steelAxle: THREE.BufferGeometry[] = [];
   const ceramic: THREE.BufferGeometry[] = [];
   const mica: THREE.BufferGeometry[] = [];
 
   // =========================================================================
-  // 1. SCULPTED STEPPED OGEE MAHOGANY PLINTH & THICK RIVETED L-CORNER ARMOR PLATES (Y = 0.000..0.178)
+  // LEFT BAY: SPLIT-FLAP DRUMS
   // =========================================================================
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      // Heavy stepped mahogany foot + machined dark-brass shoe pad
-      brassDark.push(
-        buildBeveledPlanSlab(sx * 0.858, 0.0, sz * 0.30, 0.258, 0.012, 0.218, 0.014, 0.002, 0.002),
-      );
-      mahoganyDark.push(
-        buildBeveledPlanSlab(sx * 0.858, 0.012, sz * 0.30, 0.236, 0.026, 0.198, 0.012, 0.003, 0.003),
-      );
-    }
-  }
-
-  // Multi-stepped chamfered ogee mahogany plinth profile (heirloom Central Bank base)
-  mahogany.push(
-    buildBeveledPlanSlab(0, 0.038, 0, 1.985, 0.056, 0.802, 0.022, 0.006, 0.007),
-    buildBeveledPlanSlab(0, 0.098, 0, 1.942, 0.022, 0.764, 0.018, 0.005, 0.006),
-  );
-  mahoganyDark.push(
-    buildBeveledPlanSlab(0, 0.122, 0, 1.902, 0.026, 0.734, 0.014, 0.004, 0.005),
-  );
-
-  // Thick beveled L-corner brass armor plates with raised edge flanges & domed rivets (V4.2 FRONT/LEFT/RIGHT)
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      // Main thick L-plates on front/rear and left/right corners
-      brassAged.push(
-        new THREE.BoxGeometry(0.228, 0.072, 0.022).translate(sx * 0.888, 0.068, sz * 0.404),
-        new THREE.BoxGeometry(0.022, 0.072, 0.200).translate(sx * 0.996, 0.068, sz * 0.312),
-        new THREE.BoxGeometry(0.234, 0.016, 0.206).translate(sx * 0.888, 0.036, sz * 0.312),
-      );
-      // Raised beveled top/bottom armor lip trims + recessed dark-brass shadow frame
-      brassBright.push(
-        new THREE.BoxGeometry(0.234, 0.010, 0.026).translate(sx * 0.888, 0.104, sz * 0.406),
-        new THREE.BoxGeometry(0.026, 0.010, 0.206).translate(sx * 0.998, 0.104, sz * 0.312),
-        new THREE.BoxGeometry(0.234, 0.009, 0.026).translate(sx * 0.888, 0.033, sz * 0.406),
-        new THREE.BoxGeometry(0.026, 0.009, 0.206).translate(sx * 0.998, 0.033, sz * 0.312),
-      );
-      brassDark.push(
-        new THREE.BoxGeometry(0.188, 0.044, 0.008).translate(sx * 0.886, 0.068, sz * 0.415),
-        new THREE.BoxGeometry(0.008, 0.044, 0.162).translate(sx * 1.007, 0.068, sz * 0.310),
-      );
-      // Prominent domed brass rivets on front & side armor faces
-      brassBright.push(
-        new THREE.SphereGeometry(0.0095, 10, 7).translate(sx * 0.812, 0.070, sz * 0.418),
-        new THREE.SphereGeometry(0.0095, 10, 7).translate(sx * 0.954, 0.070, sz * 0.418),
-        new THREE.SphereGeometry(0.0095, 10, 7).translate(sx * 1.010, 0.070, sz * 0.246),
-        new THREE.SphereGeometry(0.0095, 10, 7).translate(sx * 1.010, 0.070, sz * 0.372),
-      );
-    }
-  }
-
-  // Stepped machined brass plinth deck collar
-  brassDark.push(buildBeveledPlanSlab(0, 0.146, 0, 1.886, 0.010, 0.716, 0.012, 0.002, 0.002));
-  brassAged.push(buildBeveledPlanSlab(0, 0.154, 0, 1.894, 0.020, 0.720, 0.014, 0.003, 0.003));
-  brassBright.push(buildBeveledPlanSlab(0, 0.172, 0, 1.908, 0.007, 0.732, 0.014, 0.002, 0.002));
-
-  // =========================================================================
-  // 2. UNIFIED TWO-TIER LOWER CONSOLE (Left "CRISIS PRESSURE" + 3 LEDs | Right "STAGE")
-  // =========================================================================
-  // Left Lower Cabinet Body & Corner Pilasters
-  mahogany.push(new THREE.BoxGeometry(0.955, 0.218, 0.638).translate(LOWER_LEFT_CX, 0.289, 0));
-  for (const x of [-0.918, 0.050]) {
-    for (const z of [-0.32, 0.32]) {
-      brassAged.push(new THREE.BoxGeometry(0.038, 0.226, 0.038).translate(x, 0.290, z));
-      brassBright.push(new THREE.BoxGeometry(0.042, 0.012, 0.042).translate(x, 0.194, z));
-      brassBright.push(new THREE.BoxGeometry(0.042, 0.012, 0.042).translate(x, 0.386, z));
-    }
-  }
-  brassAged.push(
-    new THREE.BoxGeometry(0.024, 0.024, 0.66).translate(-0.926, 0.194, 0),
-    new THREE.BoxGeometry(0.024, 0.024, 0.66).translate(-0.926, 0.386, 0),
-    new THREE.BoxGeometry(0.98, 0.024, 0.022).translate(LOWER_LEFT_CX, 0.194, -0.326),
-    new THREE.BoxGeometry(0.98, 0.024, 0.022).translate(LOWER_LEFT_CX, 0.386, -0.326),
-  );
-  // Left Front Stepped Brass Fascia Surround + Central Beaded Molding Bar
-  brassAged.push(
-    new THREE.BoxGeometry(0.922, 0.214, 0.028).translate(LOWER_LEFT_CX, FASCIA_MID_Y, 0.326),
-    new THREE.BoxGeometry(0.896, 0.024, 0.034).translate(LOWER_LEFT_CX, FASCIA_MID_Y, 0.334),
-  );
-  brassBright.push(
-    new THREE.BoxGeometry(0.928, 0.008, 0.032).translate(LOWER_LEFT_CX, 0.396, 0.328),
-    new THREE.BoxGeometry(0.928, 0.008, 0.032).translate(LOWER_LEFT_CX, 0.188, 0.328),
-    new THREE.CylinderGeometry(0.0055, 0.0055, 0.896, 10)
-      .rotateZ(HALF_PI)
-      .translate(LOWER_LEFT_CX, FASCIA_MID_Y, 0.352),
-  );
-  // Recessed dark cast-iron upper & lower fascia cavities (Left)
-  castIronDark.push(
-    new THREE.BoxGeometry(0.848, 0.072, 0.012).translate(LOWER_LEFT_CX, PLAQUE_Y, 0.339),
-    new THREE.BoxGeometry(0.848, 0.072, 0.012).translate(LOWER_LEFT_CX, LOWER_TIER_Y, 0.339),
-  );
-  // Corner framing rivets on Left fascia border
-  for (const rx of [LOWER_LEFT_CX - 0.442, LOWER_LEFT_CX + 0.442]) {
-    for (const ry of [0.386, 0.292, 0.198]) {
-      brassBright.push(new THREE.SphereGeometry(0.006, 8, 6).translate(rx, ry, 0.343));
-    }
-  }
-  // Ornate Victorian Notched Brass Nameplate ("CRISIS PRESSURE")
-  brassDark.push(buildNotchedPlaqueGeometry(LOWER_LEFT_CX, PLAQUE_Y, 0.340, 0.596, 0.060, 0.007, 0.002));
-  brassAged.push(buildNotchedPlaqueGeometry(LOWER_LEFT_CX, PLAQUE_Y, 0.344, 0.584, 0.054, 0.008, 0.0025));
-  brassBright.push(
-    new THREE.SphereGeometry(0.0072, 10, 7).translate(LOWER_LEFT_CX - 0.253, PLAQUE_Y, 0.356),
-    new THREE.SphereGeometry(0.0072, 10, 7).translate(LOWER_LEFT_CX + 0.253, PLAQUE_Y, 0.356),
-  );
-
-  // Machined Multi-Ring Brass LED Bezel Collars (Lower-Left 3-Stage Status Jewel Panel)
-  for (const lx of LED_XS) {
-    brassAged.push(
-      lathe(
-        [
-          [0.019, 0.0],
-          [0.032, 0.0],
-          [0.032, 0.006],
-          [0.028, 0.011],
-          [0.026, 0.017],
-          [0.021, 0.020],
-          [0.0185, 0.016],
-          [0.0185, 0.0],
-        ],
-        24,
-      )
-        .rotateX(HALF_PI)
-        .translate(lx, LOWER_TIER_Y, 0.342),
-    );
-    brassBright.push(
-      new THREE.TorusGeometry(0.0235, 0.0046, 10, 26).translate(lx, LOWER_TIER_Y, 0.358),
-    );
-    brassDark.push(
-      new THREE.CylinderGeometry(0.020, 0.020, 0.008, 20)
-        .rotateX(HALF_PI)
-        .translate(lx, LOWER_TIER_Y, 0.344),
-    );
-  }
-
-  // Right Lower Cabinet Body & Corner Pilasters (STRICTLY LEVEL WITH LEFT!)
-  mahogany.push(new THREE.BoxGeometry(0.75, 0.218, 0.638).translate(LOWER_RIGHT_CX, 0.289, 0));
-  for (const x of [0.188, 0.942]) {
-    for (const z of [-0.32, 0.32]) {
-      brassAged.push(new THREE.BoxGeometry(0.038, 0.226, 0.038).translate(x, 0.290, z));
-      brassBright.push(new THREE.BoxGeometry(0.042, 0.012, 0.042).translate(x, 0.194, z));
-      brassBright.push(new THREE.BoxGeometry(0.042, 0.012, 0.042).translate(x, 0.386, z));
-    }
-  }
-  brassAged.push(
-    new THREE.BoxGeometry(0.024, 0.024, 0.66).translate(0.950, 0.194, 0),
-    new THREE.BoxGeometry(0.024, 0.024, 0.66).translate(0.950, 0.386, 0),
-    new THREE.BoxGeometry(0.76, 0.024, 0.022).translate(LOWER_RIGHT_CX, 0.194, -0.326),
-    new THREE.BoxGeometry(0.76, 0.024, 0.022).translate(LOWER_RIGHT_CX, 0.386, -0.326),
-  );
-  // Right Front Stepped Brass Fascia Surround + Central Beaded Molding Bar
-  brassAged.push(
-    new THREE.BoxGeometry(0.712, 0.214, 0.028).translate(LOWER_RIGHT_CX, FASCIA_MID_Y, 0.326),
-    new THREE.BoxGeometry(0.686, 0.024, 0.034).translate(LOWER_RIGHT_CX, FASCIA_MID_Y, 0.334),
-  );
-  brassBright.push(
-    new THREE.BoxGeometry(0.718, 0.008, 0.032).translate(LOWER_RIGHT_CX, 0.396, 0.328),
-    new THREE.BoxGeometry(0.718, 0.008, 0.032).translate(LOWER_RIGHT_CX, 0.188, 0.328),
-    new THREE.CylinderGeometry(0.0055, 0.0055, 0.686, 10)
-      .rotateZ(HALF_PI)
-      .translate(LOWER_RIGHT_CX, FASCIA_MID_Y, 0.352),
-  );
-  castIronDark.push(
-    new THREE.BoxGeometry(0.638, 0.072, 0.012).translate(LOWER_RIGHT_CX, PLAQUE_Y, 0.339),
-    new THREE.BoxGeometry(0.638, 0.072, 0.012).translate(LOWER_RIGHT_CX, LOWER_TIER_Y, 0.339),
-  );
-  for (const rx of [LOWER_RIGHT_CX - 0.336, LOWER_RIGHT_CX + 0.336]) {
-    for (const ry of [0.386, 0.292, 0.198]) {
-      brassBright.push(new THREE.SphereGeometry(0.006, 8, 6).translate(rx, ry, 0.343));
-    }
-  }
-  // Ornate Victorian Notched Brass Nameplate ("STAGE" — NO NUMBER, strictly level with "CRISIS PRESSURE"!)
-  brassDark.push(buildNotchedPlaqueGeometry(LOWER_RIGHT_CX, PLAQUE_Y, 0.340, 0.394, 0.060, 0.007, 0.002));
-  brassAged.push(buildNotchedPlaqueGeometry(LOWER_RIGHT_CX, PLAQUE_Y, 0.344, 0.382, 0.054, 0.008, 0.0025));
-  brassBright.push(
-    new THREE.SphereGeometry(0.0072, 10, 7).translate(LOWER_RIGHT_CX - 0.155, PLAQUE_Y, 0.356),
-    new THREE.SphereGeometry(0.0072, 10, 7).translate(LOWER_RIGHT_CX + 0.155, PLAQUE_Y, 0.356),
-  );
-  // Subtle machined brass corner rivets & recessed plate detail on lower-right fascia tier
-  for (const sx of [-0.285, 0.285]) {
-    for (const sy of [-0.022, 0.022]) {
-      brassBright.push(
-        new THREE.SphereGeometry(0.006, 8, 6).translate(LOWER_RIGHT_CX + sx, LOWER_TIER_Y + sy, 0.348),
-      );
-    }
-  }
-  // Subtle recessed dark-iron louvered/ribbed detail on Right side of lower deck (matching V4.2 RIGHT SIDE lower box)
-  castIron.push(new THREE.BoxGeometry(0.012, 0.165, 0.54).translate(0.952, 0.290, 0));
-  brassBright.push(
-    new THREE.SphereGeometry(0.008, 8, 6).translate(0.958, 0.290, 0.21),
-    new THREE.SphereGeometry(0.008, 8, 6).translate(0.958, 0.290, -0.21),
-  );
-
-  // Upper Deck Cornice Divider Plates separating lower console from upper mechanical & Nixie bays
-  brassAged.push(
-    buildBeveledPlanSlab(-0.43, 0.393, 0, 1.012, 0.022, 0.692, 0.014, 0.003, 0.003),
-    buildBeveledPlanSlab(LOWER_RIGHT_CX, 0.393, 0, 0.794, 0.022, 0.692, 0.014, 0.003, 0.003),
-  );
-  brassBright.push(
-    buildBeveledPlanSlab(-0.43, 0.413, 0, 1.024, 0.006, 0.706, 0.014, 0.0015, 0.0015),
-    buildBeveledPlanSlab(LOWER_RIGHT_CX, 0.413, 0, 0.806, 0.006, 0.706, 0.014, 0.0015, 0.0015),
-  );
-
-  // =========================================================================
-  // 3. CENTER DORIC FLUTED ANTIQUE-BRASS DIVIDER COLUMN (X = 0.120, Y = 0.176..0.998)
-  // =========================================================================
-  // Core shaft
-  brassAged.push(new THREE.BoxGeometry(0.124, 0.720, 0.684).translate(DIVIDER_X, 0.585, 0.005));
-  // Sculpted Multi-Step Classical Base Plinth (Y = 0.176..0.244)
-  brassAged.push(
-    buildBeveledPlanSlab(DIVIDER_X, 0.176, 0.005, 0.168, 0.026, 0.728, 0.008, 0.003, 0.003),
-    buildBeveledPlanSlab(DIVIDER_X, 0.204, 0.005, 0.152, 0.020, 0.712, 0.006, 0.003, 0.003),
-  );
-  brassBright.push(
-    buildBeveledPlanSlab(DIVIDER_X, 0.226, 0.005, 0.142, 0.011, 0.702, 0.005, 0.002, 0.002),
-  );
-  // Sculpted Classical Capital & Overhanging Cornice Crown (Y = 0.934..0.998)
-  brassBright.push(
-    buildBeveledPlanSlab(DIVIDER_X, 0.934, 0.005, 0.144, 0.011, 0.704, 0.005, 0.002, 0.002),
-  );
-  brassAged.push(
-    buildBeveledPlanSlab(DIVIDER_X, 0.946, 0.005, 0.158, 0.022, 0.718, 0.006, 0.003, 0.003),
-    buildBeveledPlanSlab(DIVIDER_X, 0.970, 0.005, 0.174, 0.020, 0.734, 0.008, 0.003, 0.003),
-  );
-  brassBright.push(
-    buildBeveledPlanSlab(DIVIDER_X, 0.991, 0.005, 0.178, 0.007, 0.738, 0.008, 0.002, 0.002),
-  );
-
-  // Deep Doric Vertical Fluting on Front Face (5 crisp raised fillets + 4 deep dark recessed concave channels!)
-  for (let i = 0; i < 5; i++) {
-    const fx = DIVIDER_X - 0.048 + i * 0.024;
-    brassBright.push(new THREE.BoxGeometry(0.010, 0.692, 0.026).translate(fx, 0.585, 0.347));
-  }
-  for (let i = 0; i < 4; i++) {
-    const gx = DIVIDER_X - 0.036 + i * 0.024;
-    brassDark.push(
-      new THREE.CylinderGeometry(0.0075, 0.0075, 0.684, 10).translate(gx, 0.585, 0.343),
-    );
-  }
-  // Subtle rear column pilasters
-  for (let i = 0; i < 4; i++) {
-    const fx = DIVIDER_X - 0.039 + i * 0.026;
-    brassBright.push(new THREE.BoxGeometry(0.011, 0.690, 0.016).translate(fx, 0.585, -0.338));
-  }
-
-  // =========================================================================
-  // 4. LEFT UPPER MODULE — PRECISION MECHANICAL SPLIT-FLAP HOUSING (ZERO CRANK!)
-  // =========================================================================
-  // Outer Left Wall (V4.2 LEFT SIDE): Thick chamfered rounded-rect brass frame + recessed cast-iron panel
-  brassAged.push(
-    buildRoundedRectSideBlock(-0.916, 0.046, 0.418, ROOF_Y, -0.32, 0.312, 0.056, 0.006, 0.005, 0.005),
-  );
-  // Inner recessed dark brass shadow rim on outer left face
-  brassDark.push(
-    buildRoundedRectSideBlock(-0.941, 0.008, 0.446, ROOF_Y - 0.028, -0.284, 0.274, 0.042, 0.004, 0.002, 0.002),
-  );
-  // Recessed hammered cast-iron side plate
-  castIron.push(
-    buildRoundedRectSideBlock(-0.945, 0.008, 0.456, ROOF_Y - 0.038, -0.272, 0.262, 0.034, 0.004, 0.002, 0.002),
-  );
-  // 4 Upper + 3 Lower Crisp Angled Horizontal Louver Slats (V4.2 LEFT SIDE!)
-  for (let i = 0; i < 4; i++) {
-    const ly = 0.896 - i * 0.033;
-    castIronDark.push(
-      new THREE.BoxGeometry(0.014, 0.010, 0.362).translate(-0.949, ly - 0.004, -0.005),
-    );
-    // Angled louver blade catching overhead light
-    castIron.push(
-      new THREE.BoxGeometry(0.016, 0.013, 0.368)
-        .rotateZ(0.32)
-        .translate(-0.952, ly + 0.002, -0.005),
-    );
-    brassDark.push(
-      new THREE.BoxGeometry(0.012, 0.0038, 0.368).translate(-0.955, ly + 0.007, -0.005),
-    );
-  }
-  for (let i = 0; i < 3; i++) {
-    const ly = 0.560 - i * 0.033;
-    castIronDark.push(
-      new THREE.BoxGeometry(0.014, 0.010, 0.362).translate(-0.949, ly - 0.004, -0.005),
-    );
-    castIron.push(
-      new THREE.BoxGeometry(0.016, 0.013, 0.368)
-        .rotateZ(0.32)
-        .translate(-0.952, ly + 0.002, -0.005),
-    );
-    brassDark.push(
-      new THREE.BoxGeometry(0.012, 0.0038, 0.368).translate(-0.955, ly + 0.007, -0.005),
-    );
-  }
-  // Multi-Ring Bolted Circular Axle Cap (V4.2 LEFT SIDE — ZERO external hand-crank!)
-  brassAged.push(
-    lathe(
-      [
-        [0, 0],
-        [0.088, 0],
-        [0.088, 0.012],
-        [0.074, 0.018],
-        [0.064, 0.022],
-        [0.064, 0.030],
-        [0.048, 0.036],
-        [0.036, 0.040],
-        [0.018, 0.043],
-        [0, 0.044],
-      ],
-      32,
-    )
-      .rotateZ(HALF_PI)
-      .translate(-0.946, DRUM_AXLE_Y, DRUM_AXLE_Z),
-  );
-  brassBright.push(
-    new THREE.TorusGeometry(0.079, 0.0055, 8, 28)
-      .rotateY(HALF_PI)
-      .translate(-0.959, DRUM_AXLE_Y, DRUM_AXLE_Z),
-    new THREE.TorusGeometry(0.045, 0.0042, 8, 24)
-      .rotateY(HALF_PI)
-      .translate(-0.980, DRUM_AXLE_Y, DRUM_AXLE_Z),
-  );
-  // 8 precision hex flange bolts around circular axle cap
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    brassBright.push(
-      new THREE.CylinderGeometry(0.0058, 0.0058, 0.010, 6)
-        .rotateZ(HALF_PI)
-        .translate(
-          -0.964,
-          DRUM_AXLE_Y + Math.cos(a) * 0.066,
-          DRUM_AXLE_Z + Math.sin(a) * 0.066,
-        ),
-    );
-  }
-  // Domed brass frame rivets around outer left wall perimeter
-  for (const [ry, rz] of [
-    [0.440, -0.292],
-    [0.440, 0.284],
-    [0.700, -0.296],
-    [0.700, 0.288],
-    [ROOF_Y - 0.028, -0.278],
-    [ROOF_Y - 0.028, 0.270],
-  ] as const) {
-    brassBright.push(new THREE.SphereGeometry(0.0085, 8, 6).translate(-0.944, ry, rz));
-  }
-
-  // Right inner partition wall abutting center divider column + double-stepped inner frames
-  brassAged.push(
-    buildRoundedRectSideBlock(0.036, 0.034, 0.418, ROOF_Y, -0.32, 0.305, 0.048, 0.006, 0.004, 0.004),
-  );
-  // Rear dark cast-iron enclosure wall & top/bottom brass rails
-  castIron.push(new THREE.BoxGeometry(0.95, 0.545, 0.026).translate(-0.44, 0.692, -0.308));
-  brassAged.push(
-    new THREE.BoxGeometry(0.98, 0.030, 0.040).translate(-0.44, ROOF_Y - 0.014, -0.308),
-    new THREE.BoxGeometry(0.98, 0.026, 0.040).translate(-0.44, 0.432, -0.308),
-  );
-  // Dark interior floor bed
-  castIronDark.push(new THREE.BoxGeometry(0.91, 0.014, 0.59).translate(-0.44, 0.425, 0.0));
-
   // Watertight solid C-arc dark-brass rear drum cradle shroud behind & beneath the two split-flap drums (solid from FRONT & TOP!)
   for (const dx of [TENS_DRUM_X, ONES_DRUM_X]) {
     brassDark.push(
@@ -1506,44 +858,6 @@ function buildStatueGeometries(): StatueStaticGeometries {
       .translate(-0.44, 0.942, -0.242),
   );
 
-  // Sculpted Front Top Brass Bar with Iconic V4.2 Central Architectural Arch Crest!
-  brassAged.push(buildLeftTopArchCrest(CENTER_GEAR_X, 0.954, 0.262, 0.478, 0.022, 0.026, 0.034));
-  brassBright.push(
-    buildLeftTopArchCrest(CENTER_GEAR_X, 0.974, 0.263, 0.482, 0.006, 0.024, 0.038),
-    // Central decorative crest medallion rivet
-    new THREE.SphereGeometry(0.0085, 10, 7).translate(CENTER_GEAR_X, 0.976, 0.282),
-  );
-  // Top rounded bearing knuckle bosses at left & right front top corners (V4.2 FRONT)
-  for (const kx of [-0.902, 0.020]) {
-    brassAged.push(
-      new THREE.CylinderGeometry(0.026, 0.026, 0.044, 18)
-        .rotateZ(HALF_PI)
-        .translate(kx, 0.946, 0.258),
-    );
-    brassBright.push(
-      new THREE.TorusGeometry(0.023, 0.0045, 8, 20)
-        .rotateY(HALF_PI)
-        .translate(kx + (kx < 0 ? -0.022 : 0.022), 0.946, 0.258),
-    );
-  }
-
-  // Double-stepped riveted brass front vertical side stiles + lower front brass sill
-  brassAged.push(
-    new THREE.BoxGeometry(0.030, 0.542, 0.040).translate(-0.892, 0.694, 0.286),
-    new THREE.BoxGeometry(0.030, 0.542, 0.040).translate(0.018, 0.694, 0.286),
-    new THREE.BoxGeometry(0.94, 0.024, 0.038).translate(-0.44, 0.438, 0.270),
-  );
-  brassBright.push(
-    new THREE.BoxGeometry(0.010, 0.525, 0.044).translate(-0.880, 0.694, 0.287),
-    new THREE.BoxGeometry(0.010, 0.525, 0.044).translate(0.006, 0.694, 0.287),
-    new THREE.BoxGeometry(0.94, 0.007, 0.042).translate(-0.44, 0.449, 0.272),
-  );
-  for (const sx of [-0.892, 0.018]) {
-    for (const ry of [0.465, 0.695, 0.915]) {
-      brassBright.push(new THREE.SphereGeometry(0.0068, 8, 6).translate(sx, ry, 0.308));
-    }
-  }
-
   // Detailed Bolted Pillow-Block Bearings (Left wall, Center stanchion, Right wall + Rear upper brackets visible from TOP!)
   brassAged.push(
     // Center stanchion pillar + pillow-block saddle
@@ -1571,7 +885,7 @@ function buildStatueGeometries(): StatueStaticGeometries {
       .translate(-0.46, UPPER_PINION_Y, UPPER_PINION_Z),
   );
   // Inner wall main axle pillow-block bosses
-  for (const bx of [-0.885, 0.012]) {
+  for (const bx of [-0.904, 0.010]) {
     brassAged.push(
       new THREE.CylinderGeometry(0.048, 0.052, 0.022, 20)
         .rotateZ(HALF_PI)
@@ -1600,104 +914,8 @@ function buildStatueGeometries(): StatueStaticGeometries {
   }
 
   // =========================================================================
-  // 5. RIGHT UPPER MODULE — HALF-ENCLOSED ROUNDED-RECTANGLE NIXIE CASING (FLAT TOP & FLAT FRONT!)
+  // RIGHT BAY: NIXIE TUBES
   // =========================================================================
-  // Rear solid rounded-rectangle brushed-brass housing body (stops at z = -0.020 so concave alcoves carve real 3D depth!)
-  brassAged.push(
-    buildRoundedRectSideBlock(0.568, 0.758, 0.418, ROOF_Y, -0.320, -0.020, 0.052, 0.006, 0.005, 0.005),
-  );
-  // Top flat-topped forward housing cornice shell connecting rear body seamlessly to the front arch frame
-  brassAged.push(
-    buildRoundedRectSideBlock(0.568, 0.758, 0.932, ROOF_Y, -0.030, 0.088, 0.044, 0.004, 0.004, 0.004),
-  );
-  // Left & Right side cheek walls enclosing the concave alcove chamber (strictly behind the front half of the tubes!)
-  brassAged.push(
-    buildRoundedRectSideBlock(0.214, 0.048, 0.418, 0.946, -0.030, 0.088, 0.012, 0.004, 0.003, 0.003),
-    buildRoundedRectSideBlock(0.922, 0.052, 0.418, 0.946, -0.030, 0.088, 0.012, 0.004, 0.003, 0.003),
-  );
-  // Continuous Front Chamfered Rounded-Rectangle Brass Surround Arch (V4.2 FRONT!)
-  brassAged.push(buildNixieFrontArchFrame(0.192, 0.946, 0.418, ROOF_Y, 0.100, 0.024, 0.046, 0.058));
-  brassBright.push(
-    buildNixieFrontArchFrame(0.196, 0.942, 0.422, ROOF_Y - 0.004, 0.104, 0.006, 0.014, 0.054),
-  );
-  // Corner rivets on the front Nixie surround arch
-  for (const [rx, ry] of [
-    [0.216, 0.954],
-    [0.916, 0.944],
-    [0.216, 0.442],
-    [0.922, 0.442],
-  ] as const) {
-    brassBright.push(new THREE.SphereGeometry(0.0078, 8, 6).translate(rx, ry, 0.108));
-  }
-
-  // 3 Individual Recessed Concave Curved Dark-Iron Rear Alcoves behind Tubes 0, 1, 2!
-  // Watertight tuck into side cheeks & vertical divider mullions, catching warm neon specular bounce!
-  castIronDark.push(
-    buildConcaveAlcoveBack(0.360, 0.124, 0.422, 0.932, -0.024, -0.008, 0.086, 16),
-    buildConcaveAlcoveBack(NIXIE_SLASH_X, 0.074, 0.422, 0.932, -0.024, 0.012, 0.086, 12),
-    buildConcaveAlcoveBack(0.770, 0.128, 0.422, 0.932, -0.024, -0.008, 0.086, 16),
-  );
-  // Narrow vertical chamfered brass/cast-iron alcove divider mullions between the 3 curved bays
-  for (const mx of [0.486, 0.644]) {
-    castIron.push(new THREE.BoxGeometry(0.024, 0.512, 0.114).translate(mx, 0.677, 0.032));
-    brassDark.push(new THREE.BoxGeometry(0.014, 0.506, 0.016).translate(mx, 0.677, 0.090));
-    brassBright.push(new THREE.BoxGeometry(0.005, 0.496, 0.008).translate(mx, 0.677, 0.098));
-  }
-
-  // Right Side Recessed Cast-Iron Panel + 6 Crisp Angled Louver Slats (V4.2 RIGHT SIDE!)
-  brassDark.push(
-    buildRoundedRectSideBlock(0.948, 0.008, 0.446, ROOF_Y - 0.028, -0.288, 0.052, 0.038, 0.004, 0.002, 0.002),
-  );
-  castIron.push(
-    buildRoundedRectSideBlock(0.952, 0.008, 0.456, ROOF_Y - 0.038, -0.278, 0.042, 0.032, 0.004, 0.002, 0.002),
-  );
-  for (let i = 0; i < 6; i++) {
-    const ly = 0.502 + i * 0.055;
-    castIronDark.push(new THREE.BoxGeometry(0.014, 0.012, 0.244).translate(0.956, ly - 0.005, -0.118));
-    castIron.push(
-      new THREE.BoxGeometry(0.016, 0.016, 0.250)
-        .rotateZ(-0.34)
-        .translate(0.960, ly + 0.003, -0.118),
-    );
-    brassDark.push(new THREE.BoxGeometry(0.012, 0.004, 0.250).translate(0.962, ly + 0.009, -0.118));
-  }
-  for (const [ry, rz] of [
-    [0.442, -0.294],
-    [0.442, 0.058],
-    [ROOF_Y - 0.030, -0.282],
-    [ROOF_Y - 0.030, 0.052],
-  ] as const) {
-    brassBright.push(new THREE.SphereGeometry(0.008, 8, 6).translate(0.952, ry, rz));
-  }
-
-  // Top Recessed Cooling Grille with 7 Crisp Angled Louver Ribs (V4.2 TOP!)
-  brassDark.push(
-    buildBeveledPlanSlab(0.568, ROOF_Y - 0.002, -0.116, 0.658, 0.008, 0.308, 0.022, 0.002, 0.002),
-  );
-  castIronDark.push(new THREE.BoxGeometry(0.626, 0.012, 0.278).translate(0.568, ROOF_Y + 0.002, -0.116));
-  for (let i = 0; i < 7; i++) {
-    const lz = -0.228 + i * 0.037;
-    castIron.push(
-      new THREE.BoxGeometry(0.592, 0.014, 0.018)
-        .rotateX(0.32)
-        .translate(0.568, ROOF_Y + 0.009, lz),
-    );
-  }
-  brassBright.push(
-    new THREE.BoxGeometry(0.664, 0.008, 0.014).translate(0.568, ROOF_Y + 0.007, -0.270),
-    new THREE.BoxGeometry(0.664, 0.008, 0.014).translate(0.568, ROOF_Y + 0.007, 0.038),
-    new THREE.BoxGeometry(0.014, 0.008, 0.312).translate(0.240, ROOF_Y + 0.007, -0.116),
-    new THREE.BoxGeometry(0.014, 0.008, 0.312).translate(0.896, ROOF_Y + 0.007, -0.116),
-  );
-  for (const [rx, rz] of [
-    [0.248, -0.262],
-    [0.888, -0.262],
-    [0.248, 0.030],
-    [0.888, 0.030],
-  ] as const) {
-    brassBright.push(new THREE.SphereGeometry(0.0075, 8, 6).translate(rx, ROOF_Y + 0.011, rz));
-  }
-
   // Detailed Multi-Ring Knurled & Fluted Brass Nixie Sockets + Ceramic Wafers + Lead Pins + Mica Insulators
   buildNixieSocketParts(
     NIXIE_WAVE_X,
@@ -1737,7 +955,7 @@ function buildStatueGeometries(): StatueStaticGeometries {
   );
 
   // =========================================================================
-  // 6. ROTATING INTERNAL MECHANICAL GEARS, DENSE 24-BLADE DRUM STACKS & CATCH PAWLS
+  // ROTATING INTERNAL MECHANICAL GEARS, DENSE 24-BLADE DRUM STACKS & CATCH PAWLS
   // =========================================================================
   const mainGear = buildSpurGearGeometry(0.132, 0.023, 18, 6);
   const upperPinion = buildSpurGearGeometry(0.072, 0.021, 10, 4);
@@ -1755,7 +973,7 @@ function buildStatueGeometries(): StatueStaticGeometries {
   ]);
 
   // =========================================================================
-  // 7. BLOWN BOROSILICATE GLASS BULBS, HEX ANODE CAGES & BURROUGHS IN-18 CATHODES
+  // BLOWN BOROSILICATE GLASS BULBS, HEX ANODE CAGES & BURROUGHS IN-18 CATHODES
   // =========================================================================
   const glassBulbMain = lathe(
     [
@@ -1858,12 +1076,9 @@ function buildStatueGeometries(): StatueStaticGeometries {
   const ghostStackWire = mergeParts(ghostParts);
 
   return {
-    mahogany: mergeParts(mahogany),
-    mahoganyDark: mergeParts(mahoganyDark),
     brassAged: mergeParts(brassAged),
     brassBright: mergeParts(brassBright),
     brassDark: mergeParts(brassDark),
-    castIron: mergeParts(castIron),
     castIronDark: mergeParts(castIronDark),
     steelAxle: mergeParts(steelAxle),
     ceramic: mergeParts(ceramic),
@@ -1888,91 +1103,8 @@ function buildStatueGeometries(): StatueStaticGeometries {
 }
 
 // =========================================================================
-// PROCEDURAL PBR CANVAS TEXTURES (Brushed Brass, Hammered Iron, Mahogany, Hex Mesh, Plaques, Cards)
+// CANVAS TEXTURES (brushed metal, signs, flaps, glow)
 // =========================================================================
-
-function createMahoganyTextures(): {
-  map: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
-} {
-  const W = 512;
-  const H = 256;
-  const cColor = document.createElement('canvas');
-  cColor.width = W;
-  cColor.height = H;
-  const ctx = cColor.getContext('2d');
-
-  const cBump = document.createElement('canvas');
-  cBump.width = W;
-  cBump.height = H;
-  const bctx = cBump.getContext('2d');
-
-  const rng = mulberry32(4109);
-  if (ctx && bctx) {
-    ctx.fillStyle = '#5c2d19';
-    ctx.fillRect(0, 0, W, H);
-    bctx.fillStyle = '#808080';
-    bctx.fillRect(0, 0, W, H);
-
-    for (let y = 0; y < H; y++) {
-      const wave =
-        Math.sin(y * 0.095) * 0.45 +
-        Math.sin(y * 0.31 + 0.8) * 0.32 +
-        Math.cos(y * 0.74) * 0.23;
-      const shade = Math.round(wave * 20);
-      ctx.fillStyle = `rgb(${88 + shade}, ${44 + Math.round(shade * 0.52)}, ${24 + Math.round(shade * 0.32)})`;
-      ctx.fillRect(0, y, W, 1);
-
-      const bv = Math.max(40, Math.min(220, 128 + Math.round(wave * 26)));
-      bctx.fillStyle = `rgb(${bv},${bv},${bv})`;
-      bctx.fillRect(0, y, W, 1);
-    }
-
-    // Flowing dark cathedral grain streaks & wood pores
-    for (let i = 0; i < 48; i++) {
-      const y0 = rng() * H;
-      const amp = 4 + rng() * 9;
-      ctx.strokeStyle = i % 3 === 0 ? 'rgba(130, 68, 34, 0.22)' : 'rgba(22, 8, 3, 0.26)';
-      ctx.lineWidth = 0.8 + rng() * 1.4;
-      ctx.beginPath();
-      ctx.moveTo(0, y0);
-      ctx.bezierCurveTo(W * 0.33, y0 + amp, W * 0.66, y0 - amp, W, y0);
-      ctx.stroke();
-
-      bctx.strokeStyle = 'rgba(72,72,72,0.30)';
-      bctx.lineWidth = 1.0;
-      bctx.beginPath();
-      bctx.moveTo(0, y0);
-      bctx.bezierCurveTo(W * 0.33, y0 + amp, W * 0.66, y0 - amp, W, y0);
-      bctx.stroke();
-    }
-    // Fine open-pore wood flecks
-    for (let i = 0; i < 650; i++) {
-      const x = rng() * W;
-      const y = rng() * H;
-      const len = 3 + rng() * 10;
-      ctx.fillStyle = 'rgba(24, 9, 4, 0.22)';
-      ctx.fillRect(x, y, len, 1);
-      bctx.fillStyle = 'rgba(55,55,55,0.42)';
-      bctx.fillRect(x, y, len, 1);
-    }
-  }
-
-  const map = new THREE.CanvasTexture(cColor);
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(2, 1);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-
-  const bumpMap = new THREE.CanvasTexture(cBump);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(2, 1);
-  bumpMap.anisotropy = 4;
-
-  return { map, bumpMap };
-}
 
 /** Procedural tileable brushed antique-brass PBR texture suite (albedo + roughness + bump) */
 function createBrushedBrassTextures(): {
@@ -2262,134 +1394,58 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createFasciaCastIronTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 96;
-  const ctx = canvas.getContext('2d');
-  const rng = mulberry32(1423);
-  if (ctx) {
-    // Deep antique dark slate-greenish cast iron matching V4.2 FRONT lower fascia
-    const grad = ctx.createLinearGradient(0, 0, 0, 96);
-    grad.addColorStop(0, '#2a302d');
-    grad.addColorStop(0.5, '#1d2220');
-    grad.addColorStop(1, '#141817');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 96);
-    for (let i = 0; i < 620; i++) {
-      const x = rng() * 512;
-      const y = rng() * 96;
-      const r = 1 + rng() * 2.5;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(220,235,226,0.035)' : 'rgba(0,0,0,0.11)';
-      ctx.fillRect(x, y, r, r);
-    }
-    // Recessed inset antique brass hairline border
-    ctx.strokeStyle = 'rgba(148, 114, 62, 0.72)';
-    ctx.lineWidth = 2.2;
-    ctx.strokeRect(8, 8, 496, 80);
-    ctx.strokeStyle = 'rgba(10, 12, 11, 0.65)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(12, 12, 488, 72);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-/** Ornate notched Victorian engraved antique-brass plaque texture with exact 1:1 physical aspect ratio */
-function createBrassPlaqueTexture(
-  label: string,
-  widthPx: number,
-  heightPx: number,
-  fontSize: number,
-  earPx = 38,
-  rivetInsetPx = 64,
-): THREE.CanvasTexture {
+/** A strip of enamelled tin, chipped round its screws. Both languages, since the case has no room for a switch. */
+function createSignTexture(zh: string, en: string, widthPx: number): THREE.CanvasTexture {
   const W = widthPx;
-  const H = heightPx;
+  const H = 96;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, W, H);
-    const pad = 3;
-    const ear = earPx;
-    const notch = Math.round(H * 0.205);
-
-    const traceNotched = (inset: number) => {
-      const x0 = pad + inset;
-      const x1 = W - pad - inset;
-      const y0 = pad + inset;
-      const y1 = H - pad - inset;
-      const e = Math.max(14, ear - inset * 0.55);
-      const n = Math.max(9, notch - inset * 0.45);
-      ctx.beginPath();
-      ctx.moveTo(x0 + e, y0);
-      ctx.lineTo(x1 - e, y0);
-      ctx.quadraticCurveTo(x1 - e * 0.45, y0 + n * 0.65, x1, y0 + n);
-      ctx.lineTo(x1, y1 - n);
-      ctx.quadraticCurveTo(x1 - e * 0.45, y1 - n * 0.65, x1 - e, y1);
-      ctx.lineTo(x0 + e, y1);
-      ctx.quadraticCurveTo(x0 + e * 0.45, y1 - n * 0.65, x0, y1 - n);
-      ctx.lineTo(x0, y0 + n);
-      ctx.quadraticCurveTo(x0 + e * 0.45, y0 + n * 0.65, x0 + e, y0);
-      ctx.closePath();
-    };
-
-    ctx.save();
-    traceNotched(0);
-    ctx.clip();
-
-    const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, '#f0d79c');
-    grad.addColorStop(0.28, '#d7b065');
-    grad.addColorStop(0.72, '#b48a42');
-    grad.addColorStop(1, '#8c6528');
-    ctx.fillStyle = grad;
+    const rng = mulberry32(W * 7 + 13);
+    ctx.fillStyle = '#c3b894';
     ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#5b1a12';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(9, 9, W - 18, H - 18);
 
-    // Fine brushed antique brass grain
-    for (let y = 0; y < H; y += 2) {
-      ctx.fillStyle = y % 4 === 0 ? 'rgba(255,246,214,0.08)' : 'rgba(32,18,6,0.055)';
-      ctx.fillRect(0, y, W, 1);
-    }
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#5b1a12';
+    ctx.font = `900 58px ${SIGN_FONT}`;
+    const gap = 26;
+    const zhW = ctx.measureText(zh).width;
+    ctx.save();
+    ctx.font = `bold 40px ${SIGN_FONT}`;
+    const enW = ctx.measureText(en).width;
+    ctx.restore();
+    const fit = Math.min(1, (W - 150) / (zhW + gap + enW));
+    ctx.save();
+    ctx.translate(W / 2, H / 2 + 3);
+    ctx.scale(fit, 1);
+    ctx.textAlign = 'left';
+    ctx.fillText(zh, -(zhW + gap + enW) / 2, 0);
+    ctx.font = `bold 40px ${SIGN_FONT}`;
+    ctx.fillText(en, -(zhW + gap + enW) / 2 + zhW + gap, 2);
+    ctx.restore();
 
-    // Outer beveled edge highlight + double engraved Victorian inner border
-    traceNotched(2);
-    ctx.strokeStyle = 'rgba(255, 245, 210, 0.58)';
-    ctx.lineWidth = 2.8;
-    ctx.stroke();
-
-    traceNotched(7);
-    ctx.strokeStyle = '#33200c';
-    ctx.lineWidth = 3.0;
-    ctx.stroke();
-
-    traceNotched(12);
-    ctx.strokeStyle = 'rgba(255, 240, 198, 0.45)';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-
-    // Subtle rivet rosette rings dead-centered beneath the 3D domed brass mounting rivets
-    for (const rx of [rivetInsetPx, W - rivetInsetPx]) {
+    wearEnamel(ctx, rng, W, H, 26);
+    for (const x of [32, W - 32]) {
+      ctx.fillStyle = '#2a1a12';
       ctx.beginPath();
-      ctx.arc(rx, H * 0.5, 11, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(42, 24, 10, 0.48)';
-      ctx.lineWidth = 2.0;
+      ctx.arc(x, H / 2, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#8a8274';
+      ctx.beginPath();
+      ctx.arc(x, H / 2, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#1b1613';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - 8, H / 2 - 6);
+      ctx.lineTo(x + 8, H / 2 + 6);
       ctx.stroke();
     }
-
-    // Crisp razor-sharp zero-stretched engraved serif lettering with subtle beveled lower highlight
-    ctx.font = `700 ${fontSize}px Baskerville, "Palatino Linotype", Georgia, "Times New Roman", serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(255, 238, 194, 0.52)';
-    ctx.fillText(label, W * 0.5, H * 0.5 + 2.5);
-    ctx.fillStyle = '#201307';
-    ctx.fillText(label, W * 0.5, H * 0.5 + 0.5);
-    ctx.restore();
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -2397,205 +1453,61 @@ function createBrassPlaqueTexture(
   return tex;
 }
 
-/** Pre-rendered fine woven linen warp/weft grain overlay shared across all 30 oil-painted split-flap cards */
-function createFlapLinenWeaveCanvas(W: number, H: number): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d');
-  const rng = mulberry32(8421);
-  if (ctx) {
-    ctx.clearRect(0, 0, W, H);
-    // Fine horizontal warp threads
-    for (let y = 0; y < H; y += 3) {
-      ctx.fillStyle = y % 6 === 0 ? 'rgba(255, 240, 212, 0.042)' : 'rgba(0, 0, 0, 0.068)';
-      ctx.fillRect(0, y, W, 1);
-    }
-    // Fine vertical weft threads
-    for (let x = 0; x < W; x += 3) {
-      ctx.fillStyle = x % 6 === 0 ? 'rgba(255, 240, 212, 0.036)' : 'rgba(0, 0, 0, 0.056)';
-      ctx.fillRect(x, 0, 1, H);
-    }
-    // Organic linen slubs & subtle aged oil-canvas tooth
-    for (let i = 0; i < 420; i++) {
-      const gx = rng() * W;
-      const gy = rng() * H;
-      const horiz = i % 2 === 0;
-      ctx.fillStyle = rng() > 0.48 ? 'rgba(255, 238, 206, 0.038)' : 'rgba(0, 0, 0, 0.065)';
-      ctx.fillRect(gx, gy, horiz ? 4 + rng() * 8 : 1.5, horiz ? 1.5 : 4 + rng() * 8);
-    }
+/** Soot in the corners, greasy smears, hairline scratches, and chips along the edges down to rust */
+function wearEnamel(ctx: CanvasRenderingContext2D, rng: () => number, W: number, H: number, chips: number): void {
+  for (let i = 0; i < 16; i++) {
+    const x = rng() * W;
+    const y = rng() * H;
+    const r = 24 + rng() * W * 0.22;
+    const smear = ctx.createRadialGradient(x, y, 2, x, y, r);
+    smear.addColorStop(0, `rgba(18, 12, 8, ${0.10 + rng() * 0.16})`);
+    smear.addColorStop(1, 'rgba(18, 12, 8, 0)');
+    ctx.fillStyle = smear;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  return canvas;
-}
-
-/**
- * Shared Old-Master oil-impasto bumpMap & roughnessMap (356x256 half-card aspect) wired onto all
- * split-flap MeshStandardMaterials so layered brushstrokes catch real warm studio specular glints!
- */
-function createFlapOilImpastoMaps(): {
-  bumpMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-} {
-  const W = 356;
-  const H = 256;
-  const cBump = document.createElement('canvas');
-  cBump.width = W;
-  cBump.height = H;
-  const bctx = cBump.getContext('2d');
-
-  const cRough = document.createElement('canvas');
-  cRough.width = W;
-  cRough.height = H;
-  const rctx = cRough.getContext('2d');
-
-  const rng = mulberry32(6151);
-  if (bctx && rctx) {
-    // Neutral mid-height linen base & satin hand-varnished oil roughness base
-    bctx.fillStyle = '#808080';
-    bctx.fillRect(0, 0, W, H);
-    rctx.fillStyle = '#a8a8a8';
-    rctx.fillRect(0, 0, W, H);
-
-    // 1. Subtle woven linen canvas warp-weft tooth
-    for (let y = 0; y < H; y += 3) {
-      bctx.fillStyle = y % 6 === 0 ? 'rgba(154,154,154,0.34)' : 'rgba(98,98,98,0.34)';
-      bctx.fillRect(0, y, W, 1);
-      rctx.fillStyle = y % 6 === 0 ? 'rgba(148,148,148,0.22)' : 'rgba(196,196,196,0.22)';
-      rctx.fillRect(0, y, W, 1);
-    }
-    for (let x = 0; x < W; x += 3) {
-      bctx.fillStyle = x % 6 === 0 ? 'rgba(148,148,148,0.28)' : 'rgba(104,104,104,0.28)';
-      bctx.fillRect(x, 0, 1, H);
-    }
-
-    // 2. Feathered sweeping directional oil-paint brush impasto bands & fine parallel bristle rakes
-    for (let i = 0; i < 48; i++) {
-      const cx = rng() * W;
-      const cy = rng() * H;
-      const len = 84 + rng() * 145;
-      const width = 14 + rng() * 26;
-      const angle = (rng() - 0.5) * 0.52 - 0.14;
-      const raised = rng() > 0.38;
-
-      bctx.save();
-      bctx.translate(cx, cy);
-      bctx.rotate(angle);
-      const bGrad = bctx.createLinearGradient(-len * 0.5, 0, len * 0.5, 0);
-      const bRgb = raised ? '194,194,194' : '74,74,74';
-      bGrad.addColorStop(0, `rgba(${bRgb},0)`);
-      bGrad.addColorStop(0.24, `rgba(${bRgb},0.16)`);
-      bGrad.addColorStop(0.76, `rgba(${bRgb},0.16)`);
-      bGrad.addColorStop(1, `rgba(${bRgb},0)`);
-      bctx.fillStyle = bGrad;
-      bctx.fillRect(-len * 0.5, -width * 0.5, len, width);
-
-      // Tapered fine parallel bristle-hair grooves along the sweep
-      const bristles = 6 + Math.floor(rng() * 5);
-      bctx.lineCap = 'round';
-      for (let b = 0; b < bristles; b++) {
-        const by = -width * 0.44 + (b / Math.max(1, bristles - 1)) * width * 0.88;
-        const insetL = rng() * len * 0.14;
-        const insetR = rng() * len * 0.14;
-        const hRgb = b % 2 === 0 ? '220,220,220' : '58,58,58';
-        const hGrad = bctx.createLinearGradient(-len * 0.5 + insetL, by, len * 0.5 - insetR, by);
-        hGrad.addColorStop(0, `rgba(${hRgb},0)`);
-        hGrad.addColorStop(0.22, `rgba(${hRgb},0.22)`);
-        hGrad.addColorStop(0.78, `rgba(${hRgb},0.22)`);
-        hGrad.addColorStop(1, `rgba(${hRgb},0)`);
-        bctx.strokeStyle = hGrad;
-        bctx.lineWidth = 1.0 + rng() * 0.8;
-        bctx.beginPath();
-        bctx.moveTo(-len * 0.5 + insetL, by);
-        bctx.quadraticCurveTo(0, by + (rng() - 0.5) * 3.5, len * 0.5 - insetR, by);
-        bctx.stroke();
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 22; i++) {
+    const x = rng() * W;
+    const y = rng() * H;
+    const a = (rng() - 0.5) * 1.1 + (rng() > 0.7 ? 1.4 : 0);
+    const len = 14 + rng() * 80;
+    ctx.strokeStyle = rng() > 0.45 ? 'rgba(8, 5, 4, 0.34)' : 'rgba(226, 210, 176, 0.13)';
+    ctx.lineWidth = 0.6 + rng() * 1.1;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+    ctx.stroke();
+  }
+  for (let i = 0; i < chips; i++) {
+    const along = rng();
+    const side = Math.floor(rng() * 4);
+    const x = side === 0 ? 0 : side === 1 ? W : along * W;
+    const y = side === 2 ? 0 : side === 3 ? H : along * H;
+    const r = 3 + rng() * rng() * 15;
+    for (const [scale, tone] of [[1.25, '#1c0e08'], [0.92, rng() > 0.5 ? '#5c2f18' : '#6d655a']] as const) {
+      ctx.fillStyle = tone;
+      ctx.beginPath();
+      for (let k = 0; k <= 9; k++) {
+        const a = (k / 9) * Math.PI * 2;
+        const rr = r * scale * (0.68 + 0.32 * Math.sin(a * 3 + i) * Math.cos(a * 2 + along * 9));
+        ctx.lineTo(x + Math.cos(a) * rr * 1.3, y + Math.sin(a) * rr);
       }
-      bctx.restore();
-
-      // Matching feathered oil-varnish sheen modulation
-      rctx.save();
-      rctx.translate(cx, cy);
-      rctx.rotate(angle);
-      const rRgb = raised ? '118,118,118' : '198,198,198';
-      const rGrad = rctx.createLinearGradient(-len * 0.5, 0, len * 0.5, 0);
-      rGrad.addColorStop(0, `rgba(${rRgb},0)`);
-      rGrad.addColorStop(0.25, `rgba(${rRgb},0.20)`);
-      rGrad.addColorStop(0.75, `rgba(${rRgb},0.20)`);
-      rGrad.addColorStop(1, `rgba(${rRgb},0)`);
-      rctx.fillStyle = rGrad;
-      rctx.fillRect(-len * 0.5, -width * 0.45, len, width * 0.9);
-      rctx.restore();
+      ctx.fill();
     }
-
-    // 3. Softly tapered palette-knife impasto ridges (zero hard rectangular blocks!)
-    for (let i = 0; i < 16; i++) {
-      const cx = 24 + rng() * (W - 48);
-      const cy = 18 + rng() * (H - 36);
-      const len = 46 + rng() * 64;
-      const angle = (rng() - 0.5) * 0.46 - 0.16;
-      bctx.save();
-      bctx.translate(cx, cy);
-      bctx.rotate(angle);
-      const kHi = bctx.createLinearGradient(-len * 0.5, 0, len * 0.5, 0);
-      kHi.addColorStop(0, 'rgba(235,235,235,0)');
-      kHi.addColorStop(0.28, 'rgba(235,235,235,0.28)');
-      kHi.addColorStop(0.72, 'rgba(235,235,235,0.28)');
-      kHi.addColorStop(1, 'rgba(235,235,235,0)');
-      bctx.fillStyle = kHi;
-      bctx.fillRect(-len * 0.5, -2.0, len, 2.0);
-      const kLo = bctx.createLinearGradient(-len * 0.5, 0, len * 0.5, 0);
-      kLo.addColorStop(0, 'rgba(46,46,46,0)');
-      kLo.addColorStop(0.28, 'rgba(46,46,46,0.28)');
-      kLo.addColorStop(0.72, 'rgba(46,46,46,0.28)');
-      kLo.addColorStop(1, 'rgba(46,46,46,0)');
-      bctx.fillStyle = kLo;
-      bctx.fillRect(-len * 0.5, 0.2, len, 1.8);
-      bctx.restore();
-
-      rctx.save();
-      rctx.translate(cx, cy);
-      rctx.rotate(angle);
-      const rk = rctx.createLinearGradient(-len * 0.5, 0, len * 0.5, 0);
-      rk.addColorStop(0, 'rgba(98,98,98,0)');
-      rk.addColorStop(0.28, 'rgba(98,98,98,0.24)');
-      rk.addColorStop(0.72, 'rgba(98,98,98,0.24)');
-      rk.addColorStop(1, 'rgba(98,98,98,0)');
-      rctx.fillStyle = rk;
-      rctx.fillRect(-len * 0.5, -2.0, len, 4.0);
-      rctx.restore();
-    }
-
-    // 4. Slightly more matte darkened edge varnish vignette
-    const vig = rctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.20, W * 0.5, H * 0.5, W * 0.68);
-    vig.addColorStop(0, 'rgba(125,125,125,0.0)');
-    vig.addColorStop(1, 'rgba(222,222,222,0.32)');
-    rctx.fillStyle = vig;
-    rctx.fillRect(0, 0, W, H);
   }
-
-  const bumpMap = new THREE.CanvasTexture(cBump);
-  bumpMap.anisotropy = 4;
-
-  const roughnessMap = new THREE.CanvasTexture(cRough);
-  roughnessMap.anisotropy = 4;
-
-  return { bumpMap, roughnessMap };
 }
 
 /**
- * Authentic Old-Master Oil-Painted Solari Split-Flap Card Textures (356 x 512 -> two 356 x 256 halves):
- * - Crisis-zone high-saturation, low-value oil palettes (Deep Alizarin Crimson / Deep Raw-Ochre / Deep Viridian)
- * - Layered directional oil bristle strokes, palette-knife scumbling, woven linen grain & chiaroscuro varnish vignette
- * - Rounded outer corners, mid-seam brass hinge notches, and crisp aged museum-ivory serif numerals
+ * One digit of the pressure gauge: a split flap of stamped tin, enamelled in the colour of its zone and handled for years.
+ * Drawn once at 356 x 512 (the shape of FLAP_W by twice FLAP_HALF_H) and cut into its two halves.
  */
 function createSplitFlapHalfTextures(
   digit: ScoreDigit,
   severity: PressureSeverity,
-  linenOverlay: HTMLCanvasElement,
 ): {
   top: THREE.CanvasTexture;
   bottom: THREE.CanvasTexture;
 } {
-  // Exact 1:1 physical aspect match: FLAP_W / (2 * FLAP_HALF_H) = 0.286 / 0.412 = 0.694 -> 356 x 512!
   const W = 356;
   const H = 512;
   const HALF_H = H / 2;
@@ -2603,252 +1515,83 @@ function createSplitFlapHalfTextures(
   full.width = W;
   full.height = H;
   const ctx = full.getContext('2d');
-  const pal = FLAP_OIL_PALETTE[severity];
+  const pal = FLAP_PALETTE[severity];
   const rng = mulberry32(pal.seedBase + Number(digit) * 131);
 
   if (ctx) {
-    ctx.clearRect(0, 0, W, H);
-    const r = 22;
+    const r = 16;
     const notchW = 13;
     const notchH = 24;
-
-    // Trace authentic Solari split-flap silhouette with rounded outer corners & mid-seam axle cutouts
-    const traceCard = (inset: number) => {
-      const x0 = inset;
-      const x1 = W - inset;
-      const y0 = inset;
-      const y1 = H - inset;
-      const rad = Math.max(7, r - inset);
-      ctx.beginPath();
-      ctx.moveTo(x0 + rad, y0);
-      ctx.lineTo(x1 - rad, y0);
-      ctx.quadraticCurveTo(x1, y0, x1, y0 + rad);
-      ctx.lineTo(x1, HALF_H - notchH);
-      ctx.lineTo(x1 - notchW, HALF_H - notchH);
-      ctx.lineTo(x1 - notchW, HALF_H + notchH);
-      ctx.lineTo(x1, HALF_H + notchH);
-      ctx.lineTo(x1, y1 - rad);
-      ctx.quadraticCurveTo(x1, y1, x1 - rad, y1);
-      ctx.lineTo(x0 + rad, y1);
-      ctx.quadraticCurveTo(x0, y1, x0, y1 - rad);
-      ctx.lineTo(x0, HALF_H + notchH);
-      ctx.lineTo(x0 + notchW, HALF_H + notchH);
-      ctx.lineTo(x0 + notchW, HALF_H - notchH);
-      ctx.lineTo(x0, HALF_H - notchH);
-      ctx.lineTo(x0, y0 + rad);
-      ctx.quadraticCurveTo(x0, y0, x0 + rad, y0);
-      ctx.closePath();
-    };
-
+    // Rounded corners, and cut-outs where the hinge clips grip the middle
+    ctx.beginPath();
+    ctx.moveTo(2 + r, 2);
+    ctx.lineTo(W - 2 - r, 2);
+    ctx.quadraticCurveTo(W - 2, 2, W - 2, 2 + r);
+    ctx.lineTo(W - 2, HALF_H - notchH);
+    ctx.lineTo(W - 2 - notchW, HALF_H - notchH);
+    ctx.lineTo(W - 2 - notchW, HALF_H + notchH);
+    ctx.lineTo(W - 2, HALF_H + notchH);
+    ctx.lineTo(W - 2, H - 2 - r);
+    ctx.quadraticCurveTo(W - 2, H - 2, W - 2 - r, H - 2);
+    ctx.lineTo(2 + r, H - 2);
+    ctx.quadraticCurveTo(2, H - 2, 2, H - 2 - r);
+    ctx.lineTo(2, HALF_H + notchH);
+    ctx.lineTo(2 + notchW, HALF_H + notchH);
+    ctx.lineTo(2 + notchW, HALF_H - notchH);
+    ctx.lineTo(2, HALF_H - notchH);
+    ctx.lineTo(2, 2 + r);
+    ctx.quadraticCurveTo(2, 2, 2 + r, 2);
+    ctx.closePath();
     ctx.save();
-    traceCard(2);
     ctx.clip();
 
-    // 1. Deep Chiaroscuro Multi-Stop Oil Ground
-    const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0.0, pal.topLit);
-    bg.addColorStop(0.20, pal.upperMid);
-    bg.addColorStop(0.45, pal.midBody);
-    bg.addColorStop(0.50, pal.hingeShadow);
-    bg.addColorStop(0.55, pal.lowerCatch);
-    bg.addColorStop(0.80, pal.lowerMid);
-    bg.addColorStop(1.0, pal.bottomVignette);
-    ctx.fillStyle = bg;
+    const ground = ctx.createLinearGradient(0, 0, 0, H);
+    ground.addColorStop(0, pal.lit);
+    ground.addColorStop(0.46, pal.body);
+    ground.addColorStop(0.5, pal.seam);
+    ground.addColorStop(0.54, pal.body);
+    ground.addColorStop(1, pal.low);
+    ctx.fillStyle = ground;
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle Rembrandt-style warm upper-center studio pool
-    const centerLight = ctx.createRadialGradient(
-      W * 0.48,
-      H * 0.36,
-      14,
-      W * 0.50,
-      H * 0.48,
-      H * 0.56,
-    );
-    centerLight.addColorStop(0, pal.centerGlow);
-    centerLight.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = centerLight;
-    ctx.fillRect(0, 0, W, H);
-
-    // Helper to convert hex color to rgba for smooth feathered brush-stroke gradients
-    const hexToRgba = (hex: string, alpha: number): string => {
-      const h = hex.replace('#', '');
-      const rv = parseInt(h.slice(0, 2), 16);
-      const gv = parseInt(h.slice(2, 4), 16);
-      const bv = parseInt(h.slice(4, 6), 16);
-      return `rgba(${rv},${gv},${bv},${alpha})`;
-    };
-
-    // 2. Feathered Long Tapered Oil-Paint Bristle Sweeps & Scumbling (organic Old-Master blending at 1:1 close-up!)
-    for (let i = 0; i < 48; i++) {
-      const cx = rng() * W;
-      const cy = rng() * H;
-      const len = 105 + rng() * 145;
-      const sw = 18 + rng() * 34;
-      const angle = (rng() - 0.5) * 0.48 - 0.14;
-      const strokeCol = pal.strokes[i % pal.strokes.length];
-      const baseAlpha = 0.13 + rng() * 0.09;
-
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(angle);
-
-      // Soft feathered radial brush glaze (fades smoothly to 0 at edges — zero hard oval dabs!)
-      ctx.save();
-      ctx.scale(len * 0.5, sw * 0.5);
-      const bodyGrad = ctx.createRadialGradient(0, 0, 0.08, 0, 0, 1.0);
-      bodyGrad.addColorStop(0.0, hexToRgba(strokeCol, baseAlpha));
-      bodyGrad.addColorStop(0.55, hexToRgba(strokeCol, baseAlpha * 0.65));
-      bodyGrad.addColorStop(1.0, hexToRgba(strokeCol, 0));
-      ctx.fillStyle = bodyGrad;
-      ctx.beginPath();
-      ctx.arc(0, 0, 1.0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Dense layered fine parallel hog-bristle hair streaks with feathered tapered ends
-      const bristles = 7 + Math.floor(rng() * 5);
-      ctx.lineCap = 'round';
-      for (let b = 0; b < bristles; b++) {
-        const by = -sw * 0.38 + (b / Math.max(1, bristles - 1)) * sw * 0.76;
-        const xL = -len * (0.34 + rng() * 0.14);
-        const xR = len * (0.34 + rng() * 0.14);
-        const hairCol = b % 2 === 0 ? pal.impastoRidge : pal.bottomVignette;
-        const hairAlpha = b % 2 === 0 ? 0.10 + rng() * 0.08 : 0.12 + rng() * 0.09;
-        const hGrad = ctx.createLinearGradient(xL, by, xR, by);
-        hGrad.addColorStop(0, hexToRgba(hairCol, 0));
-        hGrad.addColorStop(0.24, hexToRgba(hairCol, hairAlpha));
-        hGrad.addColorStop(0.76, hexToRgba(hairCol, hairAlpha));
-        hGrad.addColorStop(1, hexToRgba(hairCol, 0));
-        ctx.strokeStyle = hGrad;
-        ctx.lineWidth = 0.8 + rng() * 0.9;
-        ctx.beginPath();
-        ctx.moveTo(xL, by);
-        ctx.quadraticCurveTo(0, by + (rng() - 0.5) * 4.5, xR, by);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // 3. Softly Feathered Tapered Impasto Ridge Glazes (subtle painterly sheen, zero discrete ovals/bars!)
-    for (let i = 0; i < 14; i++) {
-      const cx = 20 + rng() * (W - 40);
-      const cy = 20 + rng() * (H - 40);
-      const len = 56 + rng() * 76;
-      const angle = (rng() - 0.5) * 0.44 - 0.16;
-      const ridgeAlpha = 0.16 + rng() * 0.08;
-      const curveBend = (rng() - 0.5) * 5.0;
-
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(angle);
-      ctx.lineCap = 'round';
-
-      // Delicate feathered warm impasto ridge
-      const hiGrad = ctx.createLinearGradient(-len * 0.5, 0, len * 0.5, 0);
-      hiGrad.addColorStop(0, hexToRgba(pal.impastoRidge, 0));
-      hiGrad.addColorStop(0.28, hexToRgba(pal.impastoRidge, ridgeAlpha));
-      hiGrad.addColorStop(0.72, hexToRgba(pal.impastoRidge, ridgeAlpha));
-      hiGrad.addColorStop(1, hexToRgba(pal.impastoRidge, 0));
-      ctx.strokeStyle = hiGrad;
-      ctx.lineWidth = 1.6 + rng() * 1.1;
-      ctx.beginPath();
-      ctx.moveTo(-len * 0.5, -1.0);
-      ctx.quadraticCurveTo(0, -1.0 + curveBend, len * 0.5, -1.0);
-      ctx.stroke();
-
-      // Whispered shadow trough beneath impasto ridge
-      const loGrad = ctx.createLinearGradient(-len * 0.5, 0, len * 0.5, 0);
-      loGrad.addColorStop(0, hexToRgba(pal.bottomVignette, 0));
-      loGrad.addColorStop(0.28, hexToRgba(pal.bottomVignette, ridgeAlpha * 0.9));
-      loGrad.addColorStop(0.72, hexToRgba(pal.bottomVignette, ridgeAlpha * 0.9));
-      loGrad.addColorStop(1, hexToRgba(pal.bottomVignette, 0));
-      ctx.strokeStyle = loGrad;
-      ctx.lineWidth = 1.4 + rng() * 0.8;
-      ctx.beginPath();
-      ctx.moveTo(-len * 0.5, 1.2);
-      ctx.quadraticCurveTo(0, 1.2 + curveBend, len * 0.5, 1.2);
-      ctx.stroke();
-
-      ctx.restore();
-    }
-
-    // 4. Fine Woven Linen Canvas Grain Overlay
-    ctx.drawImage(linenOverlay, 0, 0);
-
-    // 5. Chiaroscuro Edge Vignetting & Subtle Warm Aged Oil-Varnish Glaze
-    const vig = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.24, W * 0.5, H * 0.5, H * 0.62);
-    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(0.68, 'rgba(0, 0, 0, 0.14)');
-    vig.addColorStop(1, pal.vignetteRgba);
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle warm honey-umber oil-varnish kiss unifying the panel
-    ctx.fillStyle = 'rgba(72, 42, 10, 0.06)';
-    ctx.fillRect(0, 0, W, H);
-
-    // Delicate aged antique-gold inner hairline framing + dark beveled card rim
-    traceCard(8);
-    ctx.strokeStyle = pal.borderAccent;
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
-
-    traceCard(12.5);
-    ctx.strokeStyle = 'rgba(10, 6, 4, 0.34)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    traceCard(2.5);
-    ctx.strokeStyle = '#0c0908';
-    ctx.lineWidth = 5;
-    ctx.stroke();
-
-    // 6. Crisp Aged Museum-Ivory Serif Numeral ("3 7" proportions with hand-painted depth!)
+    // Stencilled numeral, squeezed to fill the flap
     ctx.save();
-    ctx.font = '700 378px Baskerville, "Palatino Linotype", Georgia, "Times New Roman", serif';
+    ctx.translate(W / 2, HALF_H + 10);
+    ctx.scale(0.94, 1.14);
+    ctx.font = `900 388px ${FLAP_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-
-    // Delicate warm ivory top-left paint-edge highlight
-    ctx.fillStyle = 'rgba(255, 249, 232, 0.38)';
-    ctx.fillText(digit, W * 0.5 - 1.2, HALF_H + 7.5);
-
-    // Deep tonal drop shadow anchoring numeral into the oil ground
-    ctx.shadowColor = 'rgba(6, 3, 2, 0.82)';
-    ctx.shadowBlur = 12;
-    ctx.shadowOffsetX = 1.5;
-    ctx.shadowOffsetY = 5.5;
-
-    const numGrad = ctx.createLinearGradient(0, HALF_H - 165, 0, HALF_H + 175);
-    numGrad.addColorStop(0.0, '#FAF0D8');
-    numGrad.addColorStop(0.50, '#F6EBD2');
-    numGrad.addColorStop(1.0, '#EADBC0');
-    ctx.fillStyle = numGrad;
-    ctx.fillText(digit, W * 0.5, HALF_H + 9);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.fillText(digit, 3, 4);
+    ctx.fillStyle = '#e6dcc2';
+    ctx.fillText(digit, 0, 0);
     ctx.restore();
 
-    // 7. Crisp horizontal mechanical split-hinge shadow & brass clip accents
-    const hingeGrad = ctx.createLinearGradient(0, HALF_H - 18, 0, HALF_H + 18);
-    hingeGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    hingeGrad.addColorStop(0.35, 'rgba(0, 0, 0, 0.45)');
-    hingeGrad.addColorStop(0.50, 'rgba(0, 0, 0, 0.85)');
-    hingeGrad.addColorStop(0.65, 'rgba(0, 0, 0, 0.42)');
-    hingeGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = hingeGrad;
-    ctx.fillRect(0, HALF_H - 18, W, 36);
+    wearEnamel(ctx, rng, W, H, 30);
 
-    ctx.fillStyle = '#070606';
-    ctx.fillRect(0, HALF_H - 6.5, W, 13);
-    ctx.fillStyle = 'rgba(250, 238, 206, 0.16)';
-    ctx.fillRect(14, HALF_H + 6.5, W - 28, 1.8);
-    ctx.fillStyle = '#8b6c3e';
-    ctx.fillRect(notchW, HALF_H - 14, 15, 28);
-    ctx.fillRect(W - notchW - 15, HALF_H - 14, 15, 28);
-    ctx.fillStyle = '#e4c582';
-    ctx.fillRect(notchW + 3, HALF_H - 4.5, 9, 9);
-    ctx.fillRect(W - notchW - 12, HALF_H - 4.5, 9, 9);
+    // Darkened by the hands that wind it
+    const rim = ctx.createRadialGradient(W / 2, HALF_H, W * 0.34, W / 2, HALF_H, H * 0.62);
+    rim.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    rim.addColorStop(1, 'rgba(4, 2, 1, 0.62)');
+    ctx.fillStyle = rim;
+    ctx.fillRect(0, 0, W, H);
 
+    const hinge = ctx.createLinearGradient(0, HALF_H - 20, 0, HALF_H + 20);
+    hinge.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    hinge.addColorStop(0.5, 'rgba(0, 0, 0, 0.86)');
+    hinge.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = hinge;
+    ctx.fillRect(0, HALF_H - 20, W, 40);
+    ctx.fillStyle = '#060505';
+    ctx.fillRect(0, HALF_H - 5, W, 10);
+    ctx.fillStyle = 'rgba(232, 222, 198, 0.14)';
+    ctx.fillRect(14, HALF_H + 5, W - 28, 1.6);
+    for (const x of [notchW, W - notchW - 15]) {
+      ctx.fillStyle = '#6b655b';
+      ctx.fillRect(x, HALF_H - 14, 15, 28);
+      ctx.fillStyle = '#a39b8c';
+      ctx.fillRect(x + 3, HALF_H - 11, 9, 5);
+    }
     ctx.restore();
   }
 
@@ -2856,10 +1599,7 @@ function createSplitFlapHalfTextures(
     const part = document.createElement('canvas');
     part.width = W;
     part.height = HALF_H;
-    const pctx = part.getContext('2d');
-    if (pctx) {
-      pctx.drawImage(full, 0, sy, W, HALF_H, 0, 0, W, HALF_H);
-    }
+    part.getContext('2d')?.drawImage(full, 0, sy, W, HALF_H, 0, 0, W, HALF_H);
     const tex = new THREE.CanvasTexture(part);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
@@ -3203,6 +1943,7 @@ function buildSolariDrumCards(
   toP: number,
   targetP: number,
   maxControlP: number,
+  step: 1 | -1,
 ): ScheduledFlapCard[] {
   if (cardCount <= 0) return [];
   const weights: number[] = [];
@@ -3229,7 +1970,7 @@ function buildSolariDrumCards(
   const endSeverity = getSeverityForPower(toP, targetP, maxControlP);
 
   for (let i = 0; i < cardCount; i++) {
-    const next = (cur + 1) % 10;
+    const next = (cur + step + 10) % 10;
     const isFinal = i === cardCount - 1;
     const nextSeverity = isFinal
       ? endSeverity
@@ -3285,18 +2026,208 @@ function evaluateSolariLeafAngle(u: number, isFinal: boolean): number {
   return Math.PI - Math.sin(p * Math.PI) * b2Amp;
 }
 
+// =========================================================================
+// Gold hologram: the player's unsettled Crisis Pressure total, floating above the clock
+// =========================================================================
+
+const HOLOGRAM_REST_Y = ROOF_Y + 0.27;
+/** Where the falling total meets the top of the clock */
+const HOLOGRAM_MOUTH_Y = ROOF_Y + 0.02;
+const HOLOGRAM_W = 1.24;
+const HOLOGRAM_H = 0.62;
+
+/** Red = crisp glyphs, green = their soft halo; the shader colors both. */
+function drawHologramText(canvas: HTMLCanvasElement, text: string): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const { width: w, height: h } = canvas;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `bold ${text.length > 2 ? 176 : 196}px 'Times New Roman', Georgia, serif`;
+  const y = h * 0.53;
+  // The blurred copy comes from the shadow alone: the glyphs themselves are drawn off-canvas
+  ctx.fillStyle = '#0f0';
+  ctx.shadowColor = '#0f0';
+  ctx.shadowOffsetX = w * 2;
+  for (const blur of [14, 34]) {
+    ctx.shadowBlur = blur;
+    ctx.fillText(text, w / 2 - w * 2, y);
+  }
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.fillStyle = '#f00';
+  ctx.fillText(text, w / 2, y);
+}
+
+const PendingPressureHologram: React.FC<{
+  delta: number;
+  drop: HologramDropTrigger | null;
+  reducedMotion: boolean;
+  resetKey: string;
+}> = ({ delta, drop, reducedMotion, resetKey }) => {
+  const meshRef = useRef<THREE.Mesh>(null);
+  const anim = useRef({ shown: 0, opacity: 0, pop: 0, dropSec: 0, dropElapsed: -1 });
+  const lastDropNonce = useRef(drop?.nonce ?? 0);
+  const value = Math.round(delta) || 0;
+
+  const { canvas, texture, material } = useMemo(() => {
+    const cv = document.createElement('canvas');
+    cv.width = 512;
+    cv.height = 256;
+    const tex = new THREE.CanvasTexture(cv);
+    tex.anisotropy = 4;
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: {
+        uMap: { value: tex },
+        uTime: { value: 0 },
+        uOpacity: { value: 0 },
+        uFlash: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap;
+        uniform float uTime;
+        uniform float uOpacity;
+        uniform float uFlash;
+        varying vec2 vUv;
+        void main() {
+          vec4 texel = texture2D(uMap, vUv);
+          float fill = texel.r;
+          float halo = texel.g * (1.0 - fill);
+
+          // Polished-metal ramp: dark bronze base, bright band above the middle, pale gold crown
+          vec3 gold = mix(vec3(0.34, 0.12, 0.012), vec3(0.88, 0.42, 0.055), smoothstep(0.22, 0.47, vUv.y));
+          gold = mix(gold, vec3(1.0, 0.74, 0.27), smoothstep(0.47, 0.55, vUv.y));
+          gold = mix(gold, vec3(0.80, 0.36, 0.045), smoothstep(0.55, 0.64, vUv.y) * 0.75);
+          gold = mix(gold, vec3(1.0, 0.66, 0.20), smoothstep(0.66, 0.78, vUv.y));
+
+          // Slow glint sweeping across the metal
+          float glint = fract(uTime * 0.16) * 3.0 - 1.0;
+          gold += vec3(1.0, 0.72, 0.30) * 0.45 * exp(-pow((vUv.x + vUv.y * 0.35 - glint) * 9.0, 2.0));
+
+          float lines = 0.80 + 0.20 * sin((vUv.y * 46.0 + uTime * 1.1) * 6.2832);
+          float band = exp(-pow((fract(vUv.y - uTime * 0.22) - 0.5) * 11.0, 2.0));
+          float body = fill * (0.84 * lines + 0.16 * band);
+
+          vec3 col = gold * (1.0 + uFlash * 0.8);
+          float a = body * 0.92 * uOpacity;
+          float glow = halo * (0.34 + 0.10 * band + uFlash * 0.35) * uOpacity;
+          gl_FragColor = vec4(col, 1.0);
+          #include <colorspace_fragment>
+          gl_FragColor = vec4(gl_FragColor.rgb * a + vec3(0.92, 0.50, 0.12) * glow, a);
+        }
+      `,
+    });
+    return { canvas: cv, texture: tex, material: mat };
+  }, []);
+
+  useEffect(
+    () => () => {
+      texture.dispose();
+      material.dispose();
+    },
+    [texture, material],
+  );
+
+  useEffect(() => {
+    const a = anim.current;
+    if (value === 0 || value === a.shown) return;
+    a.shown = value;
+    a.pop = 1;
+    drawHologramText(canvas, value < 0 ? `\u2212${-value}` : `+${value}`);
+    texture.needsUpdate = true;
+  }, [value, canvas, texture]);
+
+  useEffect(() => {
+    anim.current.opacity = 0;
+    anim.current.dropElapsed = -1;
+  }, [resetKey]);
+
+  useEffect(() => {
+    if (!drop || drop.nonce === lastDropNonce.current) return;
+    lastDropNonce.current = drop.nonce;
+    anim.current.dropSec = Math.max(0.06, drop.durationMs / 1000);
+    anim.current.dropElapsed = 0;
+  }, [drop]);
+
+  useFrame(({ camera, clock }, rawDelta) => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const a = anim.current;
+    const dt = Math.min(rawDelta, 0.05);
+    const still = reducedMotion || isGlobalReducedMotion();
+
+    let fall = 0;
+    if (a.dropElapsed >= 0) {
+      a.dropElapsed += dt;
+      fall = Math.min(1, a.dropElapsed / a.dropSec);
+      // Swallowed by the clock: stay gone until the next turn's first change
+      if (value === 0) {
+        a.dropElapsed = -1;
+        a.opacity = 0;
+        fall = 1;
+      }
+    }
+    const target = value === 0 || fall >= 1 ? 0 : 1;
+    a.opacity = THREE.MathUtils.damp(a.opacity, target, fall >= 1 ? 40 : target ? 11 : 7, dt);
+    a.pop = Math.max(0, a.pop - dt * 4.2);
+    // After a total cancels out, the next change starts from a fresh draw even if it is the same number
+    if (value === 0 && a.opacity < 0.01) a.shown = 0;
+
+    mesh.visible = a.opacity >= 0.01;
+    if (!mesh.visible) return;
+
+    const t = still ? 0 : clock.elapsedTime;
+    // A short lift before it accelerates down into the mechanism
+    const dive = still ? 0 : fall * fall * fall;
+    const lift = still ? 0 : Math.sin(Math.min(1, fall * 2.4) * Math.PI) * 0.035;
+    const hover = still || fall > 0 ? 0 : Math.sin(t * 1.5) * 0.012;
+    mesh.position.y = THREE.MathUtils.lerp(HOLOGRAM_REST_Y, HOLOGRAM_MOUTH_Y, dive) + lift + hover;
+    const pop = still ? 0 : Math.sin(a.pop * Math.PI) * 0.14;
+    mesh.scale.set((1 + pop) * (1 - dive * 0.38), (1 + pop) * (1 + dive * 0.1), 1);
+    mesh.quaternion.copy(camera.quaternion);
+
+    material.uniforms.uTime.value = t;
+    material.uniforms.uOpacity.value = a.opacity;
+    material.uniforms.uFlash.value = Math.max(still ? 0 : a.pop * 0.7, dive);
+  });
+
+  return (
+    <mesh
+      ref={meshRef}
+      name="hq_pending_hologram"
+      position={[-0.44, HOLOGRAM_REST_Y, 0.06]}
+      material={material}
+      visible={false}
+      renderOrder={12}
+      raycast={NOOP_RAYCAST}
+    >
+      <planeGeometry args={[HOLOGRAM_W, HOLOGRAM_H]} />
+    </mesh>
+  );
+};
+
 /**
- * V4.2 Museum-Craft Enemy Crisis Pressure & Wave Nixie Instrument:
- * - Sculpted stepped ogee mahogany plinth, thick beveled riveted L-corner brass armor plates,
- *   Victorian notched brass plaques (`CRISIS PRESSURE` & `STAGE` strictly level), deep Doric fluted divider column.
- * - Left: Solari dual-drum split-flap pressure clock with brushed brass / hammered iron PBR textures,
- *   curved top arch crest, bolted pillow-block bearings, dense 24-blade radial fan with cream rims,
- *   internal meshing multi-spoke brass spur gears (zero external crank), and radiant 3-stage jewel LEDs
- *   with dual additive bloom + real localized colored pointLight spill.
- * - Right: Flat-topped, flat-front rounded-rectangle brushed-brass & hammered cast-iron casing with
- *   3 individual recessed concave curved dark-iron alcoves, knurled fluted brass sockets, steatite ceramic
- *   wafers with lead pins, perforated mica insulators, fine hexagonal wire-mesh anode cages, blown borosilicate
- *   Fresnel glass envelopes, and museum-grade Burroughs B-5092 / IN-18 3-layer glowing Nixie typography.
+ * The enemy's headquarters: a timer off some press or furnace, in chipped sheet steel (`clock_case`).
+ * - Left, an open bay with the split-flap drums that show the crisis pressure (00..99), their gears and pawls, and three
+ *   zone lamps below. The lamps only glow and spill additive pools; there are no real-time lights in here.
+ * - Right, three nixie tubes behind a guard rail: stage now / stages in all.
  */
 export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
   bossPower,
@@ -3304,6 +2235,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
   maxControlP = targetP + 12,
   stage: _stage,
   subturn,
+  turns,
   canTargetBoss,
   damageNonce = 0,
   onTargetBoss,
@@ -3319,6 +2251,9 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
   onInspectEnemyHq,
   deferMidTurnFlap = false,
   turnStartBossPower,
+  pendingDelta = 0,
+  hologramDrop = null,
+  lang = 'bilingual',
 }) => {
   const clampedP = clampPower(bossPower);
   const isShattered = shattered ?? bossPower <= 0;
@@ -3332,19 +2267,25 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
   const hitboxActive = canTargetBoss || canClickToInspect || absorbCloseupClick;
 
   const geos = useMemo(buildStatueGeometries, []);
+  const { material: propMaterial, part } = useDeskProps('desk');
+  // Its own copy, so that the whole case can light up under the pointer
+  const caseMaterial = useMemo(() => {
+    const material = propMaterial.clone();
+    material.emissive.set('#ffb45e');
+    material.emissiveMap = material.map;
+    material.emissiveIntensity = 0;
+    return material;
+  }, [propMaterial]);
+  useEffect(() => () => caseMaterial.dispose(), [caseMaterial]);
 
   const textures = useMemo(() => {
-    const mahogany = createMahoganyTextures();
     const brass = createBrushedBrassTextures();
     const iron = createHammeredCastIronTextures();
     const anodeHex = createAnodeHexMeshTexture();
     const contactShadow = createContactShadowTexture();
-    const fasciaIron = createFasciaCastIronTexture();
-    const crisisPlaque = createBrassPlaqueTexture('CRISIS PRESSURE', 1024, 96, 52, 38, 64);
-    const stagePlaque = createBrassPlaqueTexture('STAGE', 704, 96, 54, 38, 62);
+    const crisisPlaque = createSignTexture('危机压力', 'CRISIS PRESSURE', 1024);
+    const stagePlaque = createSignTexture('阶段', 'STAGE', 704);
     const flapShadow = createFlapShadowGradientTexture();
-    const flapOilImpasto = createFlapOilImpastoMaps();
-    const linenOverlay = createFlapLinenWeaveCanvas(356, 512);
     const crackedGlass = createCrackedGlassTexture();
     const ledHaloCore = createLedHaloTexture(true);
     const ledHaloWide = createLedHaloTexture(false);
@@ -3355,12 +2296,10 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
     for (const sev of PRESSURE_SEVERITIES) {
       flaps[sev] = {} as Record<ScoreDigit, { top: THREE.CanvasTexture; bottom: THREE.CanvasTexture }>;
       for (const d of SCORE_DIGITS) {
-        flaps[sev][d] = createSplitFlapHalfTextures(d, sev, linenOverlay);
+        flaps[sev][d] = createSplitFlapHalfTextures(d, sev);
       }
     }
     return {
-      mahoganyMap: mahogany.map,
-      mahoganyBump: mahogany.bumpMap,
       brassMap: brass.map,
       brassRough: brass.roughnessMap,
       brassBump: brass.bumpMap,
@@ -3369,12 +2308,9 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       ironBump: iron.bumpMap,
       anodeHex,
       contactShadow,
-      fasciaIron,
       crisisPlaque,
       stagePlaque,
       flapShadow,
-      flapOilBump: flapOilImpasto.bumpMap,
-      flapOilRough: flapOilImpasto.roughnessMap,
       crackedGlass,
       ledHaloCore,
       ledHaloWide,
@@ -3383,46 +2319,28 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
   }, []);
 
   const mats = useMemo(() => {
-    const mahogany = new THREE.MeshStandardMaterial({
-      color: '#cfa992',
-      map: textures.mahoganyMap,
-      bumpMap: textures.mahoganyBump,
-      bumpScale: 0.0032,
-      roughness: 0.42,
-      metalness: 0.06,
-      envMapIntensity: 0.90,
-    });
-    const mahoganyDark = new THREE.MeshStandardMaterial({
-      color: '#7a4f3a',
-      map: textures.mahoganyMap,
-      bumpMap: textures.mahoganyBump,
-      bumpScale: 0.0035,
-      roughness: 0.52,
-      metalness: 0.05,
-      envMapIntensity: 0.72,
-    });
     const brassAged = new THREE.MeshStandardMaterial({
-      color: '#c49650',
+      color: '#7d7466',
       map: textures.brassMap,
       roughnessMap: textures.brassRough,
       bumpMap: textures.brassBump,
       bumpScale: 0.0042,
-      metalness: 0.82,
-      roughness: 0.34,
-      envMapIntensity: 1.18,
+      metalness: 0.72,
+      roughness: 0.50,
+      envMapIntensity: 1.0,
     });
     const brassBright = new THREE.MeshStandardMaterial({
-      color: '#ecc680',
+      color: '#a89c86',
       map: textures.brassMap,
       roughnessMap: textures.brassRough,
       bumpMap: textures.brassBump,
       bumpScale: 0.0024,
-      metalness: 0.88,
-      roughness: 0.24,
-      envMapIntensity: 1.32,
+      metalness: 0.80,
+      roughness: 0.38,
+      envMapIntensity: 1.1,
     });
     const brassDark = new THREE.MeshStandardMaterial({
-      color: '#674b2a',
+      color: '#3d3831',
       map: textures.brassMap,
       roughnessMap: textures.brassRough,
       bumpMap: textures.brassBump,
@@ -3430,16 +2348,6 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       metalness: 0.72,
       roughness: 0.46,
       envMapIntensity: 0.92,
-    });
-    const castIron = new THREE.MeshStandardMaterial({
-      color: '#323836',
-      map: textures.ironMap,
-      roughnessMap: textures.ironRough,
-      bumpMap: textures.ironBump,
-      bumpScale: 0.0075,
-      metalness: 0.56,
-      roughness: 0.54,
-      envMapIntensity: 0.90,
     });
     const castIronDark = new THREE.MeshStandardMaterial({
       color: '#1b1f1e',
@@ -3521,31 +2429,9 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       opacity: 0.74,
       depthWrite: false,
     });
-    const fasciaIron = new THREE.MeshStandardMaterial({
-      map: textures.fasciaIron,
-      bumpMap: textures.ironBump,
-      bumpScale: 0.003,
-      metalness: 0.46,
-      roughness: 0.50,
-    });
-    const crisisPlaque = new THREE.MeshStandardMaterial({
-      map: textures.crisisPlaque,
-      transparent: true,
-      alphaTest: 0.45,
-      metalness: 0.52,
-      roughness: 0.26,
-      emissive: new THREE.Color('#4d3616'),
-      emissiveIntensity: 0.36,
-    });
-    const stagePlaque = new THREE.MeshStandardMaterial({
-      map: textures.stagePlaque,
-      transparent: true,
-      alphaTest: 0.45,
-      metalness: 0.52,
-      roughness: 0.26,
-      emissive: new THREE.Color('#4d3616'),
-      emissiveIntensity: 0.36,
-    });
+    const sign = (map: THREE.Texture) => new THREE.MeshStandardMaterial({ map, metalness: 0.05, roughness: 0.55 });
+    const crisisPlaque = sign(textures.crisisPlaque);
+    const stagePlaque = sign(textures.stagePlaque);
 
     // Right Wave Nixie 3-Layer Cold-Cathode Materials (Hot Core + Tight Ionization Sheath + Soft Warm Corona)
     const waveCore = new THREE.MeshBasicMaterial({ color: NIXIE_WARM_CORE.clone(), toneMapped: false });
@@ -3576,6 +2462,18 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       depthWrite: false,
       toneMapped: false,
     });
+
+    const spill = () =>
+      new THREE.MeshBasicMaterial({
+        map: textures.ledHaloWide,
+        color: new THREE.Color('#ff7a24'),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+    const ledSpill = spill();
+    const nixieSpill = spill();
 
     // Radiant 3-Stage Status LED Materials: glossy glass jewel dome + incandescent inner core + dual optical bloom
     const ledJewels = LED_PALETTE.map(
@@ -3620,20 +2518,27 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       toneMapped: false,
     });
 
-    // Left Score Split-Flap Old-Master oil-painted materials with impasto bump/roughness & alphaTest corners
+    const warnGlow = new THREE.MeshBasicMaterial({
+      map: textures.ledHaloWide,
+      color: '#C4211A',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
+    // Split flaps: alphaTest cuts their corners and hinge notches
     const initSev: PressureSeverity = 'safe';
     const makeFlapMat = (map: THREE.CanvasTexture) =>
       new THREE.MeshStandardMaterial({
         map,
-        bumpMap: textures.flapOilBump,
-        bumpScale: 0.0048,
-        roughnessMap: textures.flapOilRough,
         alphaTest: 0.45,
         color: '#ffffff',
         roughness: 0.50,
         metalness: 0.06,
         envMapIntensity: 0.85,
-        emissive: new THREE.Color(FLAP_OIL_PALETTE[initSev].emissiveHex),
+        emissive: new THREE.Color(FLAP_PALETTE[initSev].emissiveHex),
         emissiveIntensity: 0.18,
       });
     const makeShadowMat = () =>
@@ -3669,12 +2574,9 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
     const onesShadowBottom = makeShadowMat();
 
     return {
-      mahogany,
-      mahoganyDark,
       brassAged,
       brassBright,
       brassDark,
-      castIron,
       castIronDark,
       steelAxle,
       ceramic,
@@ -3686,7 +2588,6 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       crackOverlay,
       ghostWire,
       contactShadow,
-      fasciaIron,
       crisisPlaque,
       stagePlaque,
       waveCore,
@@ -3700,9 +2601,12 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       slashHaze,
       totalHaze,
       shroudBounce,
+      ledSpill,
+      nixieSpill,
       ledJewels,
       ledInnerCores,
       ledHaloCore,
+      warnGlow,
       ledHaloWide,
       tensStaticTop,
       tensStaticBottom,
@@ -3719,12 +2623,9 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
 
   useEffect(() => {
     return () => {
-      geos.mahogany.dispose();
-      geos.mahoganyDark.dispose();
       geos.brassAged.dispose();
       geos.brassBright.dispose();
       geos.brassDark.dispose();
-      geos.castIron.dispose();
       geos.castIronDark.dispose();
       geos.steelAxle.dispose();
       geos.ceramic.dispose();
@@ -3754,8 +2655,6 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
         }
       });
 
-      textures.mahoganyMap.dispose();
-      textures.mahoganyBump.dispose();
       textures.brassMap.dispose();
       textures.brassRough.dispose();
       textures.brassBump.dispose();
@@ -3764,12 +2663,9 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       textures.ironBump.dispose();
       textures.anodeHex.dispose();
       textures.contactShadow.dispose();
-      textures.fasciaIron.dispose();
       textures.crisisPlaque.dispose();
       textures.stagePlaque.dispose();
       textures.flapShadow.dispose();
-      textures.flapOilBump.dispose();
-      textures.flapOilRough.dispose();
       textures.crackedGlass.dispose();
       textures.ledHaloCore.dispose();
       textures.ledHaloWide.dispose();
@@ -3787,8 +2683,10 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
   const bodyTiltGroupRef = useRef<THREE.Group>(null);
   const ledHaloCoreRef = useRef<THREE.Mesh>(null);
   const ledHaloWideRef = useRef<THREE.Mesh>(null);
-  const ledGlowLightRef = useRef<THREE.PointLight>(null);
-  const nixieGlowLightRef = useRef<THREE.PointLight>(null);
+  const warnGlowRef = useRef<THREE.Mesh>(null);
+  /** Crimson warning pulse behind the digits while enemy cards push the pressure up */
+  const warnPulseRef = useRef({ elapsed: 0, durationSec: 0 });
+  const ledSpillRef = useRef<THREE.Mesh>(null);
 
   // Left Split-Flap mechanical refs
   const leftMainGearRef = useRef<THREE.Mesh>(null);
@@ -3929,7 +2827,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
     severity: PressureSeverity,
   ) => {
     mat.map = map;
-    mat.emissive.set(FLAP_OIL_PALETTE[severity].emissiveHex);
+    mat.emissive.set(FLAP_PALETTE[severity].emissiveHex);
     mat.emissiveIntensity = 0.18;
     mat.needsUpdate = true;
   };
@@ -4042,8 +2940,11 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
     targetPowerRef.current = end;
     displayedPowerRef.current = start;
 
-    const forwardDT = (toT - fromT + 10) % 10;
-    const forwardDO = (toO - fromO + 10) % 10;
+    // Digits count up when pressure rises and down when it falls. beatCompiler sizes the time window
+    // from the same digit-step rule, so keep the two in sync.
+    const step: 1 | -1 = delta < 0 ? -1 : 1;
+    const stepsT = ((toT - fromT) * step + 10) % 10;
+    const stepsO = ((toO - fromO) * step + 10) % 10;
 
     let tensCardsCount = 0;
     let onesCardsCount = 0;
@@ -4051,34 +2952,32 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
     const startSev = getSeverityForPower(start, targetP, maxControlP);
 
     if (!ceremonial) {
-      // Mid-turn live card play (when deferMidTurnFlap is false or shattered): brisk real forward flips
-      tensCardsCount = forwardDT > 0 ? Math.min(forwardDT, 3) : 0;
-      onesCardsCount = forwardDO > 0 ? Math.min(forwardDO, 4) : 1;
-      if (tensCardsCount > 0 && tensCardsCount < forwardDT) {
-        const directT = ((toT - tensCardsCount) % 10 + 10) % 10;
-        snapDrumToDigit('tens', directT, startSev);
+      // Mid-turn live card play (when deferMidTurnFlap is false or shattered): a few brisk flips
+      tensCardsCount = Math.min(stepsT, 3);
+      onesCardsCount = Math.min(stepsO, 4);
+      if (tensCardsCount < stepsT) {
+        snapDrumToDigit('tens', (toT - tensCardsCount * step + 10) % 10, startSev);
       }
-      if (onesCardsCount > 0 && onesCardsCount < forwardDO) {
-        const directO = ((toO - onesCardsCount) % 10 + 10) % 10;
-        snapDrumToDigit('ones', directO, startSev);
+      if (onesCardsCount < stepsO) {
+        snapDrumToDigit('ones', (toO - onesCardsCount * step + 10) % 10, startSev);
       }
     } else {
-      // CEREMONIAL ENEMY HQ CLOSE-UP: Authentic forward-only Solari waterfall from turn-start to turn-end!
-      tensCardsCount = forwardDT;
-      if (forwardDO === 0) {
+      // CEREMONIAL ENEMY HQ CLOSE-UP: full Solari waterfall through every digit in the leg's direction
+      tensCardsCount = stepsT;
+      if (stepsO === 0) {
         // Tens changed while Ones stays identical (e.g. 62 -> 72): full 10-card Solari spin on Ones
         onesCardsCount = 10;
-      } else if (Math.abs(delta) >= 10 && forwardDO < 5) {
-        onesCardsCount = 10 + forwardDO;
+      } else if (Math.abs(delta) >= 10 && stepsO < 5) {
+        onesCardsCount = 10 + stepsO;
       } else {
-        onesCardsCount = forwardDO;
+        onesCardsCount = stepsO;
       }
     }
 
     const windupSec = ceremonial ? Math.min(0.13, budgetSec * 0.10) : 0.02;
     if (playSound && ceremonial && (tensCardsCount > 0 || onesCardsCount > 0)) {
       audioDirector.playSplitFlapWindup();
-      gearVelRef.current = 4.6;
+      gearVelRef.current = 4.6 * step;
     }
 
     const curT = tensDrumRef.current.staticTopDigit;
@@ -4097,6 +2996,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       end,
       targetP,
       maxControlP,
+      step,
     );
     const oCards = buildSolariDrumCards(
       curO,
@@ -4107,6 +3007,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       end,
       targetP,
       maxControlP,
+      step,
     );
 
     const onesFinishesLast =
@@ -4115,11 +3016,12 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
         oCards[oCards.length - 1].releaseAtSec + oCards[oCards.length - 1].flightSec >=
           tCards[tCards.length - 1].releaseAtSec + tCards[tCards.length - 1].flightSec);
 
+    tensDrumRef.current.direction = dir;
+    onesDrumRef.current.direction = dir;
     if (tCards.length > 0) {
       const st = tensDrumRef.current;
       st.active = true;
       st.elapsed = 0;
-      st.direction = dir;
       st.finalDelta = delta;
       st.playSound = playSound;
       st.latchOnComplete = ceremonial && !onesFinishesLast;
@@ -4132,7 +3034,6 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       const st = onesDrumRef.current;
       st.active = true;
       st.elapsed = 0;
-      st.direction = dir;
       st.finalDelta = delta;
       st.playSound = playSound;
       st.latchOnComplete = ceremonial && onesFinishesLast;
@@ -4247,6 +3148,9 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
     }
 
     const isCheckOnly = Boolean(flapTrigger.checkPulseOnly) || fromP === toP;
+    if (flapTrigger.direction === 'up') {
+      warnPulseRef.current = { elapsed: 0, durationSec: flapTrigger.durationMs / 1000 + 0.25 };
+    }
     const budgetSec = Math.max(isCheckOnly ? 0.18 : 0.38, flapTrigger.durationMs / 1000);
     launchSolariCascade(fromP, toP, budgetSec, true, true, isCheckOnly);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4309,8 +3213,8 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
     const fromDigit = nixieTrigger.fromSubturn;
     const toDigit = nixieTrigger.toSubturn;
 
-    // Final turn (3/3 with no turn transition): keep the 3/3 Nixie display steady and lit without switching animation
-    if (fromDigit >= 3 && toDigit >= 3) {
+    // The last turn has no next one: keep the tubes steady and lit without switching animation
+    if (fromDigit >= turns && toDigit >= turns) {
       prevSubturnPropRef.current = toDigit;
       nixieAnimRef.current.active = false;
       nixieAnimRef.current.ignited = true;
@@ -4437,8 +3341,9 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       }
 
       bind.pawlKickRef.current = 1.0;
-      bind.stackAngleRef.current += (Math.PI * 2) / DRUM_BLADE_COUNT;
-      gearVelRef.current = Math.max(gearVelRef.current, card.isFinal ? 5.4 : 11.8);
+      const turn = st.direction < 0 ? -1 : 1;
+      bind.stackAngleRef.current += (turn * (Math.PI * 2)) / DRUM_BLADE_COUNT;
+      gearVelRef.current = turn * Math.max(turn * gearVelRef.current, card.isFinal ? 5.4 : 11.8);
     }
 
     let anyLeafRunning = false;
@@ -4649,7 +3554,8 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
     }
 
     if (anyDrumRunning) {
-      gearVelRef.current = THREE.MathUtils.damp(gearVelRef.current, 9.2, 8, dt);
+      const turn = tensDrumRef.current.direction < 0 || onesDrumRef.current.direction < 0 ? -1 : 1;
+      gearVelRef.current = THREE.MathUtils.damp(gearVelRef.current, 9.2 * turn, 8, dt);
     } else {
       gearVelRef.current = THREE.MathUtils.damp(gearVelRef.current, 0, 12, dt);
     }
@@ -4764,16 +3670,25 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       }
     }
 
-    // Real localized colored pointLight spilling unmistakably onto brass bezel, fascia & mahogany lip!
-    if (ledGlowLightRef.current) {
-      if (activeLedIdx === null) {
-        ledGlowLightRef.current.intensity = 0;
-      } else {
-        const activeSpec = LED_PALETTE[activeLedIdx];
-        ledGlowLightRef.current.position.x = LED_XS[activeLedIdx];
-        ledGlowLightRef.current.color.set(activeSpec.light);
-        const baseIntensity = activeLedIdx === 2 ? 1.72 : activeLedIdx === 1 ? 1.52 : 1.44;
-        ledGlowLightRef.current.intensity = baseIntensity * activePulseMul + ledSurgeRef.current * 1.15;
+    const warnGlow = warnGlowRef.current;
+    if (warnGlow) {
+      const wp = warnPulseRef.current;
+      const live = wp.elapsed < wp.durationSec;
+      if (live) {
+        wp.elapsed += dt;
+        const u = Math.min(1, wp.elapsed / wp.durationSec);
+        mats.warnGlow.opacity = 0.34 * Math.sin(u * Math.PI) * (0.55 + 0.45 * Math.sin(wp.elapsed * 13));
+      }
+      warnGlow.visible = live;
+    }
+
+    // The lamp's colour on the bezel, fascia and mahogany lip around it: a soft additive pool, not a real light
+    if (ledSpillRef.current) {
+      ledSpillRef.current.visible = activeLedIdx !== null;
+      if (activeLedIdx !== null) {
+        ledSpillRef.current.position.x = LED_XS[activeLedIdx];
+        mats.ledSpill.color.set(LED_PALETTE[activeLedIdx].light);
+        mats.ledSpill.opacity = Math.min(0.62, 0.30 * activePulseMul + ledSurgeRef.current * 0.24);
       }
     }
 
@@ -4907,7 +3822,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
         mats.totalHaze.uniforms.uPower.value = 0.58 * spark;
         mats.glassBulb.uniforms.uNeonPower.value = 0.7 * spark;
         mats.shroudBounce.opacity = 0.24 * spark;
-        if (nixieGlowLightRef.current) nixieGlowLightRef.current.intensity = 1.2 * spark;
+        mats.nixieSpill.opacity = 0.30 * spark;
       } else {
         mats.waveCore.color.copy(UNLIT_FILAMENT_COLOR);
         mats.staticNixieCore.color.copy(UNLIT_FILAMENT_COLOR);
@@ -4920,7 +3835,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
         mats.totalHaze.uniforms.uPower.value = 0;
         mats.glassBulb.uniforms.uNeonPower.value = 0.0;
         mats.shroudBounce.opacity = 0;
-        if (nixieGlowLightRef.current) nixieGlowLightRef.current.intensity = 0;
+        mats.nixieSpill.opacity = 0;
       }
       mats.waveHaze.uniforms.uFlare.value = 0;
       mats.slashHaze.uniforms.uFlare.value = 0;
@@ -4973,25 +3888,20 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
         0.74,
         (0.26 + 0.36 * Math.max(nixieFlareRef.current, igniteFlash)) * gentleHum,
       );
-      if (nixieGlowLightRef.current) {
-        nixieGlowLightRef.current.intensity =
-          (0.62 + 2.05 * Math.max(nixieFlareRef.current * 0.85, igniteFlash)) *
+      mats.nixieSpill.opacity = Math.min(
+        0.6,
+        (0.17 + 0.46 * Math.max(nixieFlareRef.current * 0.85, igniteFlash)) *
           Math.max(0.25, wavePowerMul * 0.5 + 0.5) *
-          gentleHum;
-      }
+          gentleHum,
+      );
     }
 
-    // Hover brass gleam: strong antique gold when combat-targeting, subtle warm polish when hovering to inspect
-    if (hoveredMode === 'target' && canTargetBoss) {
-      mats.brassBright.emissive.setHex(0x6b4512);
-      mats.brassBright.emissiveIntensity = 0.38;
-    } else if (hoveredMode === 'inspect' && canClickToInspect) {
-      mats.brassBright.emissive.setHex(0x4a310e);
-      mats.brassBright.emissiveIntensity = 0.22;
-    } else {
-      mats.brassBright.emissive.setHex(0x000000);
-      mats.brassBright.emissiveIntensity = 0;
-    }
+    // Under the pointer the case glows: strongly while a card is aimed at it, faintly when a click would only look closer
+    const targeted = hoveredMode === 'target' && canTargetBoss;
+    const inspected = hoveredMode === 'inspect' && canClickToInspect;
+    caseMaterial.emissiveIntensity = targeted ? 0.62 : inspected ? 0.26 : 0;
+    mats.brassBright.emissive.setHex(targeted ? 0x6b4512 : inspected ? 0x4a310e : 0x000000);
+    mats.brassBright.emissiveIntensity = targeted ? 0.38 : inspected ? 0.22 : 0;
   });
 
   return (
@@ -5007,6 +3917,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
             onTargetBoss();
           } else if (canClickToInspect) {
             e.stopPropagation();
+            tableLabel.hide('clock');
             onInspectEnemyHq?.();
           } else if (absorbCloseupClick) {
             e.stopPropagation();
@@ -5023,6 +3934,13 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
             e.stopPropagation();
             isHoveredRef.current = true;
             setHoveredMode('inspect');
+            tableLabel.show(
+              'clock',
+              lang === 'en' ? `Crisis pressure ${clampedP}` : `危机压力 ${clampedP}`,
+              lang === 'en'
+                ? `Contained at ${targetP} or less, out of control above ${maxControlP}`
+                : `不超过 ${targetP} 即化解，高于 ${maxControlP} 失控`,
+            );
             document.body.style.cursor = 'pointer';
           } else if (absorbCloseupClick) {
             e.stopPropagation();
@@ -5033,6 +3951,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
           if (isHoveredRef.current) {
             isHoveredRef.current = false;
             setHoveredMode('none');
+            tableLabel.hide('clock');
             if (canTargetBoss) onHoverTarget?.(null);
             document.body.style.cursor = 'auto';
           }
@@ -5053,29 +3972,26 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       </mesh>
 
       <group ref={bodyTiltGroupRef}>
-        <mesh name="v42_statue_mahogany" geometry={geos.mahogany} material={mats.mahogany} castShadow receiveShadow raycast={NOOP_RAYCAST} />
-        <mesh name="v42_statue_mahogany_dark" geometry={geos.mahoganyDark} material={mats.mahoganyDark} receiveShadow raycast={NOOP_RAYCAST} />
-        <mesh name="v42_statue_brass_aged" geometry={geos.brassAged} material={mats.brassAged} castShadow receiveShadow raycast={NOOP_RAYCAST} />
+        <ClockTags3D roofY={ROOF_Y} targetP={targetP} maxControlP={maxControlP} lang={lang} />
+        {/* The case throws the shadow; the works sit inside that outline */}
+        <mesh name="v42_statue_case" geometry={part('clock_case')} material={caseMaterial} castShadow receiveShadow raycast={NOOP_RAYCAST} />
+        <mesh name="v42_statue_brass_aged" geometry={geos.brassAged} material={mats.brassAged} receiveShadow raycast={NOOP_RAYCAST} />
         <mesh name="v42_statue_brass_bright" geometry={geos.brassBright} material={mats.brassBright} receiveShadow raycast={NOOP_RAYCAST} />
         <mesh name="v42_statue_brass_dark" geometry={geos.brassDark} material={mats.brassDark} receiveShadow raycast={NOOP_RAYCAST} />
-        <mesh name="v42_statue_cast_iron" geometry={geos.castIron} material={mats.castIron} castShadow receiveShadow raycast={NOOP_RAYCAST} />
         <mesh name="v42_statue_cast_iron_dark" geometry={geos.castIronDark} material={mats.castIronDark} receiveShadow raycast={NOOP_RAYCAST} />
         <mesh name="v42_statue_steel_axles" geometry={geos.steelAxle} material={mats.steelAxle} receiveShadow raycast={NOOP_RAYCAST} />
         <mesh name="v42_statue_nixie_ceramic" geometry={geos.ceramic} material={mats.ceramic} receiveShadow raycast={NOOP_RAYCAST} />
         <mesh name="v42_statue_nixie_mica" geometry={geos.mica} material={mats.mica} raycast={NOOP_RAYCAST} />
 
-        {/* LOWER TWO-TIER FRONT FASCIA: Left "CRISIS PRESSURE" + 3 Radiant Jewel LEDs | Right "STAGE" (strictly level!) */}
-        <mesh position={[LOWER_LEFT_CX, PLAQUE_Y, 0.346]} material={mats.fasciaIron} raycast={NOOP_RAYCAST}>
-          <planeGeometry args={[0.842, 0.070]} />
+        {/* Console: the pressure sign over its three lamps on the left, the stage sign on the right */}
+        <mesh position={[LOWER_LEFT_CX, PLAQUE_Y, 0.3494]} material={mats.crisisPlaque} receiveShadow raycast={NOOP_RAYCAST}>
+          <planeGeometry args={[0.578, 0.054]} />
         </mesh>
-        <mesh position={[LOWER_LEFT_CX, LOWER_TIER_Y, 0.346]} material={mats.fasciaIron} raycast={NOOP_RAYCAST}>
-          <planeGeometry args={[0.842, 0.070]} />
-        </mesh>
-        <mesh position={[LOWER_LEFT_CX, PLAQUE_Y, 0.356]} material={mats.crisisPlaque} raycast={NOOP_RAYCAST}>
-          <planeGeometry args={[0.578, 0.052]} />
+        <mesh position={[LOWER_RIGHT_CX, PLAQUE_Y, 0.3494]} material={mats.stagePlaque} receiveShadow raycast={NOOP_RAYCAST}>
+          <planeGeometry args={[0.376, 0.054]} />
         </mesh>
 
-        {/* Radiant 3-Stage Status Jewel LEDs (Inner Hot Core + Glossy Dome + Dual Optical Bloom + Real PointLight!) */}
+        {/* Radiant 3-Stage Status Jewel LEDs (inner hot core, glossy dome, dual optical bloom) */}
         {LED_XS.map((lx, idx) => (
           <group key={idx} position={[lx, LOWER_TIER_Y, 0.351]}>
             {/* Incandescent inner hot filament core (toneMapped: false) */}
@@ -5107,24 +4023,12 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
         >
           <planeGeometry args={[0.074, 0.074]} />
         </mesh>
-        {/* Localized real colored pointLight casting vivid green/amber/crimson spill onto brass bezel, fascia & mahogany lip! */}
-        <pointLight
-          ref={ledGlowLightRef}
-          position={[LED_XS[0], LOWER_TIER_Y, 0.435]}
-          intensity={1.5}
-          distance={0.78}
-          decay={2}
-          color={LED_PALETTE[0].light}
-        />
-
-        <mesh position={[LOWER_RIGHT_CX, PLAQUE_Y, 0.346]} material={mats.fasciaIron} raycast={NOOP_RAYCAST}>
-          <planeGeometry args={[0.632, 0.070]} />
+        <mesh ref={ledSpillRef} position={[LED_XS[0], LOWER_TIER_Y + 0.02, 0.365]} material={mats.ledSpill} renderOrder={2} raycast={NOOP_RAYCAST}>
+          <planeGeometry args={[0.92, 0.42]} />
         </mesh>
-        <mesh position={[LOWER_RIGHT_CX, LOWER_TIER_Y, 0.346]} material={mats.fasciaIron} raycast={NOOP_RAYCAST}>
-          <planeGeometry args={[0.632, 0.070]} />
-        </mesh>
-        <mesh position={[LOWER_RIGHT_CX, PLAQUE_Y, 0.356]} material={mats.stagePlaque} raycast={NOOP_RAYCAST}>
-          <planeGeometry args={[0.376, 0.052]} />
+        {/* The same pool lying on the parchment in front of the plinth */}
+        <mesh position={[LOWER_LEFT_CX + 0.05, 0.012, 0.66]} rotation={[-HALF_PI, 0, 0]} material={mats.ledSpill} renderOrder={2} raycast={NOOP_RAYCAST}>
+          <planeGeometry args={[1.1, 0.62]} />
         </mesh>
 
         {/* LEFT MODULE: DETAILED MECHANICAL SOLARI SPLIT-FLAP CRISIS PRESSURE CLOCK (00..99) */}
@@ -5144,7 +4048,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
         {/* TENS Split-Flap Drum (dense 24-blade fan + cream rims + dual overlapping leaves + moving shadow!) */}
         <group position={[TENS_DRUM_X, DRUM_AXLE_Y, DRUM_AXLE_Z]}>
           <group ref={tensStackRef}>
-            <mesh geometry={geos.drumBlades} material={mats.drumBlades} castShadow receiveShadow raycast={NOOP_RAYCAST} />
+            <mesh geometry={geos.drumBlades} material={mats.drumBlades} receiveShadow raycast={NOOP_RAYCAST} />
             <mesh geometry={geos.drumBladeEdges} material={mats.drumBladeEdges} raycast={NOOP_RAYCAST} />
             <mesh geometry={geos.drumHubBrass} material={mats.brassAged} receiveShadow raycast={NOOP_RAYCAST} />
           </group>
@@ -5180,7 +4084,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
         {/* ONES Split-Flap Drum (dense 24-blade fan + cream rims + dual overlapping leaves + moving shadow!) */}
         <group position={[ONES_DRUM_X, DRUM_AXLE_Y, DRUM_AXLE_Z]}>
           <group ref={onesStackRef}>
-            <mesh geometry={geos.drumBlades} material={mats.drumBlades} castShadow receiveShadow raycast={NOOP_RAYCAST} />
+            <mesh geometry={geos.drumBlades} material={mats.drumBlades} receiveShadow raycast={NOOP_RAYCAST} />
             <mesh geometry={geos.drumBladeEdges} material={mats.drumBladeEdges} raycast={NOOP_RAYCAST} />
             <mesh geometry={geos.drumHubBrass} material={mats.brassAged} receiveShadow raycast={NOOP_RAYCAST} />
           </group>
@@ -5213,15 +4117,14 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
           </group>
         </group>
 
-        {/* RIGHT MODULE: HALF-ENCLOSED ROUNDED-RECTANGLE BURROUGHS NIXIE WAVE BAY ("1 / 3") */}
-        <pointLight
-          ref={nixieGlowLightRef}
-          position={[0.565, 0.70, 0.245]}
-          intensity={0.62}
-          distance={1.75}
-          decay={2}
-          color="#ff8528"
-        />
+        <mesh ref={warnGlowRef} position={[-0.44, DRUM_AXLE_Y, 0.36]} material={mats.warnGlow} visible={false} renderOrder={5} raycast={NOOP_RAYCAST}>
+          <planeGeometry args={[1.5, 1.05]} />
+        </mesh>
+
+        {/* RIGHT MODULE: HALF-ENCLOSED ROUNDED-RECTANGLE BURROUGHS NIXIE WAVE BAY ("1 / 4") */}
+        <mesh position={[0.565, 0.70, 0.30]} material={mats.nixieSpill} renderOrder={3} raycast={NOOP_RAYCAST}>
+          <planeGeometry args={[1.35, 1.25]} />
+        </mesh>
 
         {/* Individual warm neon bounce pools nested cleanly in front of the 3 concave curved dark-iron alcoves */}
         <mesh position={[NIXIE_WAVE_X, NIXIE_DIGIT_Y, 0.078]} material={mats.shroudBounce} renderOrder={1} raycast={NOOP_RAYCAST}>
@@ -5291,12 +4194,12 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
           </mesh>
         </group>
 
-        {/* Tube 2 (Right): Total Waves '3' Nixie Tube (Iconic Flat-Top Burroughs '3'!) */}
+        {/* Tube 2 (Right): how many turns the stage has */}
         <group position={[NIXIE_TOTAL_X, 0, NIXIE_Z]}>
           <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.ghostStackWire} material={mats.ghostWire} raycast={NOOP_RAYCAST} />
-          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[3]} material={mats.staticNixieCore} raycast={NOOP_RAYCAST} />
-          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[3]} material={mats.staticNixieSheath} renderOrder={2} raycast={NOOP_RAYCAST} />
-          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[3]} material={mats.staticNixieCorona} renderOrder={2} raycast={NOOP_RAYCAST} />
+          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[turns]} material={mats.staticNixieCore} raycast={NOOP_RAYCAST} />
+          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[turns]} material={mats.staticNixieSheath} renderOrder={2} raycast={NOOP_RAYCAST} />
+          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[turns]} material={mats.staticNixieCorona} renderOrder={2} raycast={NOOP_RAYCAST} />
           <mesh geometry={geos.anodeCageMain} material={mats.anodeMesh} renderOrder={2} raycast={NOOP_RAYCAST} />
           <mesh geometry={geos.glassBulbMain} material={mats.glassBulb} renderOrder={3} raycast={NOOP_RAYCAST} />
           {isShattered && (
@@ -5307,6 +4210,13 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
           </mesh>
         </group>
       </group>
+
+      <PendingPressureHologram
+        delta={silentInit ? 0 : pendingDelta}
+        drop={hologramDrop}
+        reducedMotion={reducedMotion}
+        resetKey={silentResetKey}
+      />
     </group>
   );
 };

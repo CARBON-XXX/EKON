@@ -4,6 +4,7 @@ import { CARD_CATALOG } from '../engine/cards';
 import { audioDirector } from '../audio/AudioDirector';
 import { ANCHOR_POSITIONS, getStagedPolicyAnchor } from '../scene/spatialAnchors';
 import { compileChoreographyBeats } from './beatCompiler';
+import { planPacing } from './pacing';
 import {
   createInitialChoreographyState,
   type BeatRuntimeContext,
@@ -61,15 +62,8 @@ interface PausableTimerEntry {
   timerId: number | null;
 }
 
-const WATCHDOG_TIMEOUT_MS = 34000;
-/** Snappy player card-play cadence (<=160ms post-play settle) + theatrical unhurried End-Turn settlement cadence */
-const LEAD_IN_BUFFER_MS = 45;
-const BETWEEN_PLAY_BEAT_BUFFER_MS = 60;
-const BETWEEN_TURN_BEAT_BUFFER_MS = 200;
-const FINAL_PLAY_SETTLE_BUFFER_MS = 120;
-const FINAL_ENEMY_SETTLE_BUFFER_MS = 1200;
-const POST_SPOTLIGHT_RETURN_MS = 850;
-
+/** Floor for the anti-soft-lock timer; a longer settlement extends it to its own planned length. */
+const WATCHDOG_TIMEOUT_MS = 60000;
 function getLastEventSeq(state: GameState): number {
   if (state.lastEvents.length === 0) return state.eventSeq ?? 0;
   return state.lastEvents[state.lastEvents.length - 1].seq;
@@ -249,11 +243,12 @@ export function useActionSequencer({
       emitConduit: (from, to, colorA, colorB, durationMs, style: ConduitStyle) => {
         const id = `arc_${++uniqueIdRef.current}`;
         const nonce = uniqueIdRef.current;
-        const scaledDur = Math.max(140, Math.round(durationMs / speedRef.current));
+        const scaledDur = Math.max(140, Math.round(durationMs / activeBeatTimingRef.current.speed));
         setChoreography((prev) => ({
           ...prev,
           conduitArcs: [
-            ...prev.conduitArcs.slice(-4),
+            // One card can reach every enemy, shield and statue at once
+            ...prev.conduitArcs.slice(-15),
             { id, nonce, from, to, colorA, colorB, durationMs: scaledDur, style },
           ],
         }));
@@ -268,7 +263,7 @@ export function useActionSequencer({
           'transient',
         );
       },
-      triggerShake: (amp, durationMs, fovPunchDeg) => {
+      triggerShake: (amp, durationMs, fovPunchDeg, axis) => {
         const nonce = ++shakeNonceRef.current;
         setChoreography((prev) => ({
           ...prev,
@@ -277,6 +272,7 @@ export function useActionSequencer({
             amp,
             durationMs,
             fovPunchDeg,
+            axis,
           },
         }));
       },
@@ -295,7 +291,7 @@ export function useActionSequencer({
         const id = `act_${nonce}`;
         const scaledDur = Math.max(
           220,
-          Math.round((params.durationMs ?? 620) / speedRef.current),
+          Math.round((params.durationMs ?? 620) / activeBeatTimingRef.current.speed),
         );
         setChoreography((prev) => ({
           ...prev,
@@ -332,11 +328,8 @@ export function useActionSequencer({
     runIdRef.current += 1;
     clearAllTimers();
     const truth = latestTruthRef.current;
-    if (
-      activeSequenceSettlesTurnRef.current ||
-      truth.outcome !== 'ongoing' ||
-      truth.boss.power <= 0
-    ) {
+    // P previewed at 0 is not settled yet: skipping a card play must keep the pending total alive
+    if (activeSequenceSettlesTurnRef.current || truth.outcome !== 'ongoing') {
       turnStartBossPowerRef.current = truth.boss.power;
     }
     activeSequenceSettlesTurnRef.current = false;
@@ -578,6 +571,11 @@ export function useActionSequencer({
         refundLamp: null,
         enemyExit: null,
         curseExit: null,
+        curseEntry: null,
+        affectedZones: null,
+        pendingHqDelta: null,
+        enemyHqHologramDrop: null,
+        particleBursts: [],
         minionLunge: null,
         minionHit: null,
         minionIncapacitate: null,
@@ -596,18 +594,7 @@ export function useActionSequencer({
       }
     };
 
-    // Reading time is independent of playback speed, even during long turns.
-    const minBeatMs = compiled.isTurnSequence ? 240 : 180;
-    const betweenBeatMs = compiled.isTurnSequence
-      ? BETWEEN_TURN_BEAT_BUFFER_MS
-      : BETWEEN_PLAY_BEAT_BUFFER_MS;
-    const durationFor = (beat: ChoreographyBeat) =>
-      beat.kind === 'ENEMY_CARD_SPOTLIGHT'
-        ? beat.durationMs
-        : Math.max(
-            beat.tightBufferMs !== undefined ? 120 : minBeatMs,
-            Math.round(beat.durationMs / speedDiv),
-          );
+    const pacing = planPacing(compiled.beats, compiled.isTurnSequence, speedDiv);
     const runBeat = (idx: number) => {
       if (runIdRef.current !== myRunId) return;
       if (idx >= compiled.beats.length) {
@@ -618,40 +605,26 @@ export function useActionSequencer({
             prev.enemySpotlight ? { ...prev, enemySpotlight: null } : prev,
           );
           setCameraOverride(null);
-          const returnPause = Math.round(POST_SPOTLIGHT_RETURN_MS / speedDiv);
-          scheduleTimer(finishSequence, returnPause);
+          scheduleTimer(finishSequence, pacing.spotlightReturnMs);
           return;
         }
-        // Snappy <=160ms release after player card play; unhurried savor hold after End-Turn settlement
-        const baseFinalBuffer = compiled.isTurnSequence
-          ? FINAL_ENEMY_SETTLE_BUFFER_MS
-          : FINAL_PLAY_SETTLE_BUFFER_MS;
-        const finalSettle = Math.round(baseFinalBuffer / speedDiv);
-        scheduleTimer(finishSequence, finalSettle);
+        scheduleTimer(finishSequence, pacing.finalHoldMs);
         return;
       }
 
       const beat: ChoreographyBeat = compiled.beats[idx];
-      const prevBeat: ChoreographyBeat | null = idx > 0 ? compiled.beats[idx - 1] : null;
-      const isConsecutiveSpotlight =
-        beat.kind === 'ENEMY_CARD_SPOTLIGHT' && prevBeat?.kind === 'ENEMY_CARD_SPOTLIGHT';
-      const scaledDuration = durationFor(beat);
-      const preDelay = isConsecutiveSpotlight
-        ? 0
-        : idx === 0
-          ? beat.kind === 'ENEMY_DEATH'
-            ? Math.max(80, Math.round(BETWEEN_TURN_BEAT_BUFFER_MS / speedDiv))
-            : Math.max(24, Math.round(LEAD_IN_BUFFER_MS / speedDiv))
-          : beat.tightBufferMs !== undefined
-            ? beat.tightBufferMs === 0
-              ? 0
-              : Math.max(10, Math.round(beat.tightBufferMs / speedDiv))
-            : Math.max(compiled.isTurnSequence ? 95 : 32, Math.round(betweenBeatMs / speedDiv));
+      const scaledDuration = pacing.duration(idx);
+      const preDelay = pacing.preDelay(idx);
+      const beatRate = Math.max(1, beat.durationMs) / scaledDuration;
       const impactDelay = preDelay + Math.round(scaledDuration * beat.impactRatio);
 
       setActiveBeatKind(beat.kind);
       setChoreography((prev) => {
-        const clearCurse = Boolean(prev.curseExit);
+        const clearCurse = Boolean(prev.curseExit || prev.curseEntry);
+        const zones =
+          compiled.isTurnSequence && beat.cameraHint === 'action_demo'
+            ? (beat.affectedZones ?? null)
+            : null;
         const clearSpotlight =
           beat.kind !== 'ENEMY_CARD_SPOTLIGHT' && Boolean(prev.enemySpotlight);
         const clearWave =
@@ -671,7 +644,8 @@ export function useActionSequencer({
           !clearSpotlight &&
           !clearWave &&
           !clearStagedVanish &&
-          !clearFloatingForDeath
+          !clearFloatingForDeath &&
+          (prev.affectedZones ?? null) === zones
         ) {
           return prev;
         }
@@ -680,7 +654,9 @@ export function useActionSequencer({
           refundLamp: null,
           enemyExit: null,
           minionIncapacitate: null,
-          curseExit: clearCurse ? null : prev.curseExit,
+          curseExit: null,
+          curseEntry: null,
+          affectedZones: zones,
           enemySpotlight: clearSpotlight ? null : prev.enemySpotlight,
           bossHandSlamWave: clearWave ? null : prev.bossHandSlamWave,
           stagedPolicyVanish: clearStagedVanish ? null : prev.stagedPolicyVanish,
@@ -699,7 +675,7 @@ export function useActionSequencer({
           activeBeatTimingRef.current = {
             durationMs: scaledDuration,
             impactRatio: beat.impactRatio,
-            speed: speedDiv,
+            speed: beatRate,
           };
           beat.onStart?.(ctx);
           const nextBeat = compiled.beats[idx + 1];
@@ -730,7 +706,7 @@ export function useActionSequencer({
         activeBeatTimingRef.current = {
           durationMs: scaledDuration,
           impactRatio: beat.impactRatio,
-          speed: speedDiv,
+          speed: beatRate,
         };
         beat.onStart?.(ctx);
       }, preDelay);
@@ -772,12 +748,7 @@ export function useActionSequencer({
     };
 
     // Watchdog anti-soft-lock guarantee
-    const plannedMs = compiled.beats.reduce(
-      (total, beat) =>
-        total + durationFor(beat) + (beat.tightBufferMs ?? betweenBeatMs),
-      LEAD_IN_BUFFER_MS + Math.max(FINAL_PLAY_SETTLE_BUFFER_MS, FINAL_ENEMY_SETTLE_BUFFER_MS),
-    );
-    scheduleTimer(finishSequence, Math.max(WATCHDOG_TIMEOUT_MS, plannedMs + 4000));
+    scheduleTimer(finishSequence, Math.max(WATCHDOG_TIMEOUT_MS, pacing.totalMs * 1.25 + 4000));
 
     runBeat(0);
   }, [

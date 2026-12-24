@@ -12,6 +12,7 @@ import type {
 import { CARD_CATALOG } from '../engine/cards';
 import { Card3D } from './Card3D';
 import { getOrCreateCardTexture } from './CardTextureCache';
+import { getParticleSystem } from './fx/ParticleSystem3D';
 import {
   ENEMY_ONGOING_POSITIONS,
   ENEMY_ROW_Z,
@@ -105,7 +106,7 @@ const SLOT_MARKER_SPECS: ReadonlyArray<SlotMarkerSpec> = [
       position: [x, 0.019, ENEMY_ROW_Z],
       width: 1.04,
       height: 1.54,
-      tint: '#94382C',
+      tint: '#d8513f',
     }),
   ),
   ...SLOT_COLUMNS_X.map(
@@ -113,118 +114,105 @@ const SLOT_MARKER_SPECS: ReadonlyArray<SlotMarkerSpec> = [
       position: [x, 0.019, PLAYER_ROW_Z],
       width: 1.04,
       height: 1.54,
-      tint: '#967432',
+      tint: '#e4ddca',
     }),
   ),
 ];
 
-const BRACKET_CORNERS: ReadonlyArray<[number, number]> = [
-  [-1, -1],
-  [1, -1],
-  [-1, 1],
-  [1, 1],
-];
+/** A box ruled twice by hand with a stub of chalk; white here, tinted per row */
+function createChalkBoxTexture(): THREE.CanvasTexture {
+  const W = 320;
+  const H = 460;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+  let seed = 4409;
+  const rand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0xffffffff;
+  };
+  ctx.fillStyle = 'rgba(255,255,255,.05)';
+  ctx.fillRect(16, 16, W - 32, H - 32);
+  ctx.strokeStyle = '#fff';
+  ctx.lineCap = 'round';
+  const m = 14;
+  const sides = [[m, m, W - m, m], [W - m, m, W - m, H - m], [W - m, H - m, m, H - m], [m, H - m, m, m]];
+  for (let pass = 0; pass < 2; pass++) {
+    for (const [x0, y0, x1, y1] of sides) {
+      const j = () => (rand() - 0.5) * 7;
+      ctx.lineWidth = 4 + rand() * 3.5;
+      ctx.beginPath();
+      ctx.moveTo(x0 + j(), y0 + j());
+      ctx.quadraticCurveTo((x0 + x1) / 2 + j(), (y0 + y1) / 2 + j(), x1 + j(), y1 + j());
+      ctx.stroke();
+    }
+  }
+  // Cloth shows through the strokes
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 9000; i++) {
+    ctx.globalAlpha = 0.25 + rand() * 0.7;
+    ctx.fillRect(rand() * W, rand() * H, 1 + rand() * 2.4, 1 + rand() * 2.4);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
 
-/**
- * Batches all 13 battlefield & ongoing slot markers (117 individual meshes) into 2 InstancedMeshes:
- * - 1 InstancedMesh (13 instances) for subtle translucent tinted slot fill planes
- * - 1 InstancedMesh (104 instances) for all brass corner L-brackets
- */
+/** Every battlefield slot as one instanced draw: chalk boxes on the baize, red for the enemy row and white for ours. */
 const SlotMarkersBatched: React.FC = () => {
-  const fillMeshRef = useRef<THREE.InstancedMesh>(null);
-  const bracketMeshRef = useRef<THREE.InstancedMesh>(null);
+  const meshRef = useRef<THREE.InstancedMesh>(null);
 
   const resources = useMemo(() => {
-    const fillGeo = new THREE.PlaneGeometry(1, 1);
-    fillGeo.rotateX(-Math.PI / 2);
-    const fillMat = new THREE.MeshBasicMaterial({
-      color: '#FFFFFF',
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    geometry.rotateX(-Math.PI / 2);
+    const map = createChalkBoxTexture();
+    const material = new THREE.MeshStandardMaterial({
+      map,
       transparent: true,
-      opacity: 0.075,
+      opacity: 0.9,
       depthWrite: false,
+      roughness: 1,
+      metalness: 0,
+      envMapIntensity: 0.2,
     });
-    const bracketGeo = new THREE.BoxGeometry(1, 1, 1);
-    const bracketMat = new THREE.MeshStandardMaterial({
-      color: '#FFFFFF',
-      metalness: 0.68,
-      roughness: 0.38,
-    });
-    return { fillGeo, fillMat, bracketGeo, bracketMat };
+    return { geometry, map, material };
   }, []);
 
   useLayoutEffect(() => {
-    const fillMesh = fillMeshRef.current;
-    const bracketMesh = bracketMeshRef.current;
-    if (!fillMesh || !bracketMesh) return;
-
+    const mesh = meshRef.current;
+    if (!mesh) return;
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
-    const arm = 0.24;
-    const thickness = 0.026;
-    let bracketIdx = 0;
-
-    SLOT_MARKER_SPECS.forEach((spec, slotIdx) => {
+    SLOT_MARKER_SPECS.forEach((spec, idx) => {
       const [x, y, z] = spec.position;
-      const hw = spec.width / 2;
-      const hh = spec.height / 2;
-      color.set(spec.tint);
-
-      // Fill plane instance
       dummy.position.set(x, y + 0.002, z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(spec.width, 1, spec.height);
+      dummy.scale.set(spec.width * 1.095, 1, spec.height * 1.065);
       dummy.updateMatrix();
-      fillMesh.setMatrixAt(slotIdx, dummy.matrix);
-      fillMesh.setColorAt(slotIdx, color);
-
-      // 8 corner L-bracket bars per slot (4 corners × 2 arms)
-      for (const [sx, sz] of BRACKET_CORNERS) {
-        dummy.position.set(x + sx * (hw - arm / 2), y + 0.005, z + sz * hh);
-        dummy.scale.set(arm, 0.005, thickness);
-        dummy.updateMatrix();
-        bracketMesh.setMatrixAt(bracketIdx, dummy.matrix);
-        bracketMesh.setColorAt(bracketIdx, color);
-        bracketIdx++;
-
-        dummy.position.set(x + sx * hw, y + 0.005, z + sz * (hh - arm / 2));
-        dummy.scale.set(thickness, 0.005, arm);
-        dummy.updateMatrix();
-        bracketMesh.setMatrixAt(bracketIdx, dummy.matrix);
-        bracketMesh.setColorAt(bracketIdx, color);
-        bracketIdx++;
-      }
+      mesh.setMatrixAt(idx, dummy.matrix);
+      mesh.setColorAt(idx, color.set(spec.tint));
     });
-
-    fillMesh.instanceMatrix.needsUpdate = true;
-    if (fillMesh.instanceColor) fillMesh.instanceColor.needsUpdate = true;
-    bracketMesh.instanceMatrix.needsUpdate = true;
-    if (bracketMesh.instanceColor) bracketMesh.instanceColor.needsUpdate = true;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }, []);
 
   useEffect(() => {
     return () => {
-      resources.fillGeo.dispose();
-      resources.fillMat.dispose();
-      resources.bracketGeo.dispose();
-      resources.bracketMat.dispose();
+      resources.geometry.dispose();
+      resources.map.dispose();
+      resources.material.dispose();
     };
   }, [resources]);
 
   return (
-    <group>
-      <instancedMesh
-        ref={fillMeshRef}
-        args={[resources.fillGeo, resources.fillMat, SLOT_MARKER_SPECS.length]}
-        frustumCulled={false}
-        raycast={NOOP_RAYCAST}
-      />
-      <instancedMesh
-        ref={bracketMeshRef}
-        args={[resources.bracketGeo, resources.bracketMat, SLOT_MARKER_SPECS.length * 8]}
-        frustumCulled={false}
-        raycast={NOOP_RAYCAST}
-      />
-    </group>
+    <instancedMesh
+      ref={meshRef}
+      args={[resources.geometry, resources.material, SLOT_MARKER_SPECS.length]}
+      frustumCulled={false}
+      receiveShadow
+      raycast={NOOP_RAYCAST}
+    />
   );
 };
 
@@ -564,80 +552,22 @@ const AutoUnitBronzeEmblem: React.FC<{ position: [number, number, number] }> = (
   );
 };
 
-interface SharedVanishResources {
-  cardGeo: THREE.PlaneGeometry;
-  haloGeo: THREE.PlaneGeometry;
-  moteGeo: THREE.OctahedronGeometry;
-  inkSealTex: THREE.CanvasTexture;
-}
+let sharedVanishCardGeo: THREE.PlaneGeometry | null = null;
 
-let sharedVanishResources: SharedVanishResources | null = null;
-
-function createInkSealHaloTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const cx = size * 0.5;
-    const cy = size * 0.5;
-    ctx.clearRect(0, 0, size, size);
-
-    const grad = ctx.createRadialGradient(cx, cy, size * 0.08, cx, cy, size * 0.48);
-    grad.addColorStop(0.0, 'rgba(255, 250, 232, 0.28)');
-    grad.addColorStop(0.48, 'rgba(255, 240, 200, 0.16)');
-    grad.addColorStop(0.76, 'rgba(255, 232, 178, 0.36)');
-    grad.addColorStop(0.9, 'rgba(255, 224, 160, 0.12)');
-    grad.addColorStop(1.0, 'rgba(255, 224, 160, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
-
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255, 244, 214, 0.88)';
-    ctx.shadowColor = 'rgba(255, 232, 170, 0.9)';
-    ctx.shadowBlur = 9;
-    ctx.lineWidth = 4.2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, size * 0.37, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.lineWidth = 1.8;
-    ctx.strokeStyle = 'rgba(255, 236, 192, 0.62)';
-    ctx.setLineDash([7, 5]);
-    ctx.beginPath();
-    ctx.arc(cx, cy, size * 0.31, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function getSharedVanishResources(): SharedVanishResources {
-  if (sharedVanishResources) return sharedVanishResources;
+function getSharedVanishCardGeo(): THREE.PlaneGeometry {
+  if (sharedVanishCardGeo) return sharedVanishCardGeo;
   const cardGeo = new THREE.PlaneGeometry(1.22, 1.82, 12, 16);
   const uv = cardGeo.getAttribute('uv');
   for (let i = 0; i < uv.count; i++) {
     uv.setY(i, 1 - uv.getY(i));
   }
   uv.needsUpdate = true;
-
-  sharedVanishResources = {
-    cardGeo,
-    haloGeo: new THREE.PlaneGeometry(1.26, 1.26),
-    moteGeo: new THREE.OctahedronGeometry(0.032, 0),
-    inkSealTex: createInkSealHaloTexture(),
-  };
-  return sharedVanishResources;
+  sharedVanishCardGeo = cardGeo;
+  return cardGeo;
 }
 
-const VANISH_MOTE_COUNT = 16;
-
-function createVanishCardShaderMaterial(
-  map: THREE.CanvasTexture,
+export function createVanishCardShaderMaterial(
+  map: THREE.Texture,
   isIntl: boolean,
   isUndo: boolean,
   reducedMotion: boolean,
@@ -768,8 +698,8 @@ function createVanishCardShaderMaterial(
  * Dedicated Tactile 3D Waiting-Area Card Vanish Component:
  * - Renders the exact stamped policy card texture on a curlable shader plane at its exact waiting-strip anchor
  * - Flashes warm gold-ivory -> lifts gently -> curls/shrinks/dissolves gracefully
- * - Emits 16 fine warm golden-ivory parchment motes + soft fading archival ink seal halo
- * - Zero Z-fighting with slim right parchment strip (`y >= 0.056`), full GPU disposal, reducedMotion parity
+ * - Embers and scraps come from the shared particle system
+ * - Zero Z-fighting with slim right parchment strip (`y >= 0.056`), reducedMotion parity
  */
 const VanishingStagedCard3D: React.FC<{
   item: StagedPolicyVanishItem;
@@ -779,15 +709,12 @@ const VanishingStagedCard3D: React.FC<{
   onComplete: (id: string) => void;
 }> = ({ item, practice, lang, reducedMotion, onComplete }) => {
   const cardMeshRef = useRef<THREE.Mesh>(null);
-  const haloMeshRef = useRef<THREE.Mesh>(null);
-  const motesRef = useRef<THREE.InstancedMesh>(null);
   const elapsedMsRef = useRef(0);
+  const embersRef = useRef(false);
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
-  const shared = useMemo(() => getSharedVanishResources(), []);
-  const dummy = useMemo(() => new THREE.Object3D(), []);
 
   const cardTex = useMemo(
     () =>
@@ -808,69 +735,7 @@ const VanishingStagedCard3D: React.FC<{
     [cardTex, item.isIntl, isUndo, reducedMotion],
   );
 
-  const haloMat = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        map: shared.inkSealTex,
-        color: item.isIntl ? '#7CC2F0' : isUndo ? '#E8CFA0' : '#F2CE7C',
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      }),
-    [shared.inkSealTex, item.isIntl, isUndo],
-  );
-
-  const moteMat = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        color: item.isIntl ? '#BFE2FA' : isUndo ? '#F5E2BC' : '#FFEBB8',
-        transparent: true,
-        opacity: 0.92,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    [item.isIntl, isUndo],
-  );
-
-  const moteSeeds = useMemo(
-    () =>
-      Array.from({ length: VANISH_MOTE_COUNT }, (_, i) => {
-        const fx = ((i * 37) % 100) / 100 - 0.5;
-        const fz = ((i * 61 + 17) % 100) / 100 - 0.5;
-        return {
-          x: fx * 0.72 * item.scale,
-          z: fz * 1.12 * item.scale,
-          driftX: fx * (isUndo ? -0.22 : 0.24),
-          driftZ: fz * 0.2 + (isUndo ? 0.24 : 0),
-          lift: (isUndo ? 0.32 : isShatter ? 0.78 : 0.62) + (i % 4) * 0.14,
-          swayFreq: 3.8 + (i % 4) * 1.15,
-          phase: i * 1.31,
-          size: 0.62 + (i % 4) * 0.2,
-          delay: (i % 5) * 0.055,
-        };
-      }),
-    [item.scale, isUndo, isShatter],
-  );
-
-  useLayoutEffect(() => {
-    if (!motesRef.current) return;
-    dummy.scale.setScalar(0);
-    dummy.updateMatrix();
-    for (let i = 0; i < VANISH_MOTE_COUNT; i++) {
-      motesRef.current.setMatrixAt(i, dummy.matrix);
-    }
-    motesRef.current.instanceMatrix.needsUpdate = true;
-  }, [dummy]);
-
-  useEffect(() => {
-    return () => {
-      cardMat.dispose();
-      haloMat.dispose();
-      moteMat.dispose();
-    };
-  }, [cardMat, haloMat, moteMat]);
+  useEffect(() => () => cardMat.dispose(), [cardMat]);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -903,9 +768,19 @@ const VanishingStagedCard3D: React.FC<{
         cardMeshRef.current.rotation.set(-Math.PI / 2, 0, item.tiltZ);
         cardMeshRef.current.scale.setScalar(item.scale * (1 + preFlash * 0.02));
       }
-      if (haloMeshRef.current) haloMeshRef.current.visible = false;
-      if (motesRef.current) motesRef.current.visible = false;
       return;
+    }
+
+    if (!embersRef.current) {
+      embersRef.current = true;
+      if (!reducedMotion) {
+        getParticleSystem().stagedEmbers(
+          item.pos,
+          item.scale,
+          item.isIntl ? 'prussian' : isUndo ? 'undo' : 'gold',
+          durMs,
+        );
+      }
     }
 
     const easeOut = 1 - Math.pow(1 - u, 2.5);
@@ -961,73 +836,6 @@ const VanishingStagedCard3D: React.FC<{
       }
     }
 
-    // Soft fading archival ink-seal halo anchored strictly clear of the parchment strip (y >= 0.056)
-    if (haloMeshRef.current) {
-      if (u >= 0.98) {
-        haloMeshRef.current.visible = false;
-      } else {
-        const haloEnv =
-          u < 0.18
-            ? u / 0.18
-            : Math.pow(Math.max(0, 1 - (u - 0.18) / 0.82), 1.6);
-        haloMeshRef.current.visible = haloEnv > 0.008;
-        haloMeshRef.current.position.set(
-          item.pos[0],
-          Math.max(0.056, item.pos[1] - 0.008),
-          item.pos[2],
-        );
-        haloMeshRef.current.rotation.set(-Math.PI / 2, 0, reducedMotion ? 0 : u * 0.42);
-        const haloSc = reducedMotion
-          ? item.scale * (0.95 + Math.sin(u * Math.PI) * 0.12)
-          : item.scale * (0.76 + easeOut * (isUndo ? 0.42 : 0.58));
-        haloMeshRef.current.scale.setScalar(haloSc);
-        haloMat.opacity = haloEnv * (reducedMotion ? 0.46 : isUndo ? 0.64 : 0.74);
-      }
-    }
-
-    // 16 fine warm golden-ivory parchment motes rising smoothly as card dissolves
-    if (motesRef.current) {
-      if (u >= 1) {
-        motesRef.current.visible = false;
-      } else {
-        const moteLimit = reducedMotion ? 5 : VANISH_MOTE_COUNT;
-        motesRef.current.visible = true;
-        for (let i = 0; i < VANISH_MOTE_COUNT; i++) {
-          if (i >= moteLimit) {
-            dummy.scale.setScalar(0);
-            dummy.updateMatrix();
-            motesRef.current.setMatrixAt(i, dummy.matrix);
-            continue;
-          }
-          const seed = moteSeeds[i];
-          const lu = THREE.MathUtils.clamp((u - seed.delay) / (1 - seed.delay), 0, 1);
-          if (lu <= 0 || lu >= 1) {
-            dummy.scale.setScalar(0);
-            dummy.updateMatrix();
-            motesRef.current.setMatrixAt(i, dummy.matrix);
-            continue;
-          }
-          const lEase = 1 - Math.pow(1 - lu, 2.2);
-          const sway = reducedMotion
-            ? 0
-            : Math.sin(clock.elapsedTime * seed.swayFreq + seed.phase) * 0.042 * (1 - lu);
-          const twinkle = 0.7 + 0.3 * Math.sin(clock.elapsedTime * 13 + seed.phase);
-          const sc = Math.sin(lu * Math.PI) * seed.size * twinkle;
-
-          dummy.position.set(
-            item.pos[0] + seed.x + seed.driftX * lEase + sway,
-            Math.max(0.068, item.pos[1] + 0.04 + (reducedMotion ? 0.15 * lEase : seed.lift * lEase)),
-            item.pos[2] + seed.z + seed.driftZ * lEase + sway * 0.6,
-          );
-          dummy.rotation.set(lu * 3.6 + seed.phase, lu * 4.4, seed.phase);
-          dummy.scale.setScalar(Math.max(0.001, sc));
-          dummy.updateMatrix();
-          motesRef.current.setMatrixAt(i, dummy.matrix);
-        }
-        motesRef.current.instanceMatrix.needsUpdate = true;
-      }
-    }
-
     if (u >= 1 && !completedRef.current) {
       completedRef.current = true;
       onCompleteRef.current(item.id);
@@ -1035,34 +843,16 @@ const VanishingStagedCard3D: React.FC<{
   });
 
   return (
-    <group>
-      <mesh
-        ref={cardMeshRef}
-        geometry={shared.cardGeo}
-        material={cardMat}
-        position={item.pos}
-        rotation={[-Math.PI / 2, 0, item.tiltZ]}
-        scale={item.scale}
-        raycast={NOOP_RAYCAST}
-        renderOrder={7}
-      />
-      <mesh
-        ref={haloMeshRef}
-        geometry={shared.haloGeo}
-        material={haloMat}
-        visible={false}
-        raycast={NOOP_RAYCAST}
-        renderOrder={6}
-      />
-      <instancedMesh
-        ref={motesRef}
-        args={[shared.moteGeo, moteMat, VANISH_MOTE_COUNT]}
-        visible={false}
-        frustumCulled={false}
-        raycast={NOOP_RAYCAST}
-        renderOrder={8}
-      />
-    </group>
+    <mesh
+      ref={cardMeshRef}
+      geometry={getSharedVanishCardGeo()}
+      material={cardMat}
+      position={item.pos}
+      rotation={[-Math.PI / 2, 0, item.tiltZ]}
+      scale={item.scale}
+      raycast={NOOP_RAYCAST}
+      renderOrder={7}
+    />
   );
 };
 

@@ -14,6 +14,7 @@ export type CameraPresetId =
   | 'overview_ap_open'
   | 'tabletop'
   | 'tabletop_ap_open'
+  | 'targeting'
   | 'action_demo'
   | 'policy_refund'
   | 'statue_ct'
@@ -100,6 +101,7 @@ export const STATUE_LAYOUT: Record<
     basePos: [number, number, number];
     riserHeight: number;
     anchorPos: [number, number, number];
+    /** Changes are written in the free space to the right of the gauge, inside every close-up of it */
     floatPos: [number, number, number];
     rotY: number;
     colorHex: string;
@@ -111,7 +113,7 @@ export const STATUE_LAYOUT: Record<
     basePos: [-4.82, 0.62, -1.92],
     riserHeight: 0.62,
     anchorPos: [-4.82, 1.42, -1.92],
-    floatPos: [-4.82, 2.26, -1.92],
+    floatPos: [-4.05, 1.62, -1.75],
     rotY: 0.12,
     colorHex: '#C79850',
     glowHex: '#E8CC95',
@@ -121,7 +123,7 @@ export const STATUE_LAYOUT: Record<
     basePos: [-5.18, 0.32, 0.0],
     riserHeight: 0.32,
     anchorPos: [-5.18, 1.12, 0.0],
-    floatPos: [-5.18, 1.98, 0.0],
+    floatPos: [-4.4, 1.32, 0.1],
     rotY: 0.2,
     colorHex: '#4F84B2',
     glowHex: '#9AC3E4',
@@ -131,7 +133,7 @@ export const STATUE_LAYOUT: Record<
     basePos: [-5.2, 0.0, 1.94],
     riserHeight: 0.0,
     anchorPos: [-5.2, 0.82, 1.94],
-    floatPos: [-5.2, 1.72, 1.94],
+    floatPos: [-4.45, 1.08, 2.0],
     rotY: 0.28,
     colorHex: '#BA653E',
     glowHex: '#E2A482',
@@ -153,12 +155,39 @@ export const ANCHOR_POSITIONS = {
   playerHqConduitPort: [-1.38, 0.1, 2.81] as [number, number, number],
   /** Back-right desk corner unobstructed by left statues, Ongoing cards, Preview Card & Right Hand (#84) */
   bankerLamp: [5.75, 0.0, -2.9] as [number, number, number],
-  stampRest: [4.45, 0.02, 2.78] as [number, number, number],
+  stampRest: [4.6, 0.02, -1.06] as [number, number, number],
+  /** The lever that settles the turn, at the player's right hand (`console` in scripts/props_console.py) */
+  settleConsole: [3.72, 0.0, 2.92] as [number, number, number],
+  /** This turn's telegram lies whole on the near left corner of the mat, clear of its edge and of the hand */
+  telegram: [-2.92, 0.027, 2.07] as [number, number, number],
   centerPolicyCast: [-0.1, 0.42, 0.12] as [number, number, number],
   apBoardEdge: [5.5, 1.1, 0.2] as [number, number, number],
-  deckDiscardCorner: [3.35, 0.14, 2.7] as [number, number, number],
-  defaultHandOrigin: [0.0, 1.32, 5.75] as [number, number, number],
+  deckDiscardCorner: [5.1, 0.14, 2.1] as [number, number, number],
+  defaultHandOrigin: [-0.35, 0.98, 5.75] as [number, number, number],
 } as const;
+
+export const TELEGRAM_SIZE = [1, 0.75] as const;
+/** Against the mat's own lines, in radians */
+export const TELEGRAM_TURN = (-6.2 * Math.PI) / 180;
+
+/**
+ * Leaning over it. Its photograph (`wire` in scripts/build_held_things.py) was taken from this very place, so one passes into
+ * the other: 64 degrees down, the mat's lines turned by 4.8, and 100 of the photograph's units as high as the window. The sheet
+ * is 104 of them wide.
+ */
+export const TELEGRAM_LEAN = (() => {
+  const [x, , z] = ANCHOR_POSITIONS.telegram;
+  const mat = 0.015;
+  const reach = 200.539 / 104;
+  const down = (64 * Math.PI) / 180;
+  const turn = (-4.8 * Math.PI) / 180;
+  return {
+    position: [x + reach * Math.cos(down) * Math.sin(turn), mat + reach * Math.sin(down), z + reach * Math.cos(down) * Math.cos(turn)] as const,
+    lookAt: [x, mat, z] as const,
+    /** In a narrow window the photograph is smaller (--u in site.css) */
+    fov: (aspect: number) => (Math.atan((50 / 200.539) * Math.max(1, 1 / (0.602 * aspect))) * 360) / Math.PI,
+  };
+})();
 
 const STATUE_ALL_SPEC: CameraPresetSpec = {
   position: [0.48, 4.02, 6.2],
@@ -214,6 +243,15 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPresetSpec> = {
     fov: 43,
     parallaxX: 0.01,
     parallaxY: 0.008,
+  },
+  // Leaning in to point at something: both rows, the ledger and the whole face of the clock.
+  // The field of view is the one for 16:10; CameraRig widens it on narrower screens.
+  targeting: {
+    position: [0.35, 6.0, 4.1],
+    lookAt: [0.35, 0.0, -0.6],
+    fov: 44,
+    parallaxX: 0.03,
+    parallaxY: 0.02,
   },
   // Angled 3D combat & card-play choreography camera (decoupled from manual top-down `tabletop`)
   policy_refund: {
@@ -283,10 +321,11 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPresetSpec> = {
     parallaxY: 0,
   },
   // Tight hero close-up directly framing the swapped V4.2 Enemy HQ instrument ONLY
-  // (Left mechanical split-flap pressure clock + Right half-enclosed Nixie wave bay)
+  // (Left mechanical split-flap pressure clock + Right half-enclosed Nixie wave bay),
+  // with room above the roof for the gold pending-P hologram to stay clear of the top HUD rows
   enemy_hq_closeup: {
-    position: [-0.1, 1.46, 1.24],
-    lookAt: [-0.1, 0.56, -2.18],
+    position: [-0.1, 1.66, 1.6],
+    lookAt: [-0.1, 0.78, -2.18],
     fov: 30,
     parallaxX: 0,
     parallaxY: 0,
@@ -620,4 +659,172 @@ export function resolveEntityWorldPos(
       return [p[0], 0.16, p[2]];
     }
   }
+}
+
+// =============================================================================
+// HAND FAN LAYOUT (shared by the live hand, in-place curse incineration and curse entry close-up)
+// =============================================================================
+
+export const HAND_REST_SCALE = 0.66;
+/** The fan sits low and left of the middle: the lever, the telegram and the gauges stay in view beside it */
+export const HAND_CENTER_X = -0.35;
+/** A card held up to be read */
+export const HAND_READ_SCALE = 1.02;
+
+export interface HandSlotPose {
+  position: [number, number, number];
+  rotation: [number, number, number];
+}
+
+/** `slotCount` includes the permanent undo card when it is on screen. */
+export function getHandSlotSpacing(slotCount: number): number {
+  return slotCount >= 7 ? 0.53 : slotCount === 6 ? 0.6 : slotCount === 5 ? 0.68 : 0.76;
+}
+
+export function getHandSlotPose(index: number, slotCount: number): HandSlotPose {
+  const offset = index - (slotCount - 1) / 2;
+  return {
+    position: [
+      HAND_CENTER_X + offset * getHandSlotSpacing(slotCount),
+      0.98 - offset * offset * 0.034,
+      5.75 + Math.abs(offset) * 0.05,
+    ],
+    rotation: [-0.29, -offset * 0.028, -offset * 0.056],
+  };
+}
+
+/** Up in front of the player's eyes, square to them and large enough to read */
+export function getHandReadPose(index: number, slotCount: number): HandSlotPose {
+  const rest = getHandSlotPose(index, slotCount).position;
+  return { position: [rest[0], 2.27, 6.62], rotation: [-0.22, 0, 0] };
+}
+
+// =============================================================================
+// SETTLEMENT CAMERA (affected-zone framing)
+// =============================================================================
+
+/** Areas of the desk a settlement beat can touch. */
+export type SettlementZone = 'enemy_cards' | 'enemy_hq' | 'player_board' | 'statues' | 'dealer';
+
+type ZoneBox = readonly [min: readonly [number, number, number], max: readonly [number, number, number]];
+
+/** World-space bounds of everything that has to stay readable in each zone. */
+export const SETTLEMENT_ZONE_BOUNDS: Record<SettlementZone, readonly ZoneBox[]> = {
+  enemy_cards: [[[-3.05, 0, ENEMY_ROW_Z - 0.78], [2.85, 0.45, ENEMY_ROW_Z + 0.78]]],
+  // Tall enough for the gold hologram that floats above the clock.
+  enemy_hq: [[[-1.3, 0, -2.6], [1.1, 1.72, -1.85]]],
+  player_board: [
+    [[-3.05, 0, PLAYER_ROW_Z - 0.78], [2.85, 0.45, PLAYER_ROW_Z + 0.78]],
+    [[3.05, 0, -1.9], [4.08, 0.3, 1.94]],
+  ],
+  statues: [[[-5.95, 0, -2.6], [-4.25, 2.3, 2.6]]],
+  dealer: [[[-4.1, 0, -3.8], [-2.9, 1.5, -2.6]]],
+};
+
+function settlementZoneAt(pos: readonly [number, number, number]): SettlementZone | null {
+  const [x, , z] = pos;
+  if (z > 3) return null; // the hand and draw pile sit off the settlement frame
+  if (x < -4) return 'statues';
+  if (z < -1.75 && x < 2.9) return 'enemy_hq';
+  return x < 2.9 && z < 0.1 ? 'enemy_cards' : 'player_board';
+}
+
+/** Zones touched by a set of world positions, plus any the caller already knows about. */
+export function getSettlementZonesAt(
+  positions: ReadonlyArray<readonly [number, number, number]>,
+  extra: readonly SettlementZone[] = [],
+): SettlementZone[] {
+  const zones = new Set<SettlementZone>(extra);
+  for (const pos of positions) {
+    const zone = settlementZoneAt(pos);
+    if (zone) zones.add(zone);
+  }
+  return ZONE_ORDER.filter((z) => zones.has(z));
+}
+
+const ZONE_ORDER: readonly SettlementZone[] = ['enemy_cards', 'enemy_hq', 'player_board', 'statues', 'dealer'];
+
+/**
+ * Zones that must be on screen for a beat. Anything linking the enemy side with the three statues
+ * widens to the full panorama (enemy cards + enemy HQ + statues); a one-sided beat keeps only what it touches.
+ */
+export function resolveFramedZones(zones: readonly SettlementZone[]): SettlementZone[] {
+  const touchesEnemy = zones.includes('enemy_cards') || zones.includes('enemy_hq');
+  const wanted = new Set<SettlementZone>(zones);
+  if (touchesEnemy && zones.includes('statues')) {
+    wanted.add('enemy_cards');
+    wanted.add('enemy_hq');
+  }
+  return ZONE_ORDER.filter((z) => wanted.has(z));
+}
+
+export interface SettlementCameraPose {
+  position: [number, number, number];
+  lookAt: [number, number, number];
+  fov: number;
+}
+
+const settlementPoseCache = new Map<string, SettlementCameraPose>();
+
+/**
+ * Tightest pose that keeps every corner of the affected zones inside the frame.
+ * The camera only ever pitches (no yaw, no roll), so the horizon stays level.
+ */
+export function getSettlementCameraPose(
+  zones: readonly SettlementZone[],
+  aspect: number,
+): SettlementCameraPose {
+  const framed = resolveFramedZones(zones.length > 0 ? zones : ['enemy_cards', 'player_board']);
+  const roundedAspect = Math.round(Math.min(3, Math.max(0.45, aspect)) * 50) / 50;
+  const key = `${framed.join('+')}@${roundedAspect}`;
+  const hit = settlementPoseCache.get(key);
+  if (hit) return hit;
+
+  const fov = framed.length >= 3 ? 38 : framed.length === 2 ? 35 : 31;
+  const pitch = (framed.length === 1 && framed[0] === 'statues' ? 24 : 43) * (Math.PI / 180);
+  const sin = Math.sin(pitch);
+  const cos = Math.cos(pitch);
+  const tanV = Math.tan((fov * Math.PI) / 360);
+  // Usable part of the frame on each side; the HUD bar covers the top edge.
+  const top = tanV * 0.84;
+  const bottom = tanV * 0.9;
+  const side = tanV * roundedAspect * 0.93;
+
+  // Camera basis for a pure pitch: right = +X, up = (0, cos, -sin), forward = (0, -sin, -cos).
+  let maxRight = -Infinity;
+  let maxLeft = -Infinity;
+  let maxUp = -Infinity;
+  let maxDown = -Infinity;
+  for (const zone of framed) {
+    for (const box of SETTLEMENT_ZONE_BOUNDS[zone]) {
+      for (let c = 0; c < 8; c++) {
+        const x = box[c & 1][0];
+        const y = box[(c >> 1) & 1][1];
+        const z = box[(c >> 2) & 1][2];
+        const up = y * cos - z * sin;
+        const fwd = -y * sin - z * cos;
+        maxRight = Math.max(maxRight, x - side * fwd);
+        maxLeft = Math.max(maxLeft, -x - side * fwd);
+        maxUp = Math.max(maxUp, up - top * fwd);
+        maxDown = Math.max(maxDown, -up - bottom * fwd);
+      }
+    }
+  }
+  const camFwd = Math.min(-(maxRight + maxLeft) / (2 * side), -(maxUp + maxDown) / (top + bottom));
+  const camX = (maxRight + side * camFwd - (maxLeft + side * camFwd)) / 2;
+  const camUp = (maxUp + top * camFwd - (maxDown + bottom * camFwd)) / 2;
+
+  const position: [number, number, number] = [
+    camX,
+    camUp * cos - camFwd * sin,
+    -camUp * sin - camFwd * cos,
+  ];
+  const reach = 8;
+  const pose: SettlementCameraPose = {
+    position,
+    lookAt: [camX, position[1] - sin * reach, position[2] - cos * reach],
+    fov,
+  };
+  settlementPoseCache.set(key, pose);
+  return pose;
 }

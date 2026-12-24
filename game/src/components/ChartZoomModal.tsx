@@ -1,12 +1,8 @@
-import React from 'react';
-import { X, BookOpen } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { APPreviewProjection, GameState, LanguageMode } from '../engine/types';
-import {
-  MoneyMarketChartSVG,
-  InflationComparisonSVG,
-  TAccountPanel,
-  FisherAndLFPanel,
-} from './APClipboard';
+import { turnsInStage } from '../engine/reducer';
+import { MoneyMarketChartSVG, InflationComparisonSVG, TAccountPanel, LoanableFundsPanel, FisherPanel } from './APClipboard';
+import { Held, place, Print } from './Held';
 
 export interface ChartZoomModalProps {
   open: boolean;
@@ -14,74 +10,62 @@ export interface ChartZoomModalProps {
   state: GameState;
   lang: LanguageMode;
   apPreview?: APPreviewProjection | null;
-  historicalRef?: [number, number, number, number];
+  historicalRef?: number[];
 }
 
-/**
- * V3.3 Dignified Fullscreen 4-Chart Analytical Modal (solid matte obsidian, zero glassmorphism).
- * Every chart panel displays its live Real-World Social Impact analysis underneath.
- */
-export const ChartZoomModal: React.FC<ChartZoomModalProps> = ({
-  open,
-  onClose,
-  state,
-  lang,
-  apPreview = null,
-  historicalRef,
-}) => {
-  if (!open) return null;
-  const isEn = lang === 'en';
+/** Everything on the sheet was drawn for a sheet as wide as this; on another screen it is enlarged with the clipboard. English runs longer. */
+const SHEET_PX = { zh: 940, en: 1010 };
+/** Below this the letters would get too small: then the sheet is longer than the clipboard and scrolls */
+const SMALLEST = 0.86;
 
+/** All the charts at once, on the clipboard that the economists send over */
+export const ChartZoomModal: React.FC<ChartZoomModalProps> = ({ open, lang, onClose, ...charts }) => (
+  <Held open={open} label={lang === 'en' ? 'Economic charts' : '经济图表'} picture="clipboard" testId="chart-zoom-modal" onClose={onClose} paper>
+    {open && <Clipboard {...charts} lang={lang} onClose={onClose} />}
+  </Held>
+);
+
+const Clipboard: React.FC<Omit<ChartZoomModalProps, 'open'>> = ({ onClose, state, lang, apPreview = null, historicalRef }) => {
+  const en = lang === 'en';
+  const sheet = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  useEffect(() => {
+    if (!sheet.current) return;
+    const watch = new ResizeObserver(([entry]) => setZoom(Math.max(SMALLEST, entry.contentRect.width / SHEET_PX[en ? 'en' : 'zh'])));
+    watch.observe(sheet.current);
+    return () => watch.disconnect();
+  }, [en]);
+  const shared = { state, lang, apPreview, large: true };
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#081012]/90 p-3 sm:p-5"
-      onClick={onClose}
-      data-testid="chart-zoom-modal"
-    >
-      <div
-        className="w-full max-w-[1220px] max-h-[94vh] rounded-lg bg-[#0F1C1E] p-3.5 border-2 border-[#A88B5D] shadow-[0_28px_68px_rgba(0,0,0,0.92)] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-2 pb-2.5 text-[#EFE9DC] shrink-0">
-          <div className="flex items-center gap-2.5">
-            <BookOpen className="w-5 h-5 text-[#C9AE7E] shrink-0" />
-            <h2 className="font-songti font-bold text-lg sm:text-xl tracking-wide leading-tight">
-              {isEn
-                ? `Macroeconomic Models Overview — Stage ${state.stage} · Turn ${state.subturn}/3 (${state.turnYearLabel})`
-                : `宏观经济模型总览 — 第 ${state.stage} 阶段 · 第 ${state.subturn}/3 回合（${state.turnYearLabel}）`}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            data-testid="chart-zoom-close"
-            className="ekon-btn-subtle p-2 rounded bg-[#0F1116] border-[1.5px] border-[#43555C] text-[#EFE9DC] hover:bg-[#9E1410] hover:border-[#9E1410] cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="graph-paper rounded-sm border-2 border-[#9B8D75] p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3.5 overflow-y-auto archival-scroll text-[#1A1612]">
-          <div className="bg-[#F8F3E8] border-[1.5px] border-[#B8AA92] rounded-sm p-3.5">
-            <MoneyMarketChartSVG state={state} lang={lang} apPreview={apPreview} large />
-          </div>
-          <div className="bg-[#F8F3E8] border-[1.5px] border-[#B8AA92] rounded-sm p-3.5">
-            <InflationComparisonSVG
-              state={state}
-              lang={lang}
-              historicalRef={historicalRef}
-              apPreview={apPreview}
-              large
-            />
-          </div>
-          <div className="bg-[#F8F3E8] border-[1.5px] border-[#B8AA92] rounded-sm p-3.5">
-            <TAccountPanel state={state} lang={lang} apPreview={apPreview} large />
-          </div>
-          <div className="bg-[#F8F3E8] border-[1.5px] border-[#B8AA92] rounded-sm p-3.5">
-            <FisherAndLFPanel state={state} lang={lang} apPreview={apPreview} large />
-          </div>
+    <Print on="sheet" className="charts">
+      <header className="held-place charts-head" style={place(-63, -35.4, 126, 6)}>
+        <h2>{en ? 'Economic charts' : '经济图表'}</h2>
+        <p>
+          {en ? `Stage ${state.stage} · Turn ${state.subturn} of ${turnsInStage(state)} · ${state.turnYearLabel}` : `第 ${state.stage} 阶段 · 第 ${state.subturn} 回合 · ${state.turnYearLabel}`}
+        </p>
+        <button type="button" className="paper-word" data-first onClick={onClose} data-testid="chart-zoom-close" data-sound="off">
+          {en ? 'Put it down' : '放下'} <kbd>Esc</kbd>
+        </button>
+      </header>
+      <div ref={sheet} className="held-place held-scroll charts-sheet archival-scroll" style={place(-63, -27.6, 126, 67)}>
+        <div style={{ zoom }}>
+          <section>
+            <MoneyMarketChartSVG {...shared} />
+          </section>
+          <section>
+            <InflationComparisonSVG {...shared} historicalRef={historicalRef} />
+          </section>
+          <section>
+            <LoanableFundsPanel {...shared} />
+          </section>
+          <section className="charts-bank">
+            <TAccountPanel {...shared} />
+          </section>
+          <section>
+            <FisherPanel {...shared} noteElsewhere />
+          </section>
         </div>
       </div>
-    </div>
+    </Print>
   );
 };

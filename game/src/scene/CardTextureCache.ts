@@ -1247,7 +1247,7 @@ export function getOrCreateCardTexture(req: CardTextureRequest): THREE.CanvasTex
 }
 
 /**
- * Renders the Subturn 3 Crimson Wax-Sealed "FINAL RECKONING" card texture
+ * Renders the last turn's Crimson Wax-Sealed "FINAL RECKONING" card texture
  * displayed on the Shadow Enemy's right when `upcomingDropCard === null`.
  * Uses zero-context self-explanatory wording (`危机压力`, `安全化解阈值`, `失控崩溃红线`).
  */
@@ -1301,11 +1301,11 @@ export function getOrCreateFinalReckoningTexture(
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#F2E9D8';
     ctx.font = `bold 52px ${FONT_SONGTI}`;
-    ctx.fillText(isEn ? 'TURN 3 RESOLUTION' : '第 3 回合结算', W * 0.5, 116);
+    ctx.fillText(isEn ? 'LAST TURN' : '最后一回合', W * 0.5, 116);
 
     ctx.fillStyle = '#C99B8A';
     ctx.font = `600 22px ${FONT_TIMES}`;
-    ctx.fillText(isEn ? 'SUBTURN 3 RECKONING' : 'FINAL RECKONING · 第3回合结算', W * 0.5, 170);
+    ctx.fillText(isEn ? 'FINAL RECKONING' : 'FINAL RECKONING · 终局结算', W * 0.5, 170);
 
     const statusColor =
       crisisThreshold.status === 'contained'
@@ -1408,7 +1408,7 @@ export function getOrCreateUndoCardTexture(
   lang: LanguageMode,
 ): THREE.CanvasTexture {
   const safeCount = Math.max(0, Math.floor(undoableCount));
-  const key = ['undo_card_v2', lang, safeCount].join('|');
+  const key = ['undo_card_v3', lang, safeCount].join('|');
   const existing = touchCachedTexture(key);
   if (existing) return existing;
 
@@ -1426,18 +1426,12 @@ export function getOrCreateUndoCardTexture(
     ctx.save();
     ctx.scale(TEX_CARD_W / V3_CARD_W, TEX_CARD_H / V3_CARD_H);
 
-    // Layer 1: Deep archival ink-emerald / bronze background (neutral matte slate when unavailable)
+    // Layer 1: Deep archival ink-emerald / bronze background (same plate when unavailable, toned down at the end)
     const artH = Math.round(H * 0.69);
     const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.34, 34, W * 0.5, H * 0.36, H * 0.54);
-    if (enabled) {
-      bgGrad.addColorStop(0, '#1F4A40');
-      bgGrad.addColorStop(0.5, '#122E28');
-      bgGrad.addColorStop(1, '#081412');
-    } else {
-      bgGrad.addColorStop(0, '#2A2D31');
-      bgGrad.addColorStop(0.55, '#1C1F22');
-      bgGrad.addColorStop(1, '#101214');
-    }
+    bgGrad.addColorStop(0, '#1F4A40');
+    bgGrad.addColorStop(0.5, '#122E28');
+    bgGrad.addColorStop(1, '#081412');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
@@ -1445,7 +1439,7 @@ export function getOrCreateUndoCardTexture(
     const emblemX = W * 0.5;
     const emblemY = 362;
     ctx.save();
-    ctx.strokeStyle = enabled ? 'rgba(198, 168, 108, 0.22)' : 'rgba(148, 154, 160, 0.14)';
+    ctx.strokeStyle = 'rgba(198, 168, 108, 0.22)';
     ctx.lineWidth = 1.6;
     for (const rad of [175, 148, 118, 86]) {
       ctx.beginPath();
@@ -1465,7 +1459,7 @@ export function getOrCreateUndoCardTexture(
 
     // Center counter-clockwise archival Undo arrow emblem
     const arrowR = 98;
-    ctx.strokeStyle = enabled ? '#DFC17E' : '#828890';
+    ctx.strokeStyle = '#DFC17E';
     ctx.lineWidth = 16;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1476,7 +1470,7 @@ export function getOrCreateUndoCardTexture(
     const tipAngle = -Math.PI * 0.72;
     const tipX = emblemX + Math.cos(tipAngle) * arrowR;
     const tipY = emblemY + Math.sin(tipAngle) * arrowR;
-    ctx.fillStyle = enabled ? '#DFC17E' : '#828890';
+    ctx.fillStyle = '#DFC17E';
     ctx.beginPath();
     ctx.moveTo(tipX - 30, tipY + 12);
     ctx.lineTo(tipX + 20, tipY - 26);
@@ -1485,7 +1479,7 @@ export function getOrCreateUndoCardTexture(
     ctx.fill();
 
     // Inner antique-bronze decorative seal center
-    ctx.strokeStyle = enabled ? 'rgba(218, 188, 128, 0.55)' : 'rgba(138, 144, 150, 0.28)';
+    ctx.strokeStyle = 'rgba(218, 188, 128, 0.55)';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.arc(emblemX, emblemY, 44, 0, Math.PI * 2);
@@ -1504,25 +1498,16 @@ export function getOrCreateUndoCardTexture(
     const parchmentLayer = getParchmentLayer(false);
     ctx.drawImage(parchmentLayer, 0, 0);
 
-    // Tone down the lower parchment into cool matte ash-gray before rendering disabled copy
-    if (!enabled) {
-      const ashWash = ctx.createLinearGradient(0, H * 0.54, 0, H * 0.68);
-      ashWash.addColorStop(0, 'rgba(38, 42, 48, 0)');
-      ashWash.addColorStop(1, 'rgba(38, 42, 48, 0.30)');
-      ctx.fillStyle = ashWash;
-      ctx.fillRect(0, H * 0.54, W, H * 0.46);
-    }
-
     // Subtle outer border frame
-    ctx.strokeStyle = enabled ? '#C5A464' : '#63686E';
+    ctx.strokeStyle = '#C5A464';
     ctx.lineWidth = 4;
     ctx.strokeRect(14, 14, W - 28, H - 28);
-    ctx.strokeStyle = enabled ? 'rgba(214, 186, 126, 0.45)' : 'rgba(128, 134, 140, 0.24)';
+    ctx.strokeStyle = 'rgba(214, 186, 126, 0.45)';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(24, 24, W - 48, H - 48);
 
     // Layer 3: Top-Left Art-Deco Type Badge
-    drawArtDecoTypeBadge(ctx, isEn ? 'UNDO' : '撤回', 'policy', false, isEn, !enabled);
+    drawArtDecoTypeBadge(ctx, isEn ? 'UNDO' : '撤回', 'policy', false, isEn);
 
     // Layer 4: Monumental Header Title ("撤回" / "UNDO")
     const headerCenterX = 372;
@@ -1532,17 +1517,17 @@ export function getOrCreateUndoCardTexture(
     ctx.shadowColor = 'rgba(4, 6, 5, 0.92)';
     ctx.shadowBlur = 12;
     ctx.shadowOffsetY = 3;
-    ctx.fillStyle = enabled ? '#F6EED9' : '#B8BDC2';
+    ctx.fillStyle = '#F6EED9';
     if (isEn) {
       ctx.font = `bold 58px ${FONT_TIMES}`;
       ctx.fillText('UNDO', headerCenterX, 74);
-      ctx.fillStyle = enabled ? '#CFB98A' : '#858B92';
+      ctx.fillStyle = '#CFB98A';
       ctx.font = `600 21px ${FONT_TIMES}`;
       ctx.fillText('RETRACT POLICY', headerCenterX, 126);
     } else {
       ctx.font = `bold 64px ${FONT_SONGTI}`;
       ctx.fillText('撤 回', headerCenterX, 74);
-      ctx.fillStyle = enabled ? '#CFB98A' : '#858B92';
+      ctx.fillStyle = '#CFB98A';
       ctx.font = `600 22px ${FONT_TIMES}`;
       ctx.fillText('UNDO POLICY', headerCenterX, 126);
     }
@@ -1558,11 +1543,10 @@ export function getOrCreateUndoCardTexture(
       String(safeCount),
       isEn ? 'ABLE' : '可撤',
       {
-        fillTop: enabled ? '#214F3D' : '#2C3035',
-        fillBot: enabled ? '#0E291F' : '#181B1E',
-        valueColor: enabled ? '#F7E7B8' : '#9AA0A6',
-        subColor: enabled ? '#C9DFC8' : '#767C82',
-        muted: !enabled,
+        fillTop: '#214F3D',
+        fillBot: '#0E291F',
+        valueColor: '#F7E7B8',
+        subColor: '#C9DFC8',
       },
     );
 
@@ -1570,12 +1554,12 @@ export function getOrCreateUndoCardTexture(
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.fillStyle = enabled ? '#1A1510' : '#22252A';
+    ctx.fillStyle = '#1A1510';
     ctx.font = `bold ${isEn ? 32 : 36}px ${FONT_SONGTI}`;
     ctx.fillText(isEn ? 'Retract Played Policy' : '撤回已出政策', W * 0.5, 658);
 
     ctx.font = `bold ${isEn ? 23 : 26}px ${FONT_KAITI}`;
-    ctx.fillStyle = enabled ? '#2C2318' : '#32363C';
+    ctx.fillStyle = '#2C2318';
     const bodyLine = enabled
       ? isEn
         ? 'Click or drag up to pick a stamped policy'
@@ -1586,7 +1570,7 @@ export function getOrCreateUndoCardTexture(
     ctx.fillText(bodyLine, W * 0.5, 722, W - 84);
 
     // Subtle divider + archival footer
-    ctx.strokeStyle = enabled ? 'rgba(130, 102, 58, 0.65)' : 'rgba(84, 88, 94, 0.45)';
+    ctx.strokeStyle = 'rgba(130, 102, 58, 0.65)';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(104, 804);
@@ -1594,7 +1578,7 @@ export function getOrCreateUndoCardTexture(
     ctx.stroke();
 
     ctx.font = `600 ${isEn ? 20 : 22}px ${FONT_KAITI}`;
-    ctx.fillStyle = enabled ? '#4B3E2E' : '#40454C';
+    ctx.fillStyle = '#4B3E2E';
     ctx.fillText(
       isEn
         ? `${safeCount} played ${safeCount === 1 ? 'policy' : 'policies'} available`
@@ -1607,14 +1591,16 @@ export function getOrCreateUndoCardTexture(
     );
     ctx.restore();
 
-    // Full grayscale desaturation & cool slate dim veil when undoableCount === 0
+    // Nothing to take back: 40% less saturation plus a thin slate veil. The rest of the dimming is done by
+    // Card3D's `disabled` material, so title, icon and copy keep their full contrast.
     if (!enabled) {
       ctx.save();
       ctx.globalCompositeOperation = 'saturation';
+      ctx.globalAlpha = 0.4;
       ctx.fillStyle = '#808080';
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
-      ctx.fillStyle = 'rgba(16, 19, 22, 0.26)';
+      ctx.fillStyle = 'rgba(58, 64, 70, 0.10)';
       ctx.fillRect(0, 0, W, H);
     }
 

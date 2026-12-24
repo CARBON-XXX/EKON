@@ -105,6 +105,13 @@ const STAGE2_BANNED_REASONS: Partial<Record<CatalogCardId, BilingualText>> = {
   },
 };
 
+const turnsOf = (country: CountryId, stage: StageNumber) => getStageConfig(stage, country).subturns.length;
+const stageTurns = (country: CountryId, stage: StageNumber): BilingualText => ({ zh: `共 ${turnsOf(country, stage)} 回合`, en: `${turnsOf(country, stage)} turns` });
+const allTurns = (country: CountryId): BilingualText => {
+  const sum = turnsOf(country, 1) + turnsOf(country, 2);
+  return { zh: `两阶段 · 共 ${sum} 回合`, en: `2 stages · ${sum} turns` };
+};
+
 export const ARGENTINA_SCENARIO: CountryScenarioDossier = {
   id: 'argentina',
   code: 'AR',
@@ -112,7 +119,7 @@ export const ARGENTINA_SCENARIO: CountryScenarioDossier = {
   name: { en: 'Argentine Republic', zh: '阿根廷共和国' },
   eraRange: '1946–2002',
   regionLabel: { en: 'SOUTH AMERICA · BCRA ARCHIVE', zh: '南美洲 · 阿根廷央行档案' },
-  duration: { en: '2 Stages · 6 Turns (1946–2002)', zh: '两阶段 · 共 6 回合（1946–2002）' },
+  duration: allTurns('argentina'),
   difficultyLabel: { en: 'ARCHIVE · 1946–2002', zh: '档案编号 · 1946–2002' },
   overviewSummary: {
     en: 'Follow 56 years of Argentine monetary policy—from 1946 central bank nationalization and 1989’s 3,079% inflation peak to the 1991 dollar peg, 2001 bank run, and sovereign default.',
@@ -162,7 +169,7 @@ export const ARGENTINA_SCENARIO: CountryScenarioDossier = {
       stage: 1,
       period: AR_S1.period,
       title: AR_S1.title,
-      duration: { en: '3 Turns (1946–1990)', zh: '3 回合（1946–1990）' },
+      duration: stageTurns('argentina', 1),
       startingStats: { ...AR_S1.initialStats },
       bossName: AR_S1.boss.name,
       bossStartP: AR_S1.boss.power,
@@ -193,7 +200,7 @@ export const ARGENTINA_SCENARIO: CountryScenarioDossier = {
       stage: 2,
       period: AR_S2.period,
       title: AR_S2.title,
-      duration: { en: '3 Turns (1991–2002)', zh: '3 回合（1991–2002）' },
+      duration: stageTurns('argentina', 2),
       startingStats: { ...AR_S2.initialStats },
       bossName: AR_S2.boss.name,
       bossStartP: AR_S2.boss.power,
@@ -231,7 +238,7 @@ function comparisonStage(
   const { name, power, targetP, maxControlP } = cfg.boss;
   return {
     stage, title: cfg.title, period: cfg.period,
-    duration: { zh: `3 回合（${cfg.period}）`, en: `3 turns (${cfg.period})` },
+    duration: stageTurns(country, stage),
     startingStats: cfg.initialStats, bossName: name, bossStartP: power,
     bossTargetP: targetP, bossMaxControlP: maxControlP,
     crisisSummary: {
@@ -250,7 +257,7 @@ function comparisonDossier(
   const eraRange = `${stages[0].period.split('–')[0]}–${stages[1].period.split('–')[1]}`;
   return {
     id, code, name, eraRange, regionLabel, status: 'playable', superEvent, stages,
-    duration: { zh: '两阶段 · 共 6 回合', en: '2 stages · 6 turns' },
+    duration: allTurns(id),
     difficultyLabel: superEvent.subtitle, overviewSummary: superEvent.quote,
     startingStats: stages[0].startingStats,
     signatureCardIds: [...new Set(stages.flatMap(s => s.signatureCardIds))],

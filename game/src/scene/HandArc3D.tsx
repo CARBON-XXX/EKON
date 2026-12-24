@@ -6,11 +6,25 @@ import type { CardInstance, CatalogCardId, LanguageMode, PlayValidation } from '
 import { audioDirector } from '../audio/AudioDirector';
 import { Card3D } from './Card3D';
 import { getOrCreateUndoCardTexture } from './CardTextureCache';
-import type { ManualCameraView } from './spatialAnchors';
+import { useHandDeal } from './handDeal';
+import {
+  getHandReadPose,
+  getHandSlotPose,
+  getHandSlotSpacing,
+  HAND_READ_SCALE,
+  HAND_REST_SCALE,
+  type ManualCameraView,
+} from './spatialAnchors';
 
 export interface HandArc3DProps {
   practice?: PracticeView;
   hand: CardInstance[];
+  /** Changes with every new hand, which then comes out of the dealing machine card by card */
+  handKey: string;
+  /** Keeps a new hand in the machine, e.g. while something covers the desk */
+  dealHold?: boolean;
+  /** Playback speed the player has chosen (1 or 2) */
+  speed?: number;
   lang: LanguageMode;
   cameraMode: ManualCameraView;
   clipboardOpen?: boolean;
@@ -35,12 +49,12 @@ export interface HandArc3DProps {
 
 const UNDO_CARD_UID = '__undo_policy_card__';
 
-// Instant card-to-card hover switching (0ms) + silky ~360–400ms pull-out / put-back motion
+// Instant card-to-card hover switching (0ms); 95% of a lift lands in ~170ms, of a put-back in ~205ms
 const HOVER_FRESH_ENTER_MS = 0;
 const HOVER_SWITCH_DELAY_MS = 0;
-const HOVER_OUT_HYSTERESIS_MS = 95;
-const HAND_SMOOTH_LAMBDA = 8.0;
-const HAND_PUTBACK_LAMBDA = 7.2;
+const HOVER_OUT_HYSTERESIS_MS = 40;
+const HAND_SMOOTH_LAMBDA = 17.5;
+const HAND_PUTBACK_LAMBDA = 14.5;
 const HAND_HIDE_LAMBDA = 12.0;
 const DRAG_FOLLOW_LAMBDA = 28;
 const DRAG_COMMIT_DY_PX = 56;
@@ -67,6 +81,9 @@ interface ActiveDragVisual {
 export const HandArc3D: React.FC<HandArc3DProps> = ({
   practice,
   hand,
+  handKey,
+  dealHold = false,
+  speed = 1,
   lang,
   cameraMode,
   isAnimating,
@@ -265,6 +282,15 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
 
   const count = hand.length;
   const totalCount = count + (showUndoCard ? 1 : 0);
+  const uids = useMemo(() => hand.map((card) => card.uid), [hand]);
+  const deal = useHandDeal({
+    uids,
+    slotCount: totalCount,
+    handKey,
+    open: !isAnimating && !isHandHidden && !dealHold,
+    speed,
+    reducedMotion,
+  });
   if (totalCount === 0) return null;
 
   const centerIdx = (totalCount - 1) / 2;
@@ -275,10 +301,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
         : -1
       : hand.findIndex((c) => c.uid === (dragVisual?.uid ?? hoveredUid ?? selectedUid));
 
-  const centerX = 0.0;
-  const spacing = totalCount >= 7 ? 0.68 : totalCount === 6 ? 0.75 : totalCount === 5 ? 0.84 : 0.94;
-  const baseScale = 0.72;
-  const liftedScale = 0.94;
+  const spacing = getHandSlotSpacing(totalCount);
 
   const computeDraggedWorldPos = (
     base: [number, number, number],
@@ -290,7 +313,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
     const downward = Math.min(0, dyPx);
     const liftY = THREE.MathUtils.clamp(upward * 0.0082 + downward * 0.002, -0.18, 1.55);
     const fwdZ = THREE.MathUtils.clamp(upward * 0.0115, 0, 2.35);
-    return [base[0] + worldDx, base[1] + 0.48 + liftY, base[2] - 0.32 - fwdZ];
+    return [base[0] + worldDx, base[1] + 0.74 + liftY, base[2] + 0.1 - fwdZ];
   };
 
   return (
@@ -298,8 +321,9 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
       {hand.map((card, idx) => {
         const offset = idx - centerIdx;
         const slotNorm = count > 1 ? (idx / (count - 1)) * 2 - 1 : 0;
+        const isWaiting = deal.isWaiting(card.uid);
         const isDraggingThis = !isAnimating && !isHandHidden && dragVisual?.uid === card.uid;
-        const isHovered = !isAnimating && !isHandHidden && hoveredUid === card.uid;
+        const isHovered = !isAnimating && !isHandHidden && !isWaiting && hoveredUid === card.uid;
         const isSelected = !isAnimating && !isHandHidden && selectedUid === card.uid;
         const active = isDraggingThis || isHovered || isSelected;
 
@@ -318,7 +342,8 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
           isPlayable && suggestedCardIds && suggestedCardIds.includes(card.cardId),
         );
 
-        const staticX = centerX + offset * spacing;
+        const rest = getHandSlotPose(idx, totalCount);
+        const [staticX, restY, restZ] = rest.position;
 
         let spreadX = 0;
         if (!isAnimating && !isHandHidden && activeIdx >= 0 && idx !== activeIdx) {
@@ -335,16 +360,13 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
         let hitPos: [number, number, number];
         let hitRot: [number, number, number];
 
-        if (isAnimating || isHandHidden) {
+        if (isAnimating || isHandHidden || isWaiting) {
           visualPos = [visualX, -1.65, 7.8];
           visualRot = [-0.45, 0, -offset * 0.05];
           cardScale = 0.7;
           hitPos = [staticX, -6.0, 7.8];
           hitRot = [-0.36, 0, 0];
         } else {
-          // Lower eye-level Inscryption Overview bottom fan (calibrated for C=[0, 3.58, 10.05])
-          const restY = 1.32 - offset * offset * 0.04;
-          const restZ = 5.75 + Math.abs(offset) * 0.05;
           if (isDraggingThis && dragVisual) {
             visualPos = computeDraggedWorldPos([staticX, restY, restZ], dragVisual.dx, dragVisual.dy);
             const forwardRatio = THREE.MathUtils.clamp(Math.max(0, dragVisual.dy) / 150, 0, 1);
@@ -357,15 +379,13 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
             visualRot = [-0.24 - forwardRatio * 0.66, bankY, bankZ];
             cardScale = dragVisual.ready ? 1.02 : 0.96;
           } else {
-            visualPos = active
-              ? [visualX, restY + 0.46, restZ - 0.24]
-              : [visualX, restY, restZ];
-            visualRot = active
-              ? [-0.26, 0, 0]
-              : [-0.29, -offset * 0.028, -offset * 0.056];
-            cardScale = active ? liftedScale : baseScale;
+            const read = getHandReadPose(idx, totalCount);
+            visualPos = active ? read.position : [visualX, restY, restZ];
+            visualRot = active ? read.rotation : rest.rotation;
+            cardScale = active ? HAND_READ_SCALE : HAND_REST_SCALE;
           }
-          hitPos = [staticX, restY + 0.22, restZ + 0.06];
+          // While it is up, its column reaches up to it: moving the pointer onto the raised card does not drop it
+          hitPos = [staticX, restY + (active ? 0.52 : 0.12), restZ + 0.06];
           hitRot = [-0.28, 0, 0];
         }
 
@@ -379,9 +399,9 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
               ? isPlayable
                 ? 'target_gold'
                 : 'target_red'
-              : isTutorialSuggested
+              : isTutorialSuggested && !isWaiting
                 ? 'tutorial'
-                : isPlayable
+                : isPlayable && !isWaiting
                   ? 'playable'
                   : 'none';
 
@@ -398,8 +418,6 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
           if (touch) onHoverCard(card.uid);
           if (isPlayable) audioDirector.playFlipClick();
 
-          const restY = 1.32 - offset * offset * 0.04;
-          const restZ = 5.75 + Math.abs(offset) * 0.05;
           const basePos: [number, number, number] = [staticX, restY, restZ];
           onPrepareCardOrigin?.(visualPos);
 
@@ -533,9 +551,9 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
           window.addEventListener('contextmenu', onWinCancel);
         };
 
-        const hitWidth = Math.max(0.76, spacing * 0.96);
-        const hitHeight = 1.74;
-        const hitboxDisabled = isAnimating || isHandHidden || practice?.guiding;
+        const hitWidth = spacing * 0.98;
+        const hitHeight = active ? 2.3 : 1.5;
+        const hitboxDisabled = isAnimating || isHandHidden || isWaiting || practice?.guiding;
         const cardSmoothLambda = isDraggingThis
           ? DRAG_FOLLOW_LAMBDA
           : isAnimating || isHandHidden
@@ -604,6 +622,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
               highlightMode={highlightMode}
               smoothLambda={cardSmoothLambda}
               disableRaycast
+              flight={isWaiting ? deal.flightOf(card.uid) : undefined}
             />
           </group>
         );
@@ -619,7 +638,9 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
         const activeUndo = isDraggingUndo || isHoveredUndo;
 
         const extraGap = count > 0 ? 0.1 : 0;
-        const staticX = centerX + offset * spacing + extraGap;
+        const rest = getHandSlotPose(idx, totalCount);
+        const staticX = rest.position[0] + extraGap;
+        const [, restY, restZ] = rest.position;
         let spreadX = 0;
         if (!isAnimating && !isHandHidden && activeIdx >= 0 && idx !== activeIdx) {
           const dist = idx - activeIdx;
@@ -634,15 +655,13 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
         let hitPos: [number, number, number];
         let hitRot: [number, number, number];
 
-        if (isAnimating || isHandHidden) {
+        if (isAnimating || isHandHidden || deal.dealing) {
           visualPos = [visualX, -1.65, 7.8];
           visualRot = [-0.45, 0, -offset * 0.05];
           cardScale = 0.7;
           hitPos = [staticX, -6.0, 7.8];
           hitRot = [-0.36, 0, 0];
         } else {
-          const restY = 1.32 - offset * offset * 0.04;
-          const restZ = 5.75 + Math.abs(offset) * 0.05;
           if (isDraggingUndo && dragVisual) {
             visualPos = computeDraggedWorldPos([staticX, restY, restZ], dragVisual.dx, dragVisual.dy);
             const forwardRatio = THREE.MathUtils.clamp(Math.max(0, dragVisual.dy) / 150, 0, 1);
@@ -655,15 +674,14 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
             visualRot = [-0.24 - forwardRatio * 0.66, bankY, bankZ];
             cardScale = dragVisual.ready ? 1.02 : 0.96;
           } else {
+            // It says one word: a short lift is enough
             visualPos = activeUndo
-              ? [visualX, restY + 0.46, restZ - 0.24]
+              ? [visualX, restY + 0.4, restZ + 0.1]
               : [visualX, restY, restZ];
-            visualRot = activeUndo
-              ? [-0.26, 0, 0]
-              : [-0.29, -offset * 0.028, -offset * 0.056];
-            cardScale = activeUndo ? liftedScale : baseScale;
+            visualRot = activeUndo ? [-0.26, 0, 0] : rest.rotation;
+            cardScale = activeUndo ? 0.74 : HAND_REST_SCALE;
           }
-          hitPos = [staticX, restY + 0.22, restZ + 0.06];
+          hitPos = [staticX, restY + 0.12, restZ + 0.06];
           hitRot = [-0.28, 0, 0];
         }
 
@@ -679,7 +697,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
                 : 'none';
 
         const triggerUndoReject = () => {
-          audioDirector.playFlipClick();
+          audioDirector.playForbiddenBuzz();
           setRejectMap((prev) => ({
             ...prev,
             [UNDO_CARD_UID]: (prev[UNDO_CARD_UID] ?? 0) + 1,
@@ -701,8 +719,6 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
           }
           if (undoEnabled) audioDirector.playFlipClick();
 
-          const restY = 1.32 - offset * offset * 0.04;
-          const restZ = 5.75 + Math.abs(offset) * 0.05;
           const basePos: [number, number, number] = [staticX, restY, restZ];
           const now = performance.now();
           dragRef.current = {
@@ -832,9 +848,9 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
           window.addEventListener('contextmenu', onWinCancel);
         };
 
-        const hitWidth = Math.max(0.76, spacing * 0.96);
-        const hitHeight = 1.74;
-        const hitboxDisabled = isAnimating || isHandHidden;
+        const hitWidth = spacing * 0.98 + 0.1;
+        const hitHeight = 1.5;
+        const hitboxDisabled = isAnimating || isHandHidden || deal.dealing;
 
         return (
           <group key={UNDO_CARD_UID}>

@@ -28,7 +28,8 @@ export type GameMode = EntryMode | 'free';
 
 export type StageNumber = 1 | 2;
 export type CountryId = 'argentina' | 'germany' | 'zimbabwe';
-export type SubturnNumber = 1 | 2 | 3;
+/** A stage has one turn for every turning point in its script, so the number differs from stage to stage. */
+export type SubturnNumber = number;
 
 export type APChartTab = 'macro_dual' | 't_account' | 'fisher_lf';
 
@@ -522,7 +523,7 @@ export interface APMacroModelState {
 
 export interface HistorySnapshot {
   stage: StageNumber;
-  subturn: 0 | 1 | 2 | 3;
+  subturn: number;
   label: string;
   stats: Stats;
   bossPower: number;
@@ -880,6 +881,10 @@ export interface SubturnScript {
   briefing?: BilingualText;
   subturn: SubturnNumber;
   yearLabel: string;
+  /** The date this turn ends on, for the axis of the inflation chart */
+  until: string;
+  /** What really happened to prices, as recorded at the time. Never compare it with the simulated rate. */
+  record: BilingualText;
   headline: BilingualText;
   bossPowerIncrease: number;
   /** Lead enemy of this subturn wave (kept for backward compatibility) */
@@ -898,8 +903,10 @@ export interface StageConfig {
   subtitle: BilingualText;
   initialStats: Stats;
   boss: Omit<BossState, 'nextTurnPIncrease' | 'nextTurnSpawnId'>;
-  historicalInflationRef: [number, number, number, number]; // subturn 0, 1, 2, 3
-  subturns: [SubturnScript, SubturnScript, SubturnScript];
+  /** Simulated inflation along the scripted route: the opening value, then one value after each turn. */
+  historicalInflationRef: number[];
+  /** One entry per historical turning point; the last one decides the stage. */
+  subturns: SubturnScript[];
   freeDeckBase: CatalogCardId[];
 }
 
