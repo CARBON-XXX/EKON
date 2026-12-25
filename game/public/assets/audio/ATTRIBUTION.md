@@ -1,6 +1,6 @@
 # EKON Audio Asset Attribution & Audition Manifest (Hi-Fi 44.1 kHz Master)
 
-The game plays the files in `fx/`, the files in `music/` and the soundtrack inside `../film/opening.*`. All three are made by the scripts below, out of original synthesis and short pieces cut from the recordings credited further down. The files directly in this folder are those recordings and the sounds of earlier versions; the game does not load them any more.
+The game plays the files in `fx/`, the files in `music/` and the three recordings in `../film/`. All of them are made by the scripts below, out of original synthesis and short pieces cut from the recordings credited further down. The files directly in this folder are those recordings and the sounds of earlier versions; the game does not load them any more.
 
 ## 0. What the Game Plays
 
@@ -9,7 +9,8 @@ The game plays the files in `fx/`, the files in `music/` and the soundtrack insi
 | `fx/*.flac` (123 files, 44.1 kHz) | `scripts/build_sfx.py`, `scripts/sound_kit.py` | Every sound at the table: cards, levers, switches, gauges, the dealing machine, hits, the opponent's hands, the short sounds that say what a card is about, and `room.flac`, the reverberation of the back room |
 | `music/air.mp3`, `pulse.mp3`, `drums.mp3`, `lead.mp3` | `scripts/build_music.py` | Original score at 126 BPM in four layers that play in step |
 | `music/room.mp3` | `scripts/build_music.py` | The room itself: mains hum, a generator, pipes |
-| Soundtrack of `../film/opening.mp4`, `opening.webm` | `scripts/build_film_sound.py` | Original soundtrack of the opening film |
+| `../film/waiting.mp3`, `score.mp3` | `scripts/build_film_sound.py`, `scripts/orchestra.py` | Original music of the opening film: what is heard on black, and the score of the film for strings, brass and drums. The instruments are synthesised; a few strokes on metal and wood are cut from the CC0 recordings below |
+| `../film/sounds.mp3` | `scripts/build_film_sound.py` | What is seen in the opening film: the coin, the vault, the press, the telegram |
 
 Pieces are cut from these files, so they must stay here for the scripts to run:
 

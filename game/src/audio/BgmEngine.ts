@@ -79,6 +79,8 @@ export class BgmEngine {
   private fadeInSec = 1.2;
   private duckUntil = 0;
   private duckDepth = 0;
+  /** Called once, as soon as anything of the score can be heard */
+  public onHeard: (() => void) | null = null;
 
   private readonly onStateChange = () => {
     if (this.ctx?.state === 'running') this.run();
@@ -193,6 +195,8 @@ export class BgmEngine {
     source.connect(gain);
     source.start(at, LOOP_PAD_SEC + ((at - deck.zeroAt) % length));
     deck.layers.set(layer, { source, gain });
+    this.onHeard?.();
+    this.onHeard = null;
   }
 
   private close(fadeSec: number): void {

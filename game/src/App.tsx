@@ -2125,7 +2125,6 @@ export const App: React.FC = () => {
               lang={lang}
               drawn={tableDrawn}
               paused={isBackgroundPaused || settingsOpen}
-              audioMode={audioMode}
               reducedMotion={reducedMotion}
               flat={flat}
               telegram={telegramText}

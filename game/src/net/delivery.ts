@@ -14,7 +14,9 @@ const FILM_BYTES_PER_SEC = 350_000;
 
 export type Load = 'table' | 'film';
 /** What a file counts for until the server has said how long it is */
-const USUAL_BYTES: Record<Load, number> = { table: 160_000, film: 10_700_000 };
+const USUAL_BYTES = 160_000;
+const PICTURE_BYTES = 10_700_000;
+const SOUND_BYTES = { score: 450_000, sounds: 300_000 };
 /** The code that draws the table, and all files of the table, until it has asked for them */
 const CODE_BYTES = 550_000;
 const TABLE_BYTES = 6_000_000;
@@ -23,6 +25,7 @@ interface Parcel {
   file: Promise<Blob>;
   got: number;
   size: number;
+  about: number;
 }
 
 const loads: Record<Load, Map<string, Parcel>> = { table: new Map(), film: new Map() };
@@ -106,11 +109,11 @@ async function carry(url: string, parcel: Parcel, signal?: AbortSignal): Promise
 }
 
 /** Whoever asks again gets the same one */
-export function deliver(url: string, load: Load = 'table', signal?: AbortSignal): Promise<Blob> {
+export function deliver(url: string, load: Load = 'table', signal?: AbortSignal, about = USUAL_BYTES): Promise<Blob> {
   const parcels = loads[load];
   const known = parcels.get(url);
   if (known) return known.file;
-  const parcel = { got: 0, size: 0 } as Parcel;
+  const parcel = { got: 0, size: 0, about } as Parcel;
   parcel.file = turn()
     .then(() => carry(url, parcel, signal))
     .finally(done);
@@ -147,18 +150,30 @@ export function tableIsOrdered(): void {
   void Promise.allSettled([...loads.table.values()].map((parcel) => parcel.file)).then(settle);
 }
 
-let film: Promise<string | null> | null = null;
+/** The film, and what is heard with it (audio/FilmSound.ts); that may be missing */
+export interface Film {
+  picture: string;
+  score: Blob | null;
+  sounds: Blob | null;
+}
+
+let film: Promise<Film | null> | null = null;
 let filmCalledOff = new AbortController();
 
 /** The film, all of it, so that nothing can make it stand still. Null if it does not come. */
-export function fetchFilm(): Promise<string | null> {
+export function fetchFilm(): Promise<Film | null> {
   if (film) return film;
   const { signal } = filmCalledOff;
   const plays = (type: string) => document.createElement('video').canPlayType(type) !== '';
-  const url = `./assets/film/opening.${plays('video/mp4; codecs="avc1.640028"') ? 'mp4' : 'webm'}`;
+  const bring = (file: string, about: number) => deliver(`./assets/film/${file}`, 'film', signal, about);
   film = tableIsHere.then(async () => {
     if (signal.aborted || lineSpeed() < FILM_BYTES_PER_SEC) return null;
-    return deliver(url, 'film', signal).then(URL.createObjectURL, () => null);
+    const [score, sounds, picture] = await Promise.all([
+      bring('score.mp3', SOUND_BYTES.score).catch(() => null),
+      bring('sounds.mp3', SOUND_BYTES.sounds).catch(() => null),
+      bring(plays('video/mp4; codecs="avc1.640028"') ? 'opening.mp4' : 'opening.webm', PICTURE_BYTES).then(URL.createObjectURL, () => null),
+    ]);
+    return picture === null ? null : { picture, score, sounds };
   });
   return film;
 }
@@ -180,7 +195,7 @@ export function shareOf(load: Load): number {
   let all = 0;
   for (const parcel of loads[load].values()) {
     got += parcel.got;
-    all += parcel.size || Math.max(USUAL_BYTES[load], parcel.got);
+    all += parcel.size || Math.max(parcel.about, parcel.got);
   }
   if (load === 'table') {
     got += earlier.got + (ordered ? CODE_BYTES : 0);
@@ -197,7 +212,7 @@ export function lineSpeed(): number {
 
 /** At that speed */
 export function filmSecondsLeft(): number {
-  return ((1 - shareOf('film')) * USUAL_BYTES.film) / lineSpeed();
+  return ((1 - shareOf('film')) * (PICTURE_BYTES + SOUND_BYTES.score + SOUND_BYTES.sounds)) / lineSpeed();
 }
 
 /** Called with everything that arrives */

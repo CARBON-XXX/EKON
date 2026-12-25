@@ -61,7 +61,8 @@ export interface FilmScript {
 }
 
 const line = (at: number, zh: string, en: string) => ({ at, text: { zh, en } });
-const COIN_TURNS = 4.1;
+/** The eighth of the eleven beats that the coin's music has (scripts/build_film_sound.py) */
+const COIN_TURNS = (FILM.vault * 8) / 11;
 const DOOR = FILM.vault + 0.4;
 /** The door stands open and the gold comes into view */
 const GOLD = FILM.vault + 3.7;

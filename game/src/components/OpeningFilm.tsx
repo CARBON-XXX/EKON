@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LanguageMode } from '../engine/types';
-import type { AudioMode } from '../audio/AudioDirector';
 import { audioDirector } from '../audio/AudioDirector';
 import { BEAT } from '../audio/BgmEngine';
 import { ARRIVAL, CARD, FILM, type FilmAct, type FilmScript } from '../data/openingFilm';
@@ -19,7 +18,6 @@ export interface OpeningFilmProps {
   /** The table has been drawn since this act began. `card` and `holding` wait for that. */
   drawn: boolean;
   paused: boolean;
-  audioMode: AudioMode;
   reducedMotion: boolean;
   /** No table in three dimensions to arrive at */
   flat: boolean;
@@ -80,7 +78,6 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
   lang,
   drawn,
   paused,
-  audioMode,
   reducedMotion,
   flat,
   telegram,
@@ -118,12 +115,19 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
 
   useEffect(() => calls.current.onAct(act), [act]);
 
+  // Music from the first moment on black; without a film it goes on until the table's own takes over
+  useEffect(() => {
+    audioDirector.beginFilm();
+    return () => audioDirector.leaveFilm();
+  }, []);
+
   useEffect(() => {
     if (reducedMotion) return;
     let gone = false;
-    void fetchFilm().then((url) => {
+    void fetchFilm().then(async (reel) => {
+      if (reel && !gone) await audioDirector.threadFilm(reel.score, reel.sounds);
       if (gone) return;
-      if (url) setFilm(url);
+      if (reel) setFilm(reel.picture);
       else setLoaded('failed');
     });
     return () => {
@@ -152,7 +156,10 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
   useEffect(() => {
     if (act !== 'card' || paused || !drawn || !(read || hurried)) return;
     if (reducedMotion) setAct('table');
-    else if (loaded === 'yes') setAct('playing');
+    else if (loaded === 'yes' && !hurried) {
+      const timer = window.setTimeout(() => setAct('playing'), audioDirector.secondsToFilmBeat() * 1000);
+      return () => window.clearTimeout(timer);
+    } else if (loaded === 'yes') setAct('playing');
     else if (loaded === 'failed' || hurried) setAct('holding');
     else {
       const hopeless = !film && filmSecondsLeft() > VIDEO_LIMIT_SEC;
@@ -172,22 +179,23 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
   }, [waiting, paused, hurried]);
   const share = useShare(slow ? waiting : null);
 
-  // The picture runs on its own; only the words follow its clock
+  // The picture runs on its own; what is heard and the words follow its clock
   useEffect(() => {
     if (act !== 'playing') return;
     const lines = script.lines.map((l) => ({ at: l.at, text: en ? l.text.en : l.text.zh }));
     const perChar = en ? 0.036 : 0.075;
     let frame = 0;
     let before = '';
-    let moved = { to: -1, at: 0 };
+    let moved = { to: video.current?.currentTime ?? 0, at: performance.now() };
     const tick = () => {
-      const t = video.current?.currentTime ?? 0;
+      const el = video.current;
+      const t = el?.currentTime ?? 0;
       const now = performance.now();
-      if (t !== moved.to || video.current?.paused) moved = { to: t, at: now };
+      if (t !== moved.to && el && !el.paused && !el.seeking) audioDirector.followFilm(t);
+      if (t !== moved.to || el?.paused) moved = { to: t, at: now };
       else if (now - moved.at > STILL_SEC * 1000) setAct('holding');
       if (downbeat.current === null && t > FILM.end - 0.2) {
-        downbeat.current = performance.now() + (FILM.end - t) * 1000;
-        audioDirector.playFilmEnd(FILM.end - t);
+        downbeat.current = performance.now() + audioDirector.playFilmEnd(FILM.end - t) * 1000;
       }
       setDated(t < script.from + CARD.linger);
       const line = t < FILM.paper ? lines.filter((l) => t >= l.at).at(-1) : undefined;
@@ -200,24 +208,23 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      audioDirector.holdFilm();
+    };
   }, [act, script, en]);
 
   useEffect(() => {
     const el = video.current;
     if (!el || act !== 'playing') return;
-    el.muted = audioMode === 'MUTE';
-    el.volume = 0.9;
     if (paused) {
       el.pause();
+      audioDirector.holdFilm();
       return;
     }
-    // Refused with sound (no gesture yet): play it silent. Refused altogether: go on without it.
-    el.play().catch(() => {
-      el.muted = true;
-      el.play().catch(() => setAct('holding'));
-    });
-  }, [act, paused, audioMode]);
+    // Refused even without a sound: go on without it
+    el.play().catch(() => setAct('holding'));
+  }, [act, paused]);
 
   useEffect(() => {
     if (act === 'holding' && !paused && drawn) setAct(flat ? 'table' : 'telegram');
@@ -283,6 +290,7 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
           <video
             ref={video}
             src={film}
+            muted
             playsInline
             preload="auto"
             disablePictureInPicture

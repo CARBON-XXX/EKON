@@ -10,7 +10,7 @@
     "verify": "tsx src/engine/verify.ts",
     "test:edge": "tsx src/engine/edgeCases.test.ts",
     "catalog": "tsx scripts/export-catalog.ts",
-    "test": "tsx src/engine/verify.ts && tsx src/engine/edgeCases.test.ts && tsx src/engine/campaigns.test.ts && tsx src/data/training.test.ts && tsx src/data/vitalColor.test.ts && tsx src/engine/blindClicker.test.ts"
+    "test": "tsx src/engine/verify.ts && tsx src/engine/edgeCases.test.ts && tsx src/engine/campaigns.test.ts && tsx src/data/training.test.ts && tsx src/data/vitalColor.test.ts && tsx scripts/check-film.ts && tsx src/engine/blindClicker.test.ts"
   },
   "dependencies": {
     "@react-three/drei": "9.114.3",

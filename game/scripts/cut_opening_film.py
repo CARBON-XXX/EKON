@@ -5,6 +5,9 @@
 Coin, vault, press: three shots joined where one wheel lies on top of the next. The grade is the one of the table
 (src/scene/fx/FilmGrade.tsx): bone and maroon, only red keeps its colour. The shots are rendered at 30 pictures a second and
 shown at 60; ffmpeg works out the pictures in between and keeps them in <frames folder>/60.
+
+The film is mute. What is heard with it is made by build_film_sound.py and follows the picture's clock, so should the shots change
+their length, run that too; `npm test` compares them (check-film.ts).
 """
 import glob
 import math

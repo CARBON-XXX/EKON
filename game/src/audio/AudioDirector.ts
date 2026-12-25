@@ -8,6 +8,7 @@ import {
   type BgmSceneMode,
   type BgmTensionLevel,
 } from './BgmEngine';
+import { FilmSound } from './FilmSound';
 
 export type AudioMode = 'FULL' | 'TABLETOP' | 'MUTE';
 export type AudioSceneMode = BgmSceneMode;
@@ -195,6 +196,7 @@ const STORAGE_KEY = 'ar_macro_game_audio_mode_v2';
 const MASTER_GAIN = 0.92;
 const MUSIC_GAIN = 0.42;
 const SFX_GAIN = 1.25;
+const FILM_GAIN = 1.15;
 const ROOM_TONE_GAIN = 0.8;
 const ROOM_TONE_URL = './assets/audio/music/room.mp3';
 const ROOM_TONE_SEC = 24;
@@ -294,10 +296,11 @@ function writePersistedMode(mode: AudioMode): void {
  *
  *   effects -> pan ---------------> effects bus \
  *                 \-> near/mid/far -> one echo -/ \
- *   score (BgmEngine) \                            +-> limiter -> master
- *   room tone ---------+-> cover ------------------/
+ *   opening film (FilmSound) ----------------------+-> limiter -> master
+ *   score (BgmEngine) \                            /
+ *   room tone ---------+-> cover -----------------/
  *
- * FULL plays all of it, TABLETOP only the effects, MUTE nothing.
+ * FULL plays all of it, TABLETOP only the effects and what is seen in the film, MUTE nothing.
  */
 export class AudioDirector {
   private mode: AudioMode;
@@ -316,6 +319,7 @@ export class AudioDirector {
   private roomTone: GainNode | null = null;
   private roomToneSource: AudioBufferSourceNode | null = null;
   private readonly bgm = new BgmEngine(null, null);
+  private readonly film = new FilmSound();
 
   private buffers = new Map<AudioSfxKey, AudioBuffer[]>();
   private loading = new Map<AudioSfxKey, Promise<void>>();
@@ -335,6 +339,7 @@ export class AudioDirector {
   constructor(initialMode?: AudioMode) {
     const mutedByQuery = initialMode === undefined && detectQueryMute();
     this.mode = initialMode ?? (mutedByQuery ? 'MUTE' : readPersistedMode());
+    this.film.setMusic(this.mode === 'FULL');
     // Keep Web Audio and music decoding off the critical path until an actual gesture.
     this.bindGestureUnlock();
   }
@@ -350,6 +355,7 @@ export class AudioDirector {
     this.mode = next;
     writePersistedMode(next);
     this.stopStatueStory();
+    this.film.setMusic(next === 'FULL');
     if (next !== 'FULL') {
       this.bgm.stop(0.4);
       this.stopRoomTone(0.35);
@@ -387,7 +393,10 @@ export class AudioDirector {
     if (this.sceneMode === mode) return;
     this.sceneMode = mode;
     this.bgm.setSceneMode(mode);
-    if (mode === 'menu') this.fadeOut(this.theme, 0.22);
+    if (mode === 'menu') {
+      this.fadeOut(this.theme, 0.22);
+      this.film.leaveBed(0.4);
+    }
     if (this.ctx?.state === 'running') this.warm();
     this.scheduleFar();
   }
@@ -536,6 +545,7 @@ export class AudioDirector {
         if (this.backgroundPaused && ctx.state === 'running') void ctx.suspend().catch(() => {});
       });
       this.bgm.attach(ctx, this.music);
+      this.film.attach(ctx, gain(FILM_GAIN, limiter));
       return ctx;
     } catch {
       return null;
@@ -583,6 +593,7 @@ export class AudioDirector {
     if (!this.warmed) {
       this.warmed = true;
       void coverIsHere.then(() => fetchAll(MENU_CUES, 3, 'low'));
+      if (this.mode === 'FULL') void coverIsHere.then(() => this.film.prepare());
     }
     if (this.sceneMode === 'battle') void lineIsFree().then(() => fetchAll(Object.keys(CUES) as AudioSfxKey[], 3, 'low'));
   }
@@ -1093,11 +1104,48 @@ export class AudioDirector {
     this.play('paper_land', { x: -3, after: Math.max(0, seconds) });
   }
 
-  /** The film is over in `seconds`, after a beat of silence: the score comes in on the next one */
-  public playFilmEnd(seconds: number): void {
-    this.play('boom', { level: 0.7, after: seconds });
-    this.bgm.restart(seconds);
+  /** The screen goes black, and the date is typed on it */
+  public beginFilm(): void {
+    this.bgm.onHeard = null;
+    void this.film.begin();
+  }
+
+  /** What is heard with the film has come. Resolves when it can be played. */
+  public threadFilm(score: Blob | null, sounds: Blob | null): Promise<void> {
+    return this.film.thread(score, sounds);
+  }
+
+  /** A film that begins in so many seconds falls in with the beat */
+  public secondsToFilmBeat(): number {
+    return this.film.toBeat();
+  }
+
+  /** Called with every picture of the film */
+  public followFilm(t: number): void {
+    if (this.mode !== 'MUTE' && !this.backgroundPaused) this.film.follow(t);
+  }
+
+  public holdFilm(): void {
+    this.film.hold();
+  }
+
+  public leaveFilm(): void {
+    this.film.end();
+  }
+
+  /**
+   * The film is over in `seconds`, after a beat of silence: the score comes in on the next one. Returns when that is by the
+   * clock of what is heard, which nobody could tell from the picture's, and which decides whether the two scores meet.
+   */
+  public playFilmEnd(seconds: number): number {
+    const left = this.film.close(seconds);
+    this.play('boom', { level: 0.7, after: left });
+    this.bgm.restart(left);
+    // Over a slow line the score may still be on its way: then the music of the black screen goes on until it is here
+    if (this.mode !== 'FULL' || this.bgm.isPlaying()) this.film.leaveBed(0.25);
+    else this.bgm.onHeard = () => this.film.leaveBed(1.5);
     this.setCoverSilence(false, 0.02);
+    return left;
   }
 
   /** The main switch: a relay, and the lamp over the table catches (scene/houseLights.ts) */
