@@ -27,7 +27,7 @@ All 19 non-BGM `.wav` files (`ambient_warroom.wav`, 10 `sfx_*.wav` Foley effects
    - **Source URL**: <https://upload.wikimedia.org/wikipedia/commons/5/55/WWS_Heidelbergplatenpress.ogg>
    - **License**: Creative Commons Attribution 4.0 International (<https://creativecommons.org/licenses/by/4.0/>)
    - **Modifications**: Trimmed, layered with CC0 paper/foley recordings, and mastered to 44.1 kHz 16-bit PCM WAV for in-game printing-press policy audio.
-   - **Also contained in**: sounds in `assets/audio/fx/`, the score in `assets/audio/music/` and the soundtrack of `assets/film/opening.*`, into which pieces of this recording are cut, slowed down, filtered and mixed.
+   - **Also contained in**: sounds in `assets/audio/fx/`, the score in `assets/audio/music/` and `assets/film/sounds.mp3`, into which pieces of this recording are cut, slowed down, filtered and mixed.
 
 2. **Public Domain (Historical Broadcast & Foley Recordings)**
    - **File**: `assets/audio/theme_radio_speech.wav` — Source: `1941_Roosevelt_speech_pearlharbor_p1.ogg` (U.S. Government / Franklin D. Roosevelt historical radio address, via Wikimedia Commons, <https://upload.wikimedia.org/wikipedia/commons/4/46/1941_Roosevelt_speech_pearlharbor_p1.ogg>).
