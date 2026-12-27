@@ -219,11 +219,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '对目标敌方造成 10 点伤害（无阻挡时可 P -6）',
-        '将 1 张「黑市汇差」加入手牌（手满放牌库顶）',
+        '将 1 张「黑市汇差」加入手牌（手满入弃牌堆）',
       ],
       [
         'Deal 10 dmg to an enemy (or P -6 if unblocked)',
-        'Add 1 "FX Spread" penalty card to hand (or top of deck)',
+        'Add 1 "FX Spread" penalty card to hand (or discard pile if full)',
       ],
     ),
     ...makeHistory(
@@ -514,7 +514,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Interbank Clearing & Liquidity Backstop', zh: '银行间支付清算与流动性防线' },
     apTopicCode: 'Topic 4.4',
     apChartTab: 't_account',
-    socketPreview: { leftBadge: '全属', rightHp: 14, guardStat: 'ALL' },
+    socketPreview: { leftBadge: 'ALL', rightHp: 14, guardStat: 'ALL' },
     apDelta: { res: 6 },
     minionSpec: {
       hp: 14,
@@ -583,11 +583,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '牺牲 1 座护盾，按 100% 耐久伤敌（无阻挡按 60% 降 P）',
-        '按耐久 50% 回复其守护指标，并立即返还 1 次机构次数',
+        '按耐久 50% 回复守护指标（全属回最低），返 1 次机构',
       ],
       [
         'Sacrifice 1 shield: deal 100% HP dmg (or 60% direct P drain)',
-        'Restore guarded stat by 50% of HP & +1 Unit Deployment',
+        'Restore 50% HP to guarded stat (lowest if omni) & +1 Unit',
       ],
     ),
     ...makeHistory(
@@ -619,11 +619,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     artPath: './assets/art/art_gl_emergency_decree.webp',
     ...makeSummary(
       [
-        '耗 1 次机构次数，换取 +2 次政策行动且本回合政策伤 +3',
+        '耗 1 次机构与 1 次政策，获得 +2 次政策行动（净 +1）且本回合政策伤 +3',
         '若本回合消灭敌方则回合末 P -5，否则 CT -4',
       ],
       [
-        'Spend 1 Unit quota for +2 Policy Actions & +3 policy dmg',
+        'Spend 1 Unit & 1 Policy for +2 Policy Actions (net +1) & +3 policy dmg',
         'Turn End: P -5 if an enemy was cleared this turn; else CT -4',
       ],
     ),
@@ -659,11 +659,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '无视阻挡造成 10 伤或 P -6（费用不足时 RO 最低扣至 1）',
-        '场上与已完成工程每点计 +5 伤/-4 P；击杀返 1 政策次',
+        '进行中每步 +5 伤/-4 P，每已完成工程 +10 伤/-8 P；击杀返 1 政策次',
       ],
       [
         'Ignores Taunt (RO floors at 1): 10 dmg or P -6',
-        '+5 dmg/-4 P per project step/completion; kill refunds 1 Policy',
+        '+5 dmg/-4 P per active step (+10/-8 per completed); kill +1 Policy',
       ],
     ),
     ...makeHistory(
@@ -784,11 +784,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '每回合末 CT +4（「央行国有化」在场时暂停计数）',
-        '在场满 2 个回合末：CT +12，危机压力（P）-12',
+        '满 2 个回合末引爆后离场：CT +12，危机压力（P）-12',
       ],
       [
         'At turn end: CT +4 (countdown paused under BCRA Takeover)',
-        'After 2 turn ends: CT +12, Crisis Pressure (P) -12',
+        'After 2 turn ends (then exits): CT +12, Crisis Pressure (P) -12',
       ],
     ),
     ...makeHistory(
@@ -957,11 +957,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '每回合末 CT +5；在场时禁用赤字印钞、加息紧缩、贴现窗口',
-        '在场满 2 个回合末：全敌受 12 点伤害，危机压力（P）-14',
+        '满 2 个回合末引爆后离场：全敌受 12 伤，危机压力（P）-14',
       ],
       [
         'At turn end: CT +5; locks Print, Rate Hike & Discount Window',
-        'After 2 turn ends: deal 12 dmg to ALL enemies & P -14',
+        'After 2 turn ends (then exits): deal 12 dmg ALL & P -14',
       ],
     ),
     ...makeHistory(
@@ -995,11 +995,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '目标我方护盾 +14（可超上限；无护盾则 FS +8）',
-        '本回合，敌方无视护盾的伤害减半',
+        '本回合敌方无视护盾伤害减半（与资本管制不叠加）',
       ],
       [
         'Add +14 HP to target allied shield (can overcap; FS +8 if none)',
-        'This turn, enemy shield-bypassing damage is halved',
+        'Halve enemy shield-bypass dmg this turn (does not stack)',
       ],
     ),
     ...makeHistory(
@@ -1198,11 +1198,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '每回合末 RO +5；替换「货币局/奥币计划」时提前 1 回合完成',
-        '在场满 2 个回合末：RO +10，FS +8，危机压力（P）-16',
+        '满 2 个回合末引爆后离场：RO +10，FS +8，危机压力（P）-16',
       ],
       [
         'At turn end: RO +5; replacing a fixed peg starts progress at 1/2',
-        'After 2 turn ends: RO +10, FS +8, Crisis Pressure (P) -16',
+        'After 2 turn ends (then exits): RO +10, FS +8, P -16',
       ],
     ),
     ...makeHistory(
@@ -1373,11 +1373,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '移除「央行国有化」，免疫「代券泛滥」；每回合末 CT +4',
-        '在场满 2 个回合末：清全部负面牌，全敌 10 伤，P -14',
+        '满 2 个回合末引爆后离场：清全部负面牌，全敌 10 伤，P -14',
       ],
       [
         'Remove BCRA Takeover; immune to Patacon Flood; turn end CT +4',
-        'After 2 turn ends: clear all penalties, 10 dmg ALL, P -14',
+        'After 2 turn ends (then exits): clear all penalties, 10 dmg ALL, P -14',
       ],
     ),
     ...makeHistory(
@@ -1530,6 +1530,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     frameType: 'policy',
     polarity: 'positive',
     cost: { CT: 5 },
+    pierceForbid: true,
     tags: ['fx_swap', 'lender_of_last_resort'],
     targetMode: 'player_shield',
     artKey: 'intl_swiss_swap_line',
@@ -1591,7 +1592,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Sovereign Rollover Risk & Crowding Out', zh: '主权债滚续风险与挤出效应' },
     apTopicCode: 'Topic 4.7',
     apChartTab: 'fisher_lf',
-    socketPreview: { leftBadge: '嘲讽', rightHp: 20, tauntBoss: true },
+    socketPreview: { leftBadge: 'TAUNT', rightHp: 20, tauntBoss: true },
     minionSpec: {
       hp: 20,
       tauntBoss: true,
@@ -1639,7 +1640,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Expected Inflation & Fisher Effect', zh: '通胀预期惯性与费雪效应' },
     apTopicCode: 'Topic 4.2 / 4.3',
     apChartTab: 'macro_dual',
-    socketPreview: { leftBadge: '嘲讽', rightHp: 18, tauntBoss: true },
+    socketPreview: { leftBadge: 'TAUNT', rightHp: 18, tauntBoss: true },
     minionSpec: {
       hp: 18,
       tauntBoss: true,
@@ -1688,7 +1689,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Fiscal Dominance & Deficit Compounding', zh: '财政主导与赤字滚雪球' },
     apTopicCode: 'Topic 4.7',
     apChartTab: 'fisher_lf',
-    socketPreview: { leftBadge: '递增', rightHp: 14 },
+    socketPreview: { rightHp: 14 },
     minionSpec: {
       hp: 14,
       enemyRole: 'escalator',
@@ -1736,7 +1737,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Fractional Reserve Run & Reverse Multiplier', zh: '部分准备金挤兑与反向乘数' },
     apTopicCode: 'Topic 4.4',
     apChartTab: 't_account',
-    socketPreview: { leftBadge: '重击', rightHp: 16 },
+    socketPreview: { rightHp: 16 },
     minionSpec: {
       hp: 16,
       enemyRole: 'striker',
@@ -1784,7 +1785,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Store of Value Loss & Currency Substitution', zh: '价值储藏削弱与货币替代' },
     apTopicCode: 'Topic 4.3',
     apChartTab: 'macro_dual',
-    socketPreview: { leftBadge: '诅咒', rightHp: 14 },
+    socketPreview: { rightHp: 14 },
     minionSpec: {
       hp: 14,
       enemyRole: 'infiltrator',
@@ -1831,7 +1832,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Capital Flight & S_LF Contraction', zh: '资本外逃与资金外流' },
     apTopicCode: 'Topic 4.7',
     apChartTab: 'fisher_lf',
-    socketPreview: { leftBadge: '诅咒', rightHp: 14 },
+    socketPreview: { rightHp: 14 },
     minionSpec: {
       hp: 14,
       enemyRole: 'infiltrator',
@@ -1878,7 +1879,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Sovereign Credit Rating & Risk Spread', zh: '主权信用评级与风险溢价放大' },
     apTopicCode: 'Topic 4.7',
     apChartTab: 'fisher_lf',
-    socketPreview: { leftBadge: '增益', rightHp: 12 },
+    socketPreview: { rightHp: 12 },
     minionSpec: {
       hp: 12,
       enemyRole: 'booster',
@@ -1924,7 +1925,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Expectations & Self-Fulfilling Panics', zh: '市场预期与自我实现恐慌' },
     apTopicCode: 'Topic 4.4 / 4.6',
     apChartTab: 'macro_dual',
-    socketPreview: { leftBadge: '增益', rightHp: 10 },
+    socketPreview: { rightHp: 10 },
     minionSpec: {
       hp: 10,
       enemyRole: 'booster',
@@ -1972,7 +1973,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Speculative Currency Attack', zh: '外汇储备危机与汇率狙击' },
     apTopicCode: 'Topic 4.6',
     apChartTab: 'macro_dual',
-    socketPreview: { leftBadge: '直击', rightHp: 13 },
+    socketPreview: { rightHp: 13 },
     minionSpec: {
       hp: 13,
       pierceShield: true,
@@ -2021,7 +2022,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Distressed Sovereign Debt & Credit Freeze', zh: '主权债做空与融资冻结' },
     apTopicCode: 'Topic 4.7',
     apChartTab: 'fisher_lf',
-    socketPreview: { leftBadge: '直击', rightHp: 12 },
+    socketPreview: { rightHp: 12 },
     minionSpec: {
       hp: 12,
       pierceShield: true,
@@ -2070,7 +2071,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Financial Contagion & Fire-Sale Spillovers', zh: '金融传染与连锁平仓' },
     apTopicCode: 'Topic 4.4 / 4.7',
     apChartTab: 't_account',
-    socketPreview: { leftBadge: '母体', rightHp: 14 },
+    socketPreview: { rightHp: 14 },
     minionSpec: {
       hp: 14,
       enemyRole: 'spawner',
@@ -2118,7 +2119,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Unbacked Scrip & Monetary Fragmentation', zh: '无锚代券泛滥与货币碎片化' },
     apTopicCode: 'Topic 4.3',
     apChartTab: 'macro_dual',
-    socketPreview: { leftBadge: '母体', rightHp: 14 },
+    socketPreview: { rightHp: 14 },
     minionSpec: {
       hp: 14,
       enemyRole: 'spawner',
@@ -2153,11 +2154,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '回合末 FS -5，危机压力（P）+2',
-        '「连锁抛售潮」被消灭时，此牌一并移除',
+        '「连锁抛售潮/债务挤出潮」母体被消灭时，此牌一并移除',
       ],
       [
         'Turn End: FS -5, Crisis Pressure (P) +2',
-        'Removed automatically when Contagion Core is cleared',
+        'Removed automatically when its host spawner is cleared',
       ],
     ),
     ...makeHistory(
@@ -2167,7 +2168,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Margin Calls & Forced Asset Liquidation', zh: '追加保证金与被迫平仓' },
     apTopicCode: 'Topic 4.4',
     apChartTab: 't_account',
-    socketPreview: { leftBadge: '附属', rightHp: 6 },
+    socketPreview: { rightHp: 6 },
     minionSpec: {
       hp: 6,
       enemyRole: 'spawned',
@@ -2215,7 +2216,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Gresham Law & Unbacked Note Depreciation', zh: '劣币流通与代券折价' },
     apTopicCode: 'Topic 4.3',
     apChartTab: 'macro_dual',
-    socketPreview: { leftBadge: '附属', rightHp: 6 },
+    socketPreview: { rightHp: 6 },
     minionSpec: {
       hp: 6,
       enemyRole: 'spawned',
@@ -2262,7 +2263,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Negative Supply Shock & Output Gap', zh: '负向供给冲击与产出收缩' },
     apTopicCode: 'Topic 4.3 / Unit 3',
     apChartTab: 'macro_dual',
-    socketPreview: { leftBadge: '嘲讽', rightHp: 18, tauntBoss: true },
+    socketPreview: { leftBadge: 'TAUNT', rightHp: 18, tauntBoss: true },
     minionSpec: {
       hp: 18,
       tauntBoss: true,
@@ -2311,7 +2312,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Investment Collapse & Negative Multiplier', zh: '投资崩塌与负向乘数衰退' },
     apTopicCode: 'Topic 4.7',
     apChartTab: 'fisher_lf',
-    socketPreview: { leftBadge: '递增', rightHp: 15 },
+    socketPreview: { rightHp: 15 },
     minionSpec: {
       hp: 15,
       enemyRole: 'escalator',
@@ -2360,7 +2361,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Leverage Unwind & Bank Capital Loss', zh: '杠杆强平与资本缓冲损毁' },
     apTopicCode: 'Topic 4.4',
     apChartTab: 't_account',
-    socketPreview: { leftBadge: '重击', rightHp: 15 },
+    socketPreview: { rightHp: 15 },
     minionSpec: {
       hp: 15,
       enemyRole: 'striker',
@@ -2371,7 +2372,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
         shatterAllShieldsDmg: 10,
         shatterBrokenBossP: 4,
         shatterFallback: {
-          damagePlayerStat: [{ stat: 'FS', amount: 10, pierceShield: true }],
+          damagePlayerStat: [{ stat: 'FS', amount: 10 }],
           apDelta: { bad: 10 },
         },
       },
@@ -2412,7 +2413,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Implementation Lag & Political Risk', zh: '政策执行时滞与主权政治风险' },
     apTopicCode: 'Topic 4.7',
     apChartTab: 'fisher_lf',
-    socketPreview: { leftBadge: '压制', rightHp: 11 },
+    socketPreview: { rightHp: 11 },
     minionSpec: {
       hp: 11,
       enemyRole: 'booster',
@@ -2447,11 +2448,11 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     ...makeSummary(
       [
         '回合末 RO -5，贷款 -10，坏账 +8，将「资本外逃」入手牌',
-        '被资本管制或瑞典坏账银行阻断；消灭时 RO +4',
+        '资本管制/瑞典坏账银行仅阻断塞入负面牌；消灭时 RO +4',
       ],
       [
         'Turn End: RO -5, Loans -10, Bad +8, add Capital Flight',
-        'Blocked by Cap Controls or Securum; when cleared: RO +4',
+        'Cap Controls/Securum blocks penalty card; when cleared: RO +4',
       ],
     ),
     ...makeHistory(
@@ -2461,7 +2462,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Credit Contraction & T-Account Stress', zh: '信贷紧缩与银行资产负债表恶化' },
     apTopicCode: 'Topic 4.4',
     apChartTab: 't_account',
-    socketPreview: { leftBadge: '诅咒', rightHp: 14 },
+    socketPreview: { rightHp: 14 },
     minionSpec: {
       hp: 14,
       enemyRole: 'infiltrator',
@@ -2471,7 +2472,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
       turnEnd: {
         damagePlayerStat: [{ stat: 'RO', amount: 5 }],
         injectCurseId: 'curse_capital_flight',
-        apDelta: { loan: -10, bad: 8 },
+        apDelta: { loan: -2, bad: 8 },
       },
     },
   },
@@ -2510,7 +2511,7 @@ export const CARD_CATALOG: Record<CatalogCardId, CardDef> = {
     apConceptTag: { en: 'Government Crowding Out & D_LF Shift', zh: '政府举债挤出效应与利率抬升' },
     apTopicCode: 'Topic 4.7',
     apChartTab: 'fisher_lf',
-    socketPreview: { leftBadge: '母体', rightHp: 15 },
+    socketPreview: { rightHp: 15 },
     minionSpec: {
       hp: 15,
       enemyRole: 'spawner',

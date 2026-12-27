@@ -5,13 +5,21 @@ import type { CardId, EnemyWavePreviewItem, LanguageMode } from '../engine/types
 import { Card3D } from './Card3D';
 
 const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
-const RAIL_Y = 3.34;
+/** Overhead steel rail positioned above the Banker's hat crown so nothing cuts across his face or hat. */
+const RAIL_Y = 4.82;
 const RAIL_Z = -1.98;
-const SCALE = 0.84;
-const STEP = 1.13;
-/** Middle to middle of the two cards beside the opponent's face, which stays free */
-const FACE_GAP = 1.86;
-const FONT = '"Arial Narrow", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+/** Top edge of the hanging cards' clip mount, suspended from RAIL_Y by thin steel wires on both flanks. */
+const CARD_TOP_Y = 3.24;
+const WIRE_LEN = RAIL_Y - CARD_TOP_Y;
+const SCALE = 0.88;
+const STEP = 1.18;
+/** Middle to middle of the two cards flanking the opponent's head/face, keeping his silhouette unobstructed. */
+const FACE_GAP = 2.52;
+/** Reinforcement ticket sits cleanly between the Crisis clock roof and the Banker's chin. */
+const TAG_Y = 1.56;
+const TAG_W = 0.92;
+const TAG_H = 0.1725;
+const FONT = '"Avenir Next Condensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
 
 function ticket(text: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -25,10 +33,15 @@ function ticket(text: string): THREE.CanvasTexture {
     ctx.lineWidth = 5;
     ctx.strokeRect(9, 9, 494, 78);
     ctx.fillStyle = '#51180f';
-    ctx.font = `800 52px ${FONT}`;
+    let px = 48;
+    ctx.font = `800 ${px}px ${FONT}`;
+    while (px > 24 && ctx.measureText(text).width > 456) {
+      px -= 1;
+      ctx.font = `800 ${px}px ${FONT}`;
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 256, 51, 466);
+    ctx.fillText(text, 256, 51);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -82,14 +95,17 @@ export const NextWaveCards3D: React.FC<{
           }}
           position={[-0.1 + across(i), RAIL_Y, RAIL_Z]}
         >
-          <mesh position={[0, -0.06, 0.012]} material={iron} raycast={NOOP_RAYCAST}>
+          <mesh position={[0, -WIRE_LEN / 2, 0]} material={iron} raycast={NOOP_RAYCAST}>
+            <cylinderGeometry args={[0.007, 0.007, WIRE_LEN, 6]} />
+          </mesh>
+          <mesh position={[0, -WIRE_LEN - 0.04, 0.012]} material={iron} raycast={NOOP_RAYCAST}>
             <boxGeometry args={[0.2, 0.13, 0.05]} />
           </mesh>
           <Card3D
             cardId={card.cardId}
             lang={lang}
             hp={card.hp}
-            position={[0, -0.1 - 0.92 * SCALE, 0]}
+            position={[0, -WIRE_LEN - 0.08 - 0.92 * SCALE, 0]}
             scale={SCALE}
             isHandCard
             disableRaycast={!onInspect}
@@ -99,8 +115,8 @@ export const NextWaveCards3D: React.FC<{
         </group>
       ))}
       {tag && (
-        <mesh position={[-0.1, RAIL_Y - 0.12, RAIL_Z + 0.02]} rotation={[0, 0, 0.03]} raycast={NOOP_RAYCAST}>
-          <planeGeometry args={[0.76, 0.1425]} />
+        <mesh position={[-0.1, TAG_Y, RAIL_Z + 0.02]} rotation={[0, 0, 0.015]} raycast={NOOP_RAYCAST}>
+          <planeGeometry args={[TAG_W, TAG_H]} />
           <meshStandardMaterial map={tag} roughness={0.9} side={THREE.DoubleSide} emissive="#ffffff" emissiveMap={tag} emissiveIntensity={0.25} />
         </mesh>
       )}

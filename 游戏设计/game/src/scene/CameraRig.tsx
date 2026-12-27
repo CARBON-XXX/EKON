@@ -16,6 +16,7 @@ import {
 } from './spatialAnchors';
 import type { CameraShakeTrigger, SequencerSpeed } from '../sequencer/types';
 import type { OutcomeStatus } from '../engine/types';
+import { getQualityConfig, type VisualStyle } from '../settings/graphicsSettings';
 import { DARK, houseLights, strike, type Arrival } from './houseLights';
 
 export interface CameraRigProps {
@@ -27,6 +28,8 @@ export interface CameraRigProps {
   sequencerSpeed?: SequencerSpeed;
   tutorialFocusTarget?: TutorialFocusTarget | null;
   targetingActive?: boolean;
+  /** True when selecting an ally target (shield / project / player slot) to switch into the clean 5-slot `ally_target` view */
+  allyTargetingActive?: boolean;
   isAnimating?: boolean;
   reducedMotion?: boolean;
   parallaxLocked?: boolean;
@@ -35,6 +38,7 @@ export interface CameraRigProps {
   shockDimNonce?: number;
   lampOn: boolean;
   quality?: 'low' | 'medium' | 'high';
+  visualStyle?: VisualStyle;
   outcome?: OutcomeStatus;
   /** The way in from the opening film */
   arrival?: Arrival;
@@ -56,11 +60,17 @@ const DUST_COUNT_BY_QUALITY: Record<'low' | 'medium' | 'high', number> = {
 
 /** T08: Restrained hazy fog & existing back-arch grazing wash constants for soft arched window silhouette (zero new lights). */
 const BACKGROUND_WINDOW_MOOD = {
-  fog: {
+  fogClean: {
     overviewNear: 14.0,
     overviewFar: 38.0,
     tabletopNear: 26.0,
     tabletopFar: 52.0,
+  },
+  fogGritty: {
+    overviewNear: 21.8,
+    overviewFar: 42.0,
+    tabletopNear: 28.0,
+    tabletopFar: 50.0,
   },
   backArchLight: {
     enabled: false,
@@ -86,8 +96,8 @@ const LEAN_SEC = 0.4;
 /** And sitting up again */
 const SIT_UP_SETTLE_SEC = 0.2;
 
-/** Shadow refresh interval while nothing is being played (every frame otherwise). */
-const SHADOW_IDLE_SEC = 0.12;
+/** Shadow refresh interval while nothing is being played (idle desk skips redundant shadow passes). */
+const SHADOW_IDLE_SEC = 0.45;
 
 /** Critically damped follow: eases in as well as out, so a cut between two zones reads as one unhurried move. */
 function glide(from: THREE.Vector3, to: THREE.Vector3, velocity: THREE.Vector3, settleSec: number, dt: number): void {
@@ -196,6 +206,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   sequencerSpeed = 1,
   tutorialFocusTarget = null,
   targetingActive = false,
+  allyTargetingActive = false,
   isAnimating = false,
   reducedMotion = false,
   parallaxLocked = false,
@@ -204,6 +215,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   shockDimNonce = 0,
   lampOn,
   quality = 'medium',
+  visualStyle = 'clean',
   outcome = 'ongoing',
   arrival = null,
   leaning = false,
@@ -364,6 +376,8 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     activePresetId = cameraOverride;
   } else if (tutorialFocusTarget) {
     activePresetId = getTutorialCameraPreset(tutorialFocusTarget);
+  } else if (allyTargetingActive) {
+    activePresetId = 'ally_target';
   } else if (targetingActive) {
     activePresetId = 'targeting';
   } else if (linger) {
@@ -375,6 +389,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   const isStatueFocus = isStatuePreset(activePresetId);
   const isEnemyHqFocus =
     activePresetId === 'enemy_hq_closeup' || activePresetId === 'enemy_hq_inspect';
+  const isShredderFocus = activePresetId === 'shredder_closeup';
   const isEnemySpotlightFocus = isEnemySpotlightPreset(activePresetId);
   const isManualTopDownTabletop =
     activePresetId === 'tabletop' || activePresetId === 'tabletop_ap_open';
@@ -382,8 +397,10 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     isManualTopDownTabletop ||
     isEnemySpotlightFocus ||
     activePresetId === 'targeting' ||
+    activePresetId === 'ally_target' ||
     (activePresetId as string) === 'action_demo' ||
-    activePresetId === 'tutorial_tabletop_ongoing';
+    activePresetId === 'tutorial_tabletop_ongoing' ||
+    activePresetId === 'tutorial_player_slots';
 
   // Synchronously snap camera position, lookAt, FOV & key spotlight target on initial mount so Frame 0 never drifts
   useLayoutEffect(() => {
@@ -415,7 +432,10 @@ export const CameraRig: React.FC<CameraRigProps> = ({
           TABLETOP_HALF_W_NEEDED / (effH * safeAspect),
         );
         initialFov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(tanHalfV)), 38, 54);
-      } else if (activePresetId === 'enemy_hq_closeup' && camera.aspect < 1.48) {
+      } else if (
+        (activePresetId === 'enemy_hq_closeup' || activePresetId === 'shredder_closeup') &&
+        camera.aspect < 1.48
+      ) {
         const safeAspect = Math.max(0.85, camera.aspect);
         const tanHalfBase = Math.tan(THREE.MathUtils.degToRad(initialPreset.fov * 0.5));
         const reqTan = tanHalfBase * (1.52 / safeAspect);
@@ -492,6 +512,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
       !isAnimating &&
       !isStatueFocus &&
       !isEnemyHqFocus &&
+      !isShredderFocus &&
       !isEnemySpotlightFocus &&
       !tutorialFocusTarget;
     const px = allowParallax ? pointerTarget.current.x * preset.parallaxX : 0;
@@ -507,9 +528,11 @@ export const CameraRig: React.FC<CameraRigProps> = ({
         ? 0.19
         : framed
           ? 0.3
-          : isEnemySpotlightFocus || isEnemyHqFocus || isStatueFocus || tutorialFocusTarget
-            ? 0.28
-            : 0.25;
+          : isShredderFocus
+            ? 0.24
+            : isEnemySpotlightFocus || isEnemyHqFocus || isStatueFocus || tutorialFocusTarget
+              ? 0.28
+              : 0.25;
     let settleSec = sequencerSpeed === 2 && isAnimating ? easeSec * 0.6 : easeSec;
     if (way.litFor < 2.8 && activePresetId === 'overview') {
       settleSec = THREE.MathUtils.lerp(ARRIVAL_SETTLE_SEC, easeSec, THREE.MathUtils.smoothstep(way.litFor, 1.6, 2.8));
@@ -580,12 +603,20 @@ export const CameraRig: React.FC<CameraRigProps> = ({
         );
         const requiredDeg = THREE.MathUtils.radToDeg(2 * Math.atan(tanHalfV));
         baseFov = THREE.MathUtils.clamp(requiredDeg, 38, 54);
-      } else if (activePresetId === 'targeting' && camera.aspect < 1.6) {
+      } else if (
+        (activePresetId === 'targeting' ||
+          activePresetId === 'ally_target' ||
+          activePresetId === 'tutorial_player_slots') &&
+        camera.aspect < 1.6
+      ) {
         const half = Math.tan(THREE.MathUtils.degToRad(preset.fov / 2)) * (1.6 / camera.aspect);
         baseFov = Math.min(68, THREE.MathUtils.radToDeg(2 * Math.atan(half)));
-      } else if (activePresetId === 'enemy_hq_closeup' && camera.aspect < 1.48) {
-        // Aspect-adaptive safe FOV guard for narrow/4:3 displays so the 1.08x Enemy HQ plinth
-        // never clips horizontally while preserving exact 30 deg hero framing on 16:10 & 16:9.
+      } else if (
+        (activePresetId === 'enemy_hq_closeup' || activePresetId === 'shredder_closeup') &&
+        camera.aspect < 1.48
+      ) {
+        // Aspect-adaptive safe FOV guard for narrow/4:3 displays so the 1.08x Enemy HQ plinth or Shredder close-up
+        // never clips horizontally while preserving exact hero framing on 16:10 & 16:9.
         const safeAspect = Math.max(0.85, camera.aspect);
         const tanHalfBase = Math.tan(THREE.MathUtils.degToRad(preset.fov * 0.5));
         const reqTan = tanHalfBase * (1.52 / safeAspect);
@@ -663,20 +694,24 @@ export const CameraRig: React.FC<CameraRigProps> = ({
       );
     }
 
-    // 3. PointLight #1: Soft warm fill behind player illuminating bottom hand cards
+    // 3. PointLight #1: Soft warm fill behind player illuminating bottom hand cards (repurposed for HQ or Shredder close-ups)
     if (handFillLightRef.current) {
       const showHandPool =
         !attractMode &&
         !isStatueFocus &&
         !isEnemyHqFocus &&
+        !isShredderFocus &&
         !isEnemySpotlightFocus &&
         !isManualTopDownTabletop;
-      // The hand and the enemy clock are never lit together, so one lamp serves both
+      // The hand and the close-up instruments are never lit together, so one lamp serves all without adding lights
       const hqFill = activePresetId === 'enemy_hq_inspect' ? 5.8 : activePresetId === 'enemy_hq_closeup' ? 4.8 : 0;
-      const targetHandI = showHandPool ? (isTabletopView ? 2.4 : 3.4) * shockDimFactor * defeatDim : hqFill * shockDimFactor;
-      const tx = hqFill ? -0.1 : isTabletopView ? 0.88 : 0.0;
-      const ty = hqFill ? 1.75 : isTabletopView ? 3.2 : 2.75;
-      const tz = hqFill ? 0.55 : isTabletopView ? 5.95 : 7.35;
+      const shredFill = isShredderFocus ? 5.2 : 0;
+      const targetHandI = showHandPool
+        ? (isTabletopView ? 2.4 : 3.4) * shockDimFactor * defeatDim
+        : (hqFill || shredFill) * shockDimFactor;
+      const tx = shredFill ? 4.45 : hqFill ? -0.1 : isTabletopView ? 0.88 : 0.0;
+      const ty = shredFill ? 1.82 : hqFill ? 1.75 : isTabletopView ? 3.2 : 2.75;
+      const tz = shredFill ? 2.15 : hqFill ? 0.55 : isTabletopView ? 5.95 : 7.35;
       handFillLightRef.current.position.x = THREE.MathUtils.lerp(
         handFillLightRef.current.position.x,
         tx,
@@ -747,12 +782,9 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     scene.environmentIntensity = house;
 
     if (scene.fog instanceof THREE.Fog) {
-      const targetNear = isTabletopView
-        ? BACKGROUND_WINDOW_MOOD.fog.tabletopNear
-        : BACKGROUND_WINDOW_MOOD.fog.overviewNear;
-      const targetFar = isTabletopView
-        ? BACKGROUND_WINDOW_MOOD.fog.tabletopFar
-        : BACKGROUND_WINDOW_MOOD.fog.overviewFar;
+      const fogSpec = visualStyle === 'gritty' ? BACKGROUND_WINDOW_MOOD.fogGritty : BACKGROUND_WINDOW_MOOD.fogClean;
+      const targetNear = isTabletopView ? fogSpec.tabletopNear : fogSpec.overviewNear;
+      const targetFar = isTabletopView ? fogSpec.tabletopFar : fogSpec.overviewFar;
       scene.fog.near = THREE.MathUtils.lerp(scene.fog.near, targetNear, lightLerp);
       scene.fog.far = THREE.MathUtils.lerp(scene.fog.far, targetFar, lightLerp);
     }
@@ -780,8 +812,8 @@ export const CameraRig: React.FC<CameraRigProps> = ({
     <>
       <primitive object={keySpotTarget.current} />
 
-      {/* Subdued Offline PMREM Reflections for metallic brass/gold readability in the dark war-room */}
-      <Environment resolution={quality === 'low' ? 64 : 128} frames={1}>
+      {/* Subdued Offline PMREM Reflections (64px saves 75% VRAM & startup cost vs 128px with identical brass readability) */}
+      <Environment resolution={quality === 'low' ? 32 : 64} frames={1}>
         <Lightformer
           form="rect"
           intensity={0.62}
@@ -839,8 +871,8 @@ export const CameraRig: React.FC<CameraRigProps> = ({
         decay={1.6}
         color="#FFEAD0"
         castShadow={quality !== 'low'}
-        shadow-mapSize-width={1024}
-        shadow-mapSize-height={1024}
+        shadow-mapSize-width={getQualityConfig(quality).shadowMapSize}
+        shadow-mapSize-height={getQualityConfig(quality).shadowMapSize}
         shadow-camera-near={1.0}
         shadow-camera-far={16}
         shadow-bias={-0.0003}

@@ -6,7 +6,16 @@ export type TutorialFocusTarget =
   | 'enemy'
   | 'statues'
   | 'hand_hq'
-  | 'tabletop_ongoing';
+  | 'tabletop_ongoing'
+  | 'player_hq'
+  | 'enemy_hq'
+  | 'statue_ct'
+  | 'statue_fs'
+  | 'statue_ro'
+  | 'statues_all'
+  | 'player_slots'
+  | 'console'
+  | 'shredder';
 
 export type CameraPresetId =
   | 'attract'
@@ -15,6 +24,7 @@ export type CameraPresetId =
   | 'tabletop'
   | 'tabletop_ap_open'
   | 'targeting'
+  | 'ally_target'
   | 'action_demo'
   | 'policy_refund'
   | 'statue_ct'
@@ -41,7 +51,12 @@ export type CameraPresetId =
   | 'tutorial_enemy'
   | 'tutorial_statues'
   | 'tutorial_hand_hq'
-  | 'tutorial_tabletop_ongoing';
+  | 'tutorial_tabletop_ongoing'
+  | 'tutorial_player_hq'
+  | 'tutorial_player_slots'
+  | 'tutorial_console'
+  | 'tutorial_shredder'
+  | 'shredder_closeup';
 
 export interface CameraPresetSpec {
   position: [number, number, number];
@@ -192,9 +207,9 @@ export const TELEGRAM_LEAN = (() => {
 })();
 
 const STATUE_ALL_SPEC: CameraPresetSpec = {
-  position: [0.48, 4.02, 6.2],
-  lookAt: [-5.1, 0.9, 0.12],
-  fov: 35,
+  position: [1.55, 3.85, 2.85],
+  lookAt: [-5.2, 0.9, 0.15],
+  fov: 34,
   parallaxX: 0.06,
   parallaxY: 0.03,
 };
@@ -255,6 +270,15 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPresetSpec> = {
     parallaxX: 0.03,
     parallaxY: 0.02,
   },
+  // Dedicated ally-target selection view: frames all 5 central player slots (X∈[-3.05,+2.85], Z≈1.0) cleanly
+  // with zero clipping on 16:9/16:10 (CameraRig widens FOV on <1.6) and 100% clear of the Banker's coat/sleeves.
+  ally_target: {
+    position: [-0.1, 5.45, 2.45],
+    lookAt: [-0.1, 0.04, 0.9],
+    fov: 44,
+    parallaxX: 0.02,
+    parallaxY: 0.012,
+  },
   // Angled 3D combat & card-play choreography camera (decoupled from manual top-down `tabletop`)
   policy_refund: {
     position: [-0.1, 2.18, 5.02],
@@ -268,17 +292,17 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPresetSpec> = {
     parallaxX: 0.08,
     parallaxY: 0.04,
   },
-  // 1-Statue Close-Ups
+  // 1-Statue Close-Ups (16:9 frustum-verified 100% clear of Banker's right sleeve & coat hem)
   statue_ct: {
-    position: [-2.3, 3.4, 2.8],
-    lookAt: [-4.8, 1.04, -1.9],
+    position: [-1.1, 3.15, 0.85],
+    lookAt: [-5.05, 1.05, -1.92],
     fov: 28,
     parallaxX: 0,
     parallaxY: 0,
   },
   statue_fs: {
-    position: [-2.52, 3.1, 4.55],
-    lookAt: [-5.16, 0.84, 0.02],
+    position: [-1.65, 2.95, 2.85],
+    lookAt: [-5.25, 0.85, 0.0],
     fov: 28,
     parallaxX: 0,
     parallaxY: 0,
@@ -290,28 +314,22 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPresetSpec> = {
     parallaxX: 0,
     parallaxY: 0,
   },
-  // 2-Statue Close-Ups (Req #12: dynamic multi-statue framing)
+  // 2-Statue Close-Ups (Req #12: dynamic multi-statue framing, 16:9 verified clear of Banker)
   statue_ct_fs: {
-    position: [-0.88, 3.75, 4.45],
-    lookAt: [-5.0, 1.0, -0.95],
+    position: [0.25, 3.55, 2.25],
+    lookAt: [-5.15, 0.98, -0.95],
     fov: 32,
     parallaxX: 0,
     parallaxY: 0,
   },
   statue_fs_ro: {
-    position: [-0.88, 3.5, 6.35],
-    lookAt: [-5.18, 0.78, 0.98],
+    position: [-0.35, 3.35, 4.95],
+    lookAt: [-5.25, 0.78, 0.98],
     fov: 32,
     parallaxX: 0,
     parallaxY: 0,
   },
-  statue_ct_ro: {
-    position: [0.48, 4.02, 6.2],
-    lookAt: [-5.1, 0.9, 0.12],
-    fov: 35,
-    parallaxX: 0,
-    parallaxY: 0,
-  },
+  statue_ct_ro: STATUE_ALL_SPEC,
   // 3-Statue Full Diagonal Inspection (`statues` mode & 3-statue effects)
   statue_all: STATUE_ALL_SPEC,
   statue_group: STATUE_ALL_SPEC,
@@ -332,15 +350,13 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPresetSpec> = {
     parallaxX: 0,
     parallaxY: 0,
   },
-  // Manual Enemy HQ inspection view: instrument anchored lower-center + upcoming enemy cards arrayed above
-  // Pixel-verified across 1920x1080, 1440x900, 1280x720, and 1024x768:
-  // - Archival header plaque top >= 139px @ 1280x720 (>= 174px @ 1440x900), clear of 2-row Top HUD
-  // - Per-card role tags clear instrument roof crest by >= 15.8px @ 1280x720 (>= 19.7px @ 1440x900)
-  // - Cards & instrument horizontally aligned (~451..989px @ 1440x900), >= 90px clear of left-docked CardInspector
+  // Manual Enemy HQ inspection view: full Banker silhouette (hat + face) framed above the instrument,
+  // with NextWaveCards3D hanging cleanly on both flanks and the reinforcement ticket centered between
+  // the clock roof and the Banker's chin. Verified across 16:9, 16:10, and 4:3 for 1/2/3 cards.
   enemy_hq_inspect: {
-    position: [-0.1, 1.68, 4.24],
-    lookAt: [-0.1, 1.46, -2.2],
-    fov: 34,
+    position: [-0.1, 2.12, 5.52],
+    lookAt: [-0.1, 2.26, -2.2],
+    fov: 38,
     parallaxX: 0.02,
     parallaxY: 0.01,
   },
@@ -425,9 +441,9 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPresetSpec> = {
     parallaxY: 0,
   },
   tutorial_statues: {
-    position: [0.05, 4.35, 6.95],
-    lookAt: [-5.1, 0.76, 0.55],
-    fov: 38,
+    position: [1.6, 4.15, 2.95],
+    lookAt: [-5.2, 0.82, 0.28],
+    fov: 35,
     parallaxX: 0,
     parallaxY: 0,
   },
@@ -444,6 +460,44 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPresetSpec> = {
     fov: 36,
     parallaxX: 0,
     parallaxY: 0,
+  },
+  tutorial_player_hq: {
+    position: [-0.1, 2.65, 5.85],
+    lookAt: [-0.1, 0.08, 2.85],
+    fov: 32,
+    parallaxX: 0,
+    parallaxY: 0,
+  },
+  tutorial_player_slots: {
+    position: [-0.1, 5.45, 2.45],
+    lookAt: [-0.1, 0.04, 0.9],
+    fov: 44,
+    parallaxX: 0,
+    parallaxY: 0,
+  },
+  tutorial_console: {
+    position: [2.25, 2.45, 5.55],
+    lookAt: [3.72, 0.3, 2.92],
+    fov: 30,
+    parallaxX: 0,
+    parallaxY: 0,
+  },
+  tutorial_shredder: {
+    position: [3.2, 2.85, 3.65],
+    lookAt: [5.45, 0.45, 0.18],
+    fov: 30,
+    parallaxX: 0,
+    parallaxY: 0,
+  },
+  // Vestibular-safe (|Δyaw| = 19.1° <= 23°, roll === 0) close-up framing the IR-46 Card Shredder:
+  // captures the full queued cards above the sloped steel hopper, counter-rotating serrated cutter rollers,
+  // crimson warning beacon, live `06 / 10` curved mechanical odometer drums, and falling strips in the wire basket.
+  shredder_closeup: {
+    position: [4.46, 2.08, 2.98],
+    lookAt: [5.40, 0.80, 0.20],
+    fov: 31,
+    parallaxX: 0.012,
+    parallaxY: 0.008,
   },
 };
 
@@ -465,10 +519,28 @@ export function getTutorialCameraPreset(target: TutorialFocusTarget): CameraPres
   switch (target) {
     case 'enemy':
       return 'tutorial_enemy';
+    case 'enemy_hq':
+      return 'enemy_hq_closeup';
+    case 'player_hq':
+      return 'tutorial_player_hq';
+    case 'statue_ct':
+      return 'statue_ct';
+    case 'statue_fs':
+      return 'statue_fs';
+    case 'statue_ro':
+      return 'statue_ro';
+    case 'statues_all':
+      return 'statue_all';
     case 'statues':
       return 'tutorial_statues';
     case 'hand_hq':
       return 'tutorial_hand_hq';
+    case 'player_slots':
+      return 'tutorial_player_slots';
+    case 'console':
+      return 'tutorial_console';
+    case 'shredder':
+      return 'tutorial_shredder';
     case 'tabletop_ongoing':
       return 'tutorial_tabletop_ongoing';
   }
@@ -783,8 +855,24 @@ export function getSettlementCameraPose(
   const hit = settlementPoseCache.get(key);
   if (hit) return hit;
 
+  // Single-zone statue settlement: reuse yawed safe STATUE_ALL_SPEC so the right frustum never clips Banker's sleeve/coat.
+  if (framed.length === 1 && framed[0] === 'statues') {
+    const safeFov =
+      roundedAspect < 1.6
+        ? Math.min(48, (Math.atan(Math.tan((STATUE_ALL_SPEC.fov * Math.PI) / 360) * (1.6 / roundedAspect)) * 360) / Math.PI)
+        : STATUE_ALL_SPEC.fov;
+    const pose: SettlementCameraPose = {
+      position: [...STATUE_ALL_SPEC.position],
+      lookAt: [...STATUE_ALL_SPEC.lookAt],
+      fov: safeFov,
+    };
+    settlementPoseCache.set(key, pose);
+    return pose;
+  }
+
   const fov = framed.length >= 3 ? 38 : framed.length === 2 ? 35 : 31;
-  const pitch = (framed.length === 1 && framed[0] === 'statues' ? 24 : 43) * (Math.PI / 180);
+  // Steeper downward pitch (50 deg) keeps settlement close-ups focused on the tabletop rather than the Banker's torso behind it.
+  const pitch = 50 * (Math.PI / 180);
   const sin = Math.sin(pitch);
   const cos = Math.cos(pitch);
   const tanV = Math.tan((fov * Math.PI) / 360);

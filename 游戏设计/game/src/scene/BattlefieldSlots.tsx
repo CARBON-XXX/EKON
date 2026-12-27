@@ -17,7 +17,7 @@ import type {
 import { CARD_CATALOG } from '../engine/cards';
 import { isHistoricalEventCard } from '../engine/argentinaCampaign';
 import { Card3D } from './Card3D';
-import { getOrCreateCardTexture } from './CardTextureCache';
+import { getOrCreateCardTexture, releaseCardTexture, retainCardTexture } from './CardTextureCache';
 import { getParticleSystem } from './fx/ParticleSystem3D';
 import {
   ENEMY_ONGOING_POSITIONS,
@@ -78,6 +78,14 @@ export interface BattlefieldSlotsProps {
   lang: LanguageMode;
   validEnemyTargetIds: string[];
   validShieldTargetIds: string[];
+  /** Active non-stalled player projects eligible for targeting (Forward Guidance / KfW) */
+  validProjectTargetIds?: string[];
+  /** Active enemy macro regimes eligible for removal targeting (Rodrigazo / DM Reform) */
+  validEnemyOngoingTargetIds?: string[];
+  /** Locked step-1 target instanceId during two-step dual-target or swap-line selection */
+  lockedTargetId?: string | null;
+  /** True while player is selecting an allied target (drives warm gold / emerald resonance aura) */
+  targetingAllyPhase?: boolean;
   minionLunge?: MinionLungeTrigger | null;
   minionHit?: MinionHitTrigger | null;
   minionIncapacitate?: MinionIncapacitateTrigger | null;
@@ -99,6 +107,8 @@ export interface BattlefieldSlotsProps {
   highlightedRegimeNonce?: number;
   onTargetEnemy: (instanceId: string) => void;
   onTargetShield: (instanceId: string) => void;
+  onTargetProject?: (instanceId: string) => void;
+  onTargetEnemyOngoing?: (instanceId: string) => void;
   onSelectUndoPolicy?: (playId: string) => void;
   onHoverTarget?: (target: { pos: [number, number, number]; hostile: boolean } | null) => void;
   onInspectBoardCard: (
@@ -566,6 +576,143 @@ const AutoUnitBronzeEmblem: React.FC<{ position: [number, number, number] }> = (
   );
 };
 
+let sharedAllyAuraGeo: THREE.PlaneGeometry | null = null;
+
+function getSharedAllyAuraGeo(): THREE.PlaneGeometry {
+  if (sharedAllyAuraGeo) return sharedAllyAuraGeo;
+  const geo = new THREE.PlaneGeometry(1.56, 2.24);
+  geo.rotateX(-Math.PI / 2);
+  sharedAllyAuraGeo = geo;
+  return geo;
+}
+
+type ResonanceAuraVariant = 'ally' | 'locked' | 'enemy_regime';
+
+function createResonanceAuraMaterial(variant: ResonanceAuraVariant): THREE.ShaderMaterial {
+  const isLocked = variant === 'locked';
+  const isEnemyRegime = variant === 'enemy_regime';
+  const colA = isEnemyRegime
+    ? new THREE.Color('#E34D3C')
+    : isLocked
+      ? new THREE.Color('#FAD36B')
+      : new THREE.Color('#EFC357');
+  const colB = isEnemyRegime
+    ? new THREE.Color('#F2A85C')
+    : isLocked
+      ? new THREE.Color('#9BF0C7')
+      : new THREE.Color('#69D6A3');
+
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uReducedMotion: { value: 0 },
+      uLocked: { value: isLocked ? 1 : 0 },
+      uColorA: { value: colA },
+      uColorB: { value: colB },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uReducedMotion;
+      uniform float uLocked;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      varying vec2 vUv;
+
+      float roundedBoxSdf(vec2 p, vec2 b, float r) {
+        vec2 q = abs(p) - b + vec2(r);
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+      }
+
+      void main() {
+        vec2 p = (vUv - 0.5) * vec2(1.56, 2.24);
+        float d = roundedBoxSdf(p, vec2(0.57, 0.87), 0.09);
+
+        // Soft outer resonance halo + crisp inner architectural hairline border
+        float outerGlow = exp(-abs(d - 0.05) * 9.5) * 0.72;
+        float innerRim = exp(-abs(d + 0.01) * 34.0) * 1.15;
+        float breathe = uReducedMotion > 0.5
+          ? 0.88
+          : 0.74 + 0.26 * sin(uTime * mix(3.4, 5.2, uLocked));
+
+        // Dual counter-traveling luminous resonance glints along the card perimeter
+        float angle = atan(p.y, p.x);
+        float orbit = uReducedMotion > 0.5 ? 0.0 : uTime * mix(1.45, 2.1, uLocked);
+        float glint1 = 0.5 + 0.5 * sin(angle * 2.0 - orbit);
+        float glint2 = 0.5 + 0.5 * cos(angle * 2.0 + orbit * 0.72);
+        float shimmer = pow(glint1, 2.2) * 0.65 + pow(glint2, 2.4) * 0.45;
+
+        // Subtle engraved corner ticks so locked/selectable slots read unmistakably on the dark felt
+        vec2 cornerP = abs(p) - vec2(0.58, 0.88);
+        float cornerMask = smoothstep(0.18, 0.02, length(cornerP)) * exp(-abs(d - 0.03) * 24.0);
+
+        vec3 col = mix(uColorA, uColorB, clamp(glint2 * 0.68 + uLocked * 0.18, 0.0, 1.0));
+        col += vec3(1.0, 0.96, 0.84) * (innerRim * 0.35 + cornerMask * 0.55);
+
+        float alpha = (outerGlow * (0.55 + 0.45 * shimmer) + innerRim * (0.72 + 0.28 * shimmer) + cornerMask * 0.52) * breathe;
+        alpha *= mix(0.84, 1.0, uLocked);
+        if (alpha <= 0.004) discard;
+
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Warm Gold / Emerald-Teal Resonance Halo & Buoyant Rising Shimmer for Selectable Allied Slots
+ * (also renders locked step-1 beacons and enemy-regime repeal target rings with zero real-time lights).
+ */
+const AllyResonanceAura3D: React.FC<{
+  position: [number, number, number];
+  variant?: ResonanceAuraVariant;
+  scale?: number;
+  reducedMotion?: boolean;
+}> = ({ position, variant = 'ally', scale = 1, reducedMotion = false }) => {
+  const mat = useMemo(() => createResonanceAuraMaterial(variant), [variant]);
+  const emitAccumRef = useRef(0);
+
+  useEffect(() => () => mat.dispose(), [mat]);
+
+  useFrame(({ clock }, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    mat.uniforms.uTime.value = clock.elapsedTime;
+    mat.uniforms.uReducedMotion.value = reducedMotion ? 1 : 0;
+
+    if (variant !== 'enemy_regime' && !reducedMotion) {
+      emitAccumRef.current += dt;
+      const interval = variant === 'locked' ? 0.36 : 0.28;
+      if (emitAccumRef.current >= interval) {
+        emitAccumRef.current = 0;
+        getParticleSystem().allyAuraTick(position, variant === 'locked' ? 'locked' : 'ally');
+      }
+    }
+  });
+
+  return (
+    <mesh
+      position={[position[0], Math.max(0.032, position[1]), position[2]]}
+      scale={[scale, 1, scale]}
+      geometry={getSharedAllyAuraGeo()}
+      material={mat}
+      raycast={NOOP_RAYCAST}
+      renderOrder={5}
+    />
+  );
+};
+
 let sharedVanishCardGeo: THREE.PlaneGeometry | null = null;
 
 function getSharedVanishCardGeo(): THREE.PlaneGeometry {
@@ -749,6 +896,11 @@ const VanishingStagedCard3D: React.FC<{
     [cardTex, item.isIntl, isUndo, reducedMotion],
   );
 
+  useEffect(() => {
+    retainCardTexture(cardTex);
+    return () => releaseCardTexture(cardTex);
+  }, [cardTex]);
+
   useEffect(() => () => cardMat.dispose(), [cardMat]);
 
   useFrame(({ clock }, rawDelta) => {
@@ -922,6 +1074,11 @@ const VanishingOngoingCard3D: React.FC<{
     [cardTex, trigger.isIntl, reducedMotion],
   );
 
+  useEffect(() => {
+    retainCardTexture(cardTex);
+    return () => releaseCardTexture(cardTex);
+  }, [cardTex]);
+
   useEffect(() => () => cardMat.dispose(), [cardMat]);
 
   useFrame(({ clock }, rawDelta) => {
@@ -1017,6 +1174,10 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
   lang,
   validEnemyTargetIds,
   validShieldTargetIds,
+  validProjectTargetIds = [],
+  validEnemyOngoingTargetIds = [],
+  lockedTargetId = null,
+  targetingAllyPhase = false,
   minionLunge = null,
   minionHit = null,
   minionIncapacitate = null,
@@ -1031,6 +1192,8 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
   highlightedRegimeNonce = 0,
   onTargetEnemy,
   onTargetShield,
+  onTargetProject,
+  onTargetEnemyOngoing,
   onSelectUndoPolicy,
   onHoverTarget,
   onInspectBoardCard,
@@ -1181,6 +1344,7 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
       {enemyMinions.map((m) => {
         const colX = SLOT_COLUMNS_X[Math.max(0, Math.min(4, m.slotIndex))];
         const isIncapacitated = Boolean(m.incapacitated || m.hp <= 0);
+        const isLockedEnemy = !isIncapacitated && !undoSelecting && lockedTargetId === m.instanceId;
         const isTarget = !isIncapacitated && !undoSelecting && validEnemyTargetIds.includes(m.instanceId);
         const isSpotlighted = Boolean(
           enemySpotlight &&
@@ -1210,11 +1374,11 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
               incapacitateNonce={myIncapacitate}
               position={[
                 colX,
-                isSpotlighted ? 0.24 : isTarget ? 0.14 : isIncapacitated ? 0.025 : 0.04,
+                isSpotlighted ? 0.24 : isLockedEnemy ? 0.16 : isTarget ? 0.14 : isIncapacitated ? 0.025 : 0.04,
                 ENEMY_ROW_Z,
               ]}
               rotation={[isSpotlighted ? -Math.PI / 2 + 0.24 : -Math.PI / 2, 0, 0]}
-              scale={isSpotlighted ? 0.96 : 0.86}
+              scale={isSpotlighted ? 0.96 : isLockedEnemy ? 0.9 : 0.86}
               smoothLambda={isSpotlighted ? 6.5 : 12}
               lungeNonce={myLunge}
               lungeDirZ={1}
@@ -1226,11 +1390,13 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
                   ? 'none'
                   : isSpotlighted
                     ? 'target_red'
-                    : isTarget
-                      ? 'target_gold'
-                      : m.tauntBoss
-                        ? 'target_red'
-                        : 'none'
+                    : isLockedEnemy
+                      ? 'selected'
+                      : isTarget
+                        ? 'target_gold'
+                        : m.tauntBoss
+                          ? 'target_red'
+                          : 'none'
               }
               onClick={(e) => {
                 if (statuesView) return;
@@ -1273,6 +1439,13 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
                 isSource={m.enemyRole === 'booster'}
               />
             )}
+            {isLockedEnemy && (
+              <AllyResonanceAura3D
+                position={[colX, 0.036, ENEMY_ROW_Z]}
+                variant="locked"
+                reducedMotion={reducedMotion}
+              />
+            )}
           </group>
         );
       })}
@@ -1284,6 +1457,7 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
         const undoUnitHighlight = isUndoableUnit
           ? resolveUndoHighlight(m.playedThisTurnPlayId)
           : null;
+        const isLockedShield = !undoSelecting && lockedTargetId === m.instanceId;
         const isTarget = !undoSelecting && validShieldTargetIds.includes(m.instanceId);
         const myLunge =
           minionLunge && minionLunge.instanceId === m.instanceId ? minionLunge.nonce : 0;
@@ -1309,9 +1483,23 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
               baseMaxHp={m.baseMaxHp}
               isIntl={isIntlUnit}
               historicalEvent={isHistBoardCard(m.cardId)}
-              position={[colX, isUndoableUnit ? 0.18 : isTarget ? 0.14 : 0.04, PLAYER_ROW_Z]}
+              position={[
+                colX,
+                isUndoableUnit ? 0.18 : isLockedShield ? 0.17 : isTarget ? 0.15 : 0.04,
+                PLAYER_ROW_Z,
+              ]}
               rotation={[-Math.PI / 2, 0, 0]}
-              scale={isUndoableUnit ? (undoUnitHighlight === 'selected' ? 0.93 : 0.9) : 0.86}
+              scale={
+                isUndoableUnit
+                  ? undoUnitHighlight === 'selected'
+                    ? 0.93
+                    : 0.9
+                  : isLockedShield
+                    ? 0.91
+                    : isTarget && targetingAllyPhase
+                      ? 0.89
+                      : 0.86
+              }
               lungeNonce={myLunge}
               lungeDirZ={-1}
               hitNonce={myHit}
@@ -1320,7 +1508,10 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
               activationIntensity={myAct?.intensity ?? 1}
               reducedMotion={reducedMotion}
               disableRaycast={statuesView}
-              highlightMode={undoUnitHighlight ?? (isTarget ? 'target_gold' : 'none')}
+              highlightMode={
+                undoUnitHighlight ??
+                (isLockedShield ? 'selected' : isTarget ? 'target_gold' : 'none')
+              }
               onClick={(e) => {
                 if (statuesView) return;
                 e.stopPropagation();
@@ -1346,7 +1537,7 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
                 }
                 if (isTarget) {
                   document.body.style.cursor = 'pointer';
-                  onHoverTarget?.({ pos: [colX, 0.22, PLAYER_ROW_Z], hostile: false });
+                  onHoverTarget?.({ pos: [colX, 0.24, PLAYER_ROW_Z], hostile: false });
                 }
               }}
               onPointerOut={() => {
@@ -1369,6 +1560,13 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
               />
             ) : (
               <AutoUnitBronzeEmblem position={[colX + 0.36, 0.08, PLAYER_ROW_Z - 0.56]} />
+            )}
+            {(isTarget || isLockedShield) && (
+              <AllyResonanceAura3D
+                position={[colX, 0.036, PLAYER_ROW_Z]}
+                variant={isLockedShield ? 'locked' : 'ally'}
+                reducedMotion={reducedMotion}
+              />
             )}
           </group>
         );
@@ -1499,22 +1697,13 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
         const undoRegimeHighlight = isUndoableRegime
           ? resolveUndoHighlight(reg.playedThisTurnPlayId)
           : null;
+        const isProjectTarget = !undoSelecting && validProjectTargetIds.includes(reg.instanceId);
+        const isLockedProject = !undoSelecting && lockedTargetId === reg.instanceId;
         const isLockHighlighted = highlightedRegimeInstanceId === reg.instanceId;
         const myAct = latestActivationByKey.get(`player_ongoing:${reg.instanceId}`);
         const myLockPulse = isLockHighlighted ? highlightedRegimeNonce : 0;
         const isIntl = Boolean(CARD_CATALOG[reg.cardId]?.origin?.startsWith('intl_'));
         const isHistOngoing = isHistBoardCard(reg.cardId);
-        const projectTexture =
-          typeof reg.projectTarget === 'number' && reg.projectTarget > 0
-            ? getOrCreateCardTexture({
-                cardId: reg.cardId,
-                practiceFace: practice?.faces[reg.cardId],
-                lang,
-                stamped: true,
-                historicalEvent: isHistOngoing,
-                ongoing: reg,
-              })
-            : null;
 
         return (
           <group key={reg.instanceId}>
@@ -1522,13 +1711,31 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
               cardId={reg.cardId}
               practiceFace={practice?.faces[reg.cardId]}
               lang={lang}
+              ongoing={reg}
               stamped
               isIntl={isIntl}
               historicalEvent={isHistOngoing}
-              textureOverride={projectTexture}
-              position={isUndoableRegime ? [pos[0], pos[1] + 0.14, pos[2]] : pos}
+              position={
+                isUndoableRegime
+                  ? [pos[0], pos[1] + 0.14, pos[2]]
+                  : isLockedProject
+                    ? [pos[0], pos[1] + 0.13, pos[2]]
+                    : isProjectTarget
+                      ? [pos[0], pos[1] + 0.11, pos[2]]
+                      : pos
+              }
               rotation={[-Math.PI / 2, 0, 0]}
-              scale={isUndoableRegime ? (undoRegimeHighlight === 'selected' ? 0.93 : 0.9) : 0.86}
+              scale={
+                isUndoableRegime
+                  ? undoRegimeHighlight === 'selected'
+                    ? 0.93
+                    : 0.9
+                  : isLockedProject
+                    ? 0.91
+                    : isProjectTarget && targetingAllyPhase
+                      ? 0.89
+                      : 0.86
+              }
               pulseNonce={myLockPulse}
               activationNonce={myAct?.nonce ?? 0}
               activationTone={myAct?.tone ?? (isIntl ? 'prussian' : 'gold')}
@@ -1536,7 +1743,14 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
               reducedMotion={reducedMotion}
               disableRaycast={statuesView}
               highlightMode={
-                undoRegimeHighlight ?? (isLockHighlighted ? 'target_red' : 'none')
+                undoRegimeHighlight ??
+                (isLockedProject
+                  ? 'selected'
+                  : isProjectTarget
+                    ? 'target_gold'
+                    : isLockHighlighted
+                      ? 'target_red'
+                      : 'none')
               }
               onClick={(e) => {
                 if (statuesView) return;
@@ -1544,6 +1758,8 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
                 if (isUndoableRegime && reg.playedThisTurnPlayId) {
                   setHoveredUndoPlayId(null);
                   onSelectUndoPolicy?.(reg.playedThisTurnPlayId);
+                } else if (isProjectTarget) {
+                  onTargetProject?.(reg.instanceId);
                 } else if (!undoSelecting) {
                   hoveredInspectKeyRef.current = `ongoing:${reg.instanceId}`;
                   onInspectBoardCard(reg.cardId, reg.instanceId);
@@ -1559,17 +1775,24 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
                   hoveredInspectKeyRef.current = `ongoing:${reg.instanceId}`;
                   onInspectBoardCard(reg.cardId, reg.instanceId);
                 }
+                if (isProjectTarget) {
+                  document.body.style.cursor = 'pointer';
+                  onHoverTarget?.({ pos: [pos[0], 0.24, pos[2]], hostile: false });
+                }
               }}
               onPointerOut={() => {
                 if (statuesView) return;
                 if (isUndoableRegime && reg.playedThisTurnPlayId) {
                   setHoveredUndoPlayId((prev) => (prev === reg.playedThisTurnPlayId ? null : prev));
-                  document.body.style.cursor = 'auto';
                 }
                 if (hoveredInspectKeyRef.current === `ongoing:${reg.instanceId}`) {
                   hoveredInspectKeyRef.current = null;
                   onInspectBoardCard(null, null);
                 }
+                if (isProjectTarget) {
+                  onHoverTarget?.(null);
+                }
+                document.body.style.cursor = 'auto';
               }}
             />
             <RegimeProjectMarker3D
@@ -1577,6 +1800,13 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
               progress={reg.projectProgress}
               target={reg.projectTarget}
             />
+            {(isProjectTarget || isLockedProject) && (
+              <AllyResonanceAura3D
+                position={[pos[0], 0.036, pos[2]]}
+                variant={isLockedProject ? 'locked' : 'ally'}
+                reducedMotion={reducedMotion}
+              />
+            )}
           </group>
         );
       })}
@@ -1595,41 +1825,62 @@ export const BattlefieldSlots: React.FC<BattlefieldSlotsProps> = ({
       {/* Enemy Ongoing Sub-Slot (Upper Right, if active) */}
       {enemyOngoing.map((reg, idx) => {
         const pos = ENEMY_ONGOING_POSITIONS[Math.min(idx, 2)];
+        const isEnemyRegimeTarget =
+          !undoSelecting && validEnemyOngoingTargetIds.includes(reg.instanceId);
         return (
-          <Card3D
-            key={reg.instanceId}
-            cardId={reg.cardId}
-            practiceFace={practice?.faces[reg.cardId]}
-            lang={lang}
-            position={pos}
-            rotation={[-Math.PI / 2, 0, 0.04 * (idx - 1)]}
-            scale={0.58}
-            disableRaycast={statuesView}
-            highlightMode="target_red"
-            onClick={(e) => {
-              if (statuesView) return;
-              e.stopPropagation();
-              if (!undoSelecting) {
-                hoveredInspectKeyRef.current = `enemyOngoing:${reg.instanceId}`;
-                onInspectBoardCard(reg.cardId, null);
-              }
-            }}
-            onPointerOver={(e) => {
-              if (statuesView) return;
-              e.stopPropagation();
-              if (!undoSelecting) {
-                hoveredInspectKeyRef.current = `enemyOngoing:${reg.instanceId}`;
-                onInspectBoardCard(reg.cardId, null);
-              }
-            }}
-            onPointerOut={() => {
-              if (statuesView) return;
-              if (hoveredInspectKeyRef.current === `enemyOngoing:${reg.instanceId}`) {
-                hoveredInspectKeyRef.current = null;
-                onInspectBoardCard(null, null);
-              }
-            }}
-          />
+          <group key={reg.instanceId}>
+            <Card3D
+              cardId={reg.cardId}
+              practiceFace={practice?.faces[reg.cardId]}
+              lang={lang}
+              position={[pos[0], isEnemyRegimeTarget ? 0.14 : pos[1], pos[2]]}
+              rotation={[-Math.PI / 2, 0, isEnemyRegimeTarget ? 0 : 0.04 * (idx - 1)]}
+              scale={isEnemyRegimeTarget ? 0.72 : 0.58}
+              disableRaycast={statuesView}
+              highlightMode={isEnemyRegimeTarget ? 'target_gold' : 'target_red'}
+              onClick={(e) => {
+                if (statuesView) return;
+                e.stopPropagation();
+                if (isEnemyRegimeTarget) {
+                  onTargetEnemyOngoing?.(reg.instanceId);
+                } else if (!undoSelecting) {
+                  hoveredInspectKeyRef.current = `enemyOngoing:${reg.instanceId}`;
+                  onInspectBoardCard(reg.cardId, null);
+                }
+              }}
+              onPointerOver={(e) => {
+                if (statuesView) return;
+                e.stopPropagation();
+                if (!undoSelecting) {
+                  hoveredInspectKeyRef.current = `enemyOngoing:${reg.instanceId}`;
+                  onInspectBoardCard(reg.cardId, null);
+                }
+                if (isEnemyRegimeTarget) {
+                  document.body.style.cursor = 'pointer';
+                  onHoverTarget?.({ pos: [pos[0], 0.22, pos[2]], hostile: true });
+                }
+              }}
+              onPointerOut={() => {
+                if (statuesView) return;
+                if (hoveredInspectKeyRef.current === `enemyOngoing:${reg.instanceId}`) {
+                  hoveredInspectKeyRef.current = null;
+                  onInspectBoardCard(null, null);
+                }
+                if (isEnemyRegimeTarget) {
+                  onHoverTarget?.(null);
+                  document.body.style.cursor = 'auto';
+                }
+              }}
+            />
+            {isEnemyRegimeTarget && (
+              <AllyResonanceAura3D
+                position={[pos[0], 0.036, pos[2]]}
+                variant="enemy_regime"
+                scale={0.78}
+                reducedMotion={reducedMotion}
+              />
+            )}
+          </group>
         );
       })}
     </group>

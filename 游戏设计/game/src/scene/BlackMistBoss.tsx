@@ -22,7 +22,7 @@ import {
 import type { HandPose } from './bankerDeal';
 import { cardDealer } from './cardDealer';
 import { houseLights } from './houseLights';
-import { preloadPictures, usePictures } from './tablePictures';
+import { preloadPictures, usePictures, useStyledGLTF, useTableVisualStyle } from './tablePictures';
 import { audioDirector } from '../audio/AudioDirector';
 import {
   BANKER_ARM_URLS,
@@ -39,7 +39,12 @@ import {
   createBankerSleeves,
   createBankerSmoke,
 } from './bankerMaterials';
-import { getOrCreateCardTexture, getOrCreateFinalReckoningTexture } from './CardTextureCache';
+import {
+  getOrCreateCardTexture,
+  getOrCreateFinalReckoningTexture,
+  releaseCardTexture,
+  retainCardTexture,
+} from './CardTextureCache';
 import type {
   BossCurseFlingTrigger,
   BossHandSlamTrigger,
@@ -63,6 +68,8 @@ export interface BlackMistBossProps {
   enemyNextAction?: EnemyNextActionPreview;
   /** Hides floating side preview cards when Enemy HQ close-up / upcoming showcase takes over */
   hidePreviewCard?: boolean;
+  /** Smoothly fades out coat, head, arms, hands and smoke during close-up views (auto-yields while dealing/attacking) */
+  hideBodyInCloseup?: boolean;
   attackNonce: number;
   curseNonce: number;
   damageNonce: number;
@@ -401,6 +408,72 @@ function createEyeHaloTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Injects a smooth close-up fade uniform into baked ShaderMaterials without touching bankerMaterials.ts. */
+function patchCloseupFade(mat: THREE.ShaderMaterial, fadeUniform: { value: number }): THREE.ShaderMaterial {
+  mat.uniforms.uCloseupFade = fadeUniform;
+  mat.fragmentShader = mat.fragmentShader
+    .replace('void main() {', 'uniform float uCloseupFade;\nvoid main() {')
+    .replace(
+      '#include <colorspace_fragment>',
+      `#include <colorspace_fragment>
+      if (uCloseupFade < 0.995) {
+        gl_FragColor.a = uCloseupFade;
+      }`,
+    );
+  mat.needsUpdate = true;
+  return mat;
+}
+
+/** Switches between opaque BANKER_ALPHA writes (fade=1) and FilmGrade-safe alpha-preserving fade (fade<1). */
+function syncFadeBlending(mat: THREE.Material, fade: number, isShader: boolean): void {
+  const fading = fade < 0.995;
+  if (mat.transparent !== fading) {
+    mat.transparent = fading;
+    mat.depthWrite = !fading;
+    if (isShader) {
+      if (fading) {
+        mat.blending = THREE.CustomBlending;
+        mat.blendSrc = THREE.SrcAlphaFactor;
+        mat.blendDst = THREE.OneMinusSrcAlphaFactor;
+        mat.blendSrcAlpha = THREE.ZeroFactor;
+        mat.blendDstAlpha = THREE.OneFactor;
+      } else {
+        mat.blending = THREE.NormalBlending;
+      }
+    }
+    mat.needsUpdate = true;
+  }
+  if (!isShader) {
+    mat.opacity = fade;
+  }
+}
+
+const INTENT_FONT_EN =
+  '"Avenir Next Condensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif';
+const INTENT_FONT_ZH_TOP = '"Songti SC", "STSong", "Kaiti SC", "Times New Roman", serif';
+const INTENT_FONT_ZH_SUB = '"Times New Roman", "Kaiti SC", serif';
+
+function isMostlyLatin(text: string): boolean {
+  return !/[\u4e00-\u9fff]/.test(text);
+}
+
+function fitIntentFont(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  family: string,
+  startPx: number,
+  minPx: number,
+  maxWidth: number,
+  weight = 'bold',
+): number {
+  for (let px = startPx; px >= minPx; px -= 1) {
+    ctx.font = `${weight} ${px}px ${family}`;
+    if (ctx.measureText(text).width <= maxWidth) return px;
+  }
+  ctx.font = `${weight} ${minPx}px ${family}`;
+  return minPx;
+}
+
 function createIntentTagTexture(
   topLine: string,
   subLine: string,
@@ -424,15 +497,35 @@ function createIntentTagTexture(
     ctx.lineWidth = 1.8;
     ctx.strokeRect(12, 12, W - 24, H - 24);
 
-    const maxTextWidth = W - 40;
+    // Safe horizontal inset (26px per side) so neither Chinese nor condensed English touches the inner brass rule
+    const maxTextWidth = W - 52;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+
+    const topLatin = isMostlyLatin(topLine);
     ctx.fillStyle = isDanger ? '#F6B8AE' : '#EFE7D6';
-    ctx.font = 'bold 31px "Songti SC", "STSong", "Kaiti SC", "Times New Roman", serif';
+    fitIntentFont(
+      ctx,
+      topLine,
+      topLatin ? INTENT_FONT_EN : INTENT_FONT_ZH_TOP,
+      topLatin ? 28 : 30,
+      topLatin ? 16 : 20,
+      maxTextWidth,
+      'bold',
+    );
     ctx.fillText(topLine, W / 2, 42, maxTextWidth);
 
+    const subLatin = isMostlyLatin(subLine);
     ctx.fillStyle = '#D1BE9B';
-    ctx.font = 'bold 25px "Times New Roman", "Kaiti SC", serif';
+    fitIntentFont(
+      ctx,
+      subLine,
+      subLatin ? INTENT_FONT_EN : INTENT_FONT_ZH_SUB,
+      subLatin ? 22 : 24,
+      subLatin ? 14 : 16,
+      maxTextWidth,
+      subLatin ? '600' : 'bold',
+    );
     ctx.fillText(subLine, W / 2, 84, maxTextWidth);
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -582,6 +675,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   practice,
   enemyNextAction,
   hidePreviewCard = false,
+  hideBodyInCloseup = false,
   attackNonce,
   curseNonce,
   damageNonce,
@@ -594,35 +688,47 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   onInspectBoardCard,
   onInspectWave,
 }) => {
+  const visualStyle = useTableVisualStyle();
   const isShattered = shattered ?? bossPower <= 0;
   // Contained: he concedes with a nod. Shattered (P = 0): he comes apart instead.
   const isVictory = !isShattered && (outcome === 'clean_victory' || outcome === 'pyrrhic_victory');
-  const { nodes } = useGLTF('./assets/models/enemy_banker.glb') as unknown as { nodes: Record<string, THREE.Mesh> };
+  const { nodes } = useStyledGLTF('./assets/models/enemy_banker.glb') as unknown as { nodes: Record<string, THREE.Mesh> };
   const lightMaps = usePictures(BANKER_LIGHT_URLS);
   const gloveMaps = usePictures(BANKER_GLOVE_URLS);
-  const rightHandGltf = useGLTF('./assets/models/banker_hand_right.glb');
-  const leftHandGltf = useGLTF('./assets/models/banker_hand_left.glb');
-  const armGltf = useGLTF('./assets/models/banker_arm.glb');
+  const rightHandGltf = useStyledGLTF('./assets/models/banker_hand_right.glb');
+  const leftHandGltf = useStyledGLTF('./assets/models/banker_hand_left.glb');
+  const armGltf = useStyledGLTF('./assets/models/banker_arm.glb');
   const cardModel = useGLTF('./assets/models/card_entity_3d.glb') as unknown as {
     nodes: Record<string, THREE.Mesh>;
     materials: Record<string, THREE.Material>;
   };
   const armMaps = usePictures(BANKER_ARM_URLS);
 
-  const bankerMaterial = useMemo(() => createBankerMaterial(lightMaps), [lightMaps]);
+  const closeupFadeUniform = useMemo(() => ({ value: 1 }), []);
+  const closeupFadeRef = useRef(hideBodyInCloseup ? 0 : 1);
+  const bankerMaterial = useMemo(
+    () => patchCloseupFade(createBankerMaterial(lightMaps, visualStyle), closeupFadeUniform),
+    [lightMaps, visualStyle, closeupFadeUniform],
+  );
   const gloveMaterial = useMemo(() => createBankerGlove(gloveMaps), [gloveMaps]);
-  const coatMaterial = useMemo(() => createBankerCoat(bankerMaterial), [bankerMaterial]);
-  const sleeveMaterials = useMemo(() => createBankerSleeves(armMaps, bankerMaterial), [armMaps, bankerMaterial]);
+  const coatMaterial = useMemo(
+    () => patchCloseupFade(createBankerCoat(bankerMaterial), closeupFadeUniform),
+    [bankerMaterial, closeupFadeUniform],
+  );
+  const sleeveMaterials = useMemo(
+    () => createBankerSleeves(armMaps, bankerMaterial).map((m) => patchCloseupFade(m, closeupFadeUniform)),
+    [armMaps, bankerMaterial, closeupFadeUniform],
+  );
   const eyeAssets = useMemo(() => {
     const glow = createEyeHaloTexture();
     return {
       glow,
       geometry: new THREE.SphereGeometry(EYE_RADIUS, 14, 10),
-      eye: createBankerEye(),
+      eye: patchCloseupFade(createBankerEye(visualStyle), closeupFadeUniform),
       halo: createBankerHalo(glow),
       lens: createBankerLens(),
     };
-  }, []);
+  }, [closeupFadeUniform, visualStyle]);
   useMemo(() => nodes.banker_lenses.geometry.computeVertexNormals(), [nodes]);
   const smoke = useMemo(() => {
     return {
@@ -712,6 +818,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   const hatRef = useRef<THREE.Mesh>(null);
   const coatRef = useRef<THREE.Group>(null);
   const eyeRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const smokeRefs = useRef<Array<THREE.Points | null>>([]);
   const leftHandRef = useRef<THREE.Group>(null);
   const rightHandRef = useRef<THREE.Group>(null);
   const leftRestPos = useRef(new THREE.Vector3(...LEFT_HAND_REST));
@@ -791,8 +898,17 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
     return g;
   }, []);
 
+  const retainedDealtTexturesRef = useRef<Array<THREE.CanvasTexture | null>>([]);
+  const retainedCurseTexRef = useRef<THREE.CanvasTexture | null>(null);
+
   useEffect(() => {
     return () => {
+      for (const tex of retainedDealtTexturesRef.current) {
+        releaseCardTexture(tex);
+      }
+      retainedDealtTexturesRef.current = [];
+      releaseCardTexture(retainedCurseTexRef.current);
+      retainedCurseTexRef.current = null;
       cardPlaneGeom.dispose();
       dealtFaces.blank.dispose();
       for (const face of dealtFaces.materials) face.dispose();
@@ -988,6 +1104,11 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   }, [enemyNextAction, previewWave.length, lang]);
 
   useEffect(() => {
+    retainCardTexture(finalReckoningTex);
+    return () => releaseCardTexture(finalReckoningTex);
+  }, [finalReckoningTex]);
+
+  useEffect(() => {
     if (attackNonce > 0) attackTimer.current = 0.85;
   }, [attackNonce]);
 
@@ -1019,7 +1140,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
       dealRef.current,
       cards.slice(0, MAX_DEALT_CARDS).map(({ cardId, instanceId, minion, slotIndex, targetPos, delayMs, openMs, turnMs }, i) => {
         // Painted now, so that it is there when he turns the card, and the card on the table uses the same picture
-        dealtFaces.materials[i].map = getOrCreateCardTexture({
+        const nextTex = getOrCreateCardTexture({
           cardId,
           practiceFace: practice?.faces[cardId],
           lang,
@@ -1027,6 +1148,10 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
           baseMaxHp: minion?.baseMaxHp,
           minion,
         });
+        retainCardTexture(nextTex);
+        releaseCardTexture(retainedDealtTexturesRef.current[i]);
+        retainedDealtTexturesRef.current[i] = nextTex;
+        dealtFaces.materials[i].map = nextTex;
         return {
           slotIndex,
           instanceId,
@@ -1066,11 +1191,15 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
       ),
     };
     if (curseCardMatRef.current) {
-      curseCardMatRef.current.map = getOrCreateCardTexture({
+      const nextCurseTex = getOrCreateCardTexture({
         cardId: curseFling.cardId,
         practiceFace: practice?.faces[curseFling.cardId],
         lang,
       });
+      retainCardTexture(nextCurseTex);
+      releaseCardTexture(retainedCurseTexRef.current);
+      retainedCurseTexRef.current = nextCurseTex;
+      curseCardMatRef.current.map = nextCurseTex;
       curseCardMatRef.current.needsUpdate = true;
     }
   }, [curseFling, lang, practice]);
@@ -1328,16 +1457,47 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
     lampLevelRef.current = THREE.MathUtils.damp(lampLevelRef.current, lampOn ? 1 : 0.62, 5, dt);
     const flicker = reducedMotion ? 1 : 0.97 + 0.03 * Math.sin(t * 13.7) * Math.sin(t * 5.1);
     const lit = seen * houseLights.level * lampLevelRef.current * flicker * (1 - angry * 0.30 - dmgWave * 0.35);
+    // Smoothly fade out coat, head, arms, hands and smoke in close-up views (never hides active deal/attack choreography)
+    const bankerBusy =
+      deal.cards.length > 0 ||
+      deal.hands.right.back < 1 ||
+      deal.hands.left.back < 1 ||
+      attackTimer.current > 0 ||
+      curseTimer.current > 0 ||
+      damageTimer.current > 0 ||
+      loomTimer.current > 0 ||
+      flingAnimRef.current.active;
+    const targetCloseupFade = hideBodyInCloseup && !bankerBusy ? 0 : 1;
+    closeupFadeRef.current = THREE.MathUtils.damp(
+      closeupFadeRef.current,
+      targetCloseupFade,
+      reducedMotion ? 40 : 11,
+      dt,
+    );
+    const closeupFade =
+      closeupFadeRef.current < 0.015 ? 0 : closeupFadeRef.current > 0.995 ? 1 : closeupFadeRef.current;
+    closeupFadeUniform.value = closeupFade;
+    syncFadeBlending(bankerMaterial, closeupFade, true);
+    syncFadeBlending(coatMaterial, closeupFade, true);
+    syncFadeBlending(sleeveMaterials[0], closeupFade, true);
+    syncFadeBlending(sleeveMaterials[1], closeupFade, true);
+    syncFadeBlending(eyeAssets.eye, closeupFade, true);
+    syncFadeBlending(gloveMaterial, closeupFade, false);
+
     const light = bankerMaterial.uniforms;
     light.uMain.value = BANKER_MIX.main * lit;
     light.uRed.value = (BANKER_MIX.red + menace * 1.5 + loomWave * 0.6 + dmgWave * 0.5) * seen * THREE.MathUtils.lerp(0.45, 1, houseLights.level);
-    eyeAssets.lens.uniforms.uLight.value = lit;
+    eyeAssets.lens.uniforms.uLight.value = lit * closeupFade;
     const lookDown = -camera.getWorldDirection(_viewDir).y;
     gloveMaterial.color.setScalar(
       THREE.MathUtils.lerp(BANKER_GLOVE_LIGHT.across, BANKER_GLOVE_LIGHT.above, THREE.MathUtils.smoothstep(lookDown, 0.35, 0.7)) * seen,
     );
+    const bodyVisible = shProg < 0.97 && closeupFade > 0.015;
     for (const part of [headRef.current, coatRef.current, leftHand, rightHand, arms[0].scene, arms[1].scene]) {
-      if (part) part.visible = shProg < 0.97;
+      if (part) part.visible = bodyVisible;
+    }
+    for (const sp of smokeRefs.current) {
+      if (sp) sp.visible = bodyVisible;
     }
 
     // His eyes: they light the wood around them, blink now and then, and go out like a bad bulb
@@ -1351,7 +1511,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
     eyeAssets.eye.uniforms.uGlow.value.copy(_eyeColor).multiplyScalar(glow);
     light.uEyes.value.copy(_eyeColor).multiplyScalar(glow * lid * BANKER_MIX.eyes);
     eyeAssets.halo.color.copy(_eyeColor);
-    eyeAssets.halo.opacity = Math.min(1, 0.26 * glow * lid);
+    eyeAssets.halo.opacity = Math.min(1, 0.26 * glow * lid) * closeupFade;
     eyeRefs.current.forEach((eye, i) => {
       if (!eye) return;
       eye.position.x = EYES[i][0] + THREE.MathUtils.clamp(slamLookYaw * 0.03, -0.004, 0.004);
@@ -1361,7 +1521,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
     const fume = smoke.material.uniforms;
     fume.uTime.value = reducedMotion ? 40 : t + 40;
     fume.uScale.value = gl.domElement.height * 0.5 * camera.projectionMatrix.elements[5] * BOSS_V34_SCALE;
-    fume.uDensity.value = THREE.MathUtils.clamp(0.7 + bossPower / 40, 0.7, 1.5) * (1 - gone) * (shProg > 0 ? 1.5 : 1);
+    fume.uDensity.value = THREE.MathUtils.clamp(0.7 + bossPower / 40, 0.7, 1.5) * (1 - gone) * (shProg > 0 ? 1.5 : 1) * closeupFade;
     fume.uPulse.value = Math.max(angry * 0.8, loomWave * 0.6, dmgWave * 0.5);
 
     if (ringRef.current) {
@@ -1490,7 +1650,17 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
             </group>
           </group>
           {[smoke.collar, smoke.hat].map((geometry, idx) => (
-            <points key={idx} geometry={geometry} material={smoke.material} frustumCulled={false} raycast={NOOP_RAYCAST} renderOrder={3} />
+            <points
+              key={idx}
+              ref={(el) => {
+                smokeRefs.current[idx] = el;
+              }}
+              geometry={geometry}
+              material={smoke.material}
+              frustumCulled={false}
+              raycast={NOOP_RAYCAST}
+              renderOrder={3}
+            />
           ))}
 
           {/* Screen-Left Hand (Boss's Anatomical RIGHT Hand) */}
@@ -1681,10 +1851,6 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   );
 };
 
-useGLTF.preload('./assets/models/enemy_banker.glb');
 preloadPictures(BANKER_LIGHT_URLS);
 preloadPictures(BANKER_GLOVE_URLS, true);
-useGLTF.preload('./assets/models/banker_hand_left.glb');
-useGLTF.preload('./assets/models/banker_hand_right.glb');
 preloadPictures(BANKER_ARM_URLS);
-useGLTF.preload('./assets/models/banker_arm.glb');

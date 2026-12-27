@@ -465,24 +465,26 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
   const totalEffectChars = effectLines.reduce((acc, s) => acc + s.length, 0);
   const isUltraDense =
     lineCount >= 5 ||
-    (lineCount >= 4 &&
-      (totalEffectChars > (isEn ? 148 : 76) || historyText.length > (isEn ? 320 : 134)));
-  const isMediumDense = !isUltraDense && (lineCount >= 4 || historyText.length > (isEn ? 280 : 114));
+    totalEffectChars > (isEn ? 110 : 62) ||
+    historyText.length > (isEn ? 250 : 108);
+  const isMediumDense =
+    !isUltraDense &&
+    (lineCount >= 3 || totalEffectChars > (isEn ? 72 : 42) || historyText.length > (isEn ? 185 : 82));
 
   const effectSizeClass = isEn ? 'font-times' : 'font-songti';
   const effectSizeStyle: React.CSSProperties = {
     fontSize: `calc(${hVar} * ${
       isEn
         ? isUltraDense
-          ? 0.031
+          ? 0.0265
           : isMediumDense
-            ? 0.035
-            : 0.039
+            ? 0.029
+            : 0.032
         : isUltraDense
-          ? 0.034
+          ? 0.0285
           : isMediumDense
-            ? 0.0385
-            : 0.043
+            ? 0.0315
+            : 0.035
     })`,
     lineHeight: isEn
       ? isUltraDense
@@ -502,17 +504,17 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
     fontSize: `calc(${hVar} * ${
       isEn
         ? isUltraDense
-          ? 0.025
+          ? 0.0195
           : isMediumDense
-            ? 0.027
-            : 0.029
+            ? 0.0215
+            : 0.0235
         : isUltraDense
-          ? 0.027
+          ? 0.0215
           : isMediumDense
-            ? 0.0295
-            : 0.032
+            ? 0.0235
+            : 0.0255
     })`,
-    lineHeight: isEn ? 1.3 : 1.34,
+    lineHeight: isEn ? 1.28 : 1.3,
   };
 
   const entranceAnimClass = spotlightMode
@@ -1175,13 +1177,13 @@ export const CardInspectorLeft: React.FC<CardInspectorLeftProps> = ({
           }`}
         >
           <div
-            className="flex-1 min-h-0 flex flex-col justify-evenly"
+            className="flex-1 min-h-0 flex flex-col justify-start overflow-y-auto archival-scroll"
             style={{
-              paddingLeft: `calc(${hVar} * 0.038)`,
-              paddingRight: `calc(${hVar} * 0.038)`,
-              paddingTop: `calc(${hVar} * 0.016)`,
-              paddingBottom: `calc(${hVar} * 0.012)`,
-              gap: `calc(${hVar} * 0.01)`,
+              paddingLeft: `calc(${hVar} * 0.044)`,
+              paddingRight: `calc(${hVar} * 0.044)`,
+              paddingTop: `calc(${hVar} * 0.022)`,
+              paddingBottom: `calc(${hVar} * 0.014)`,
+              gap: `calc(${hVar} * 0.012)`,
             }}
           >
             <ul

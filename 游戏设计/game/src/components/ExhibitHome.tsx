@@ -90,7 +90,9 @@ export const ExhibitHome: React.FC<ExhibitHomeProps> = ({
   const en = lang === 'en';
   const key = en ? 'en' : 'zh';
 
-  useEffect(fetchHeldPictures, []);
+  useEffect(() => {
+    void fetchHeldPictures();
+  }, []);
   const close = () => setDialog(null);
 
   const start = { tutorial: onStartTutorial, historical: onOpenCountrySelect, random: onStartRandom };
@@ -118,9 +120,6 @@ export const ExhibitHome: React.FC<ExhibitHomeProps> = ({
                 }}
               >
                 <Cutout name={mode.light} className="site-spot" />
-                {id === 'historical' && (
-                  <span aria-hidden="true" className="site-piece dossier-covers" style={around(0, 13.25, 32, 23.5)} />
-                )}
                 <span className="site-piece site-plate" style={around(mode.plate, 34.25, 33.4, 9.6)}>
                   <b>{mode.title[key]}</b>
                   <small>{mode.line[key]}</small>

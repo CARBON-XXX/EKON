@@ -2,12 +2,14 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, ThreeEvent } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import type { CardId, LanguageMode, MinionInstance } from '../engine/types';
+import type { CardId, LanguageMode, MinionInstance, OngoingInstance } from '../engine/types';
 import type { CardActivationTone } from '../sequencer/types';
-import { getOrCreateCardTexture } from './CardTextureCache';
+import { getOrCreateCardTexture, releaseCardTexture, retainCardTexture } from './CardTextureCache';
+import { useTableVisualStyle } from './tablePictures';
 import type { CardFlight } from './handDeal';
 
 let cachedSoftHaloTex: THREE.CanvasTexture | null = null;
+const cachedShredBadgeTextures = new Map<number, THREE.CanvasTexture>();
 const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
 const HAND_EMISSIVE_INTENSITY = 0.3;
 const HAND_EMISSIVE_COLOR = '#FFF8EC';
@@ -166,6 +168,189 @@ function createCardActivationWaveMaterial(): THREE.ShaderMaterial {
   });
 }
 
+function createShredCrossMarkMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uProgress: { value: 0 },
+      uLocked: { value: 0 },
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      #include <clipping_planes_pars_vertex>
+      varying vec2 vUv;
+      void main() {
+        #include <begin_vertex>
+        vUv = uv;
+        #include <project_vertex>
+        #include <clipping_planes_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <clipping_planes_pars_fragment>
+      uniform float uProgress;
+      uniform float uLocked;
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      float roundedRectSdf(vec2 p, vec2 b, float r) {
+        vec2 q = abs(p) - b + vec2(r);
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+      }
+
+      float segDist(vec2 p, vec2 a, vec2 b, out float along) {
+        vec2 pa = p - a;
+        vec2 ba = b - a;
+        along = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+        return length(pa - ba * along);
+      }
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      void main() {
+        #include <clipping_planes_fragment>
+        if (uOpacity <= 0.004) discard;
+
+        vec2 p = vUv - vec2(0.5);
+        float cardSdf = roundedRectSdf(p, vec2(0.475, 0.482), 0.042);
+        float insideCard = smoothstep(0.01, -0.008, cardSdf);
+        if (insideCard <= 0.001) discard;
+
+        // 1. Subtle crimson archival cancellation border frame & dim vignette
+        float borderBand = smoothstep(-0.045, -0.008, cardSdf) * insideCard;
+        float innerHair = exp(-pow((cardSdf + 0.028) / 0.0055, 2.0)) * insideCard;
+
+        // 2. Four mechanical corner crop brackets (tighten inward when locked!)
+        float bracketInset = mix(0.022, 0.0, uLocked) + (1.0 - uLocked) * 0.006 * sin(uTime * 5.2);
+        vec2 ap = abs(p);
+        vec2 cornerOrigin = vec2(0.415 - bracketInset, 0.425 - bracketInset);
+        float hArm = step(cornerOrigin.x - 0.085, ap.x) * step(ap.x, cornerOrigin.x + 0.006)
+                   * smoothstep(0.009, 0.003, abs(ap.y - cornerOrigin.y));
+        float vArm = step(cornerOrigin.y - 0.085, ap.y) * step(ap.y, cornerOrigin.y + 0.006)
+                   * smoothstep(0.009, 0.003, abs(ap.x - cornerOrigin.x));
+        float brackets = clamp(hArm + vArm, 0.0, 1.0);
+
+        // 3. Dual-stroke crimson ink cancellation cross ('X') across the card face
+        float p1 = clamp(uProgress / 0.56, 0.0, 1.0);
+        float p2 = clamp((uProgress - 0.36) / 0.64, 0.0, 1.0);
+
+        vec2 a1 = vec2(-0.30, 0.31);
+        vec2 b1 = mix(a1, vec2(0.30, -0.31), p1);
+        vec2 a2 = vec2(0.30, 0.31);
+        vec2 b2 = mix(a2, vec2(-0.30, -0.31), p2);
+
+        float t1 = 0.0;
+        float t2 = 0.0;
+        float d1 = p1 > 0.01 ? segDist(p, a1, b1, t1) : 9.0;
+        float d2 = p2 > 0.01 ? segDist(p, a2, b2, t2) : 9.0;
+
+        // Tapered nib thickness + subtle dry-ink paper grain
+        float grain = (hash21(floor(vUv * vec2(220.0, 320.0))) - 0.5) * 0.0045;
+        float wBase = mix(0.024, 0.031, uLocked);
+        float w1 = wBase * (0.72 + 0.36 * sin(t1 * 3.14159)) + grain;
+        float w2 = wBase * (0.72 + 0.36 * sin(t2 * 3.14159)) + grain;
+
+        float strokeCore1 = smoothstep(w1, w1 * 0.42, d1);
+        float strokeCore2 = smoothstep(w2, w2 * 0.42, d2);
+        float crossCore = max(strokeCore1, strokeCore2);
+
+        float outline1 = smoothstep(w1 + 0.010, w1 + 0.001, d1) * (1.0 - strokeCore1);
+        float outline2 = smoothstep(w2 + 0.010, w2 + 0.001, d2) * (1.0 - strokeCore2);
+        float crossOutline = max(outline1, outline2) * (1.0 - crossCore);
+
+        // Center archival cancellation ring reticle
+        float rCenter = length(p * vec2(1.0, 1.46));
+        float reticle = exp(-pow((rCenter - 0.115) / 0.006, 2.0)) * mix(0.42, 0.68, uLocked);
+
+        float pulse = mix(0.86 + 0.14 * sin(uTime * 5.6), 1.0, uLocked);
+
+        vec3 crimsonInk = mix(vec3(0.76, 0.16, 0.12), vec3(0.64, 0.08, 0.06), uLocked);
+        vec3 crimsonHot = vec3(0.90, 0.24, 0.17);
+        vec3 parchmentRim = vec3(0.95, 0.87, 0.68);
+        vec3 brassCol = mix(vec3(0.82, 0.32, 0.22), vec3(0.86, 0.71, 0.39), uLocked);
+
+        vec3 col = vec3(0.0);
+        float alpha = 0.0;
+
+        // Dark crimson veil when locked so marked cards stand out unmistakably in the fan
+        float veilA = mix(0.04, 0.15, uLocked) * insideCard;
+        col += vec3(0.22, 0.03, 0.02) * veilA;
+        alpha = max(alpha, veilA);
+
+        // Perimeter border & hairline
+        float rimA = (borderBand * mix(0.22, 0.44, uLocked) + innerHair * 0.48) * pulse;
+        col = mix(col, crimsonHot, clamp(rimA * 1.2, 0.0, 1.0));
+        alpha = max(alpha, rimA);
+
+        // Reticle & corner crop brackets
+        float brA = max(brackets * mix(0.72, 0.94, uLocked), reticle);
+        col = mix(col, brassCol, clamp(brA, 0.0, 1.0));
+        alpha = max(alpha, brA);
+
+        // Parchment contrast outline around the 'X'
+        float outA = crossOutline * mix(0.55, 0.86, uLocked);
+        col = mix(col, parchmentRim, clamp(outA, 0.0, 1.0));
+        alpha = max(alpha, outA);
+
+        // Solid crimson cancellation 'X'
+        float xA = crossCore * mix(0.84, 0.97, uLocked) * pulse;
+        vec3 xCol = mix(crimsonInk, crimsonHot, 0.28 * (1.0 - uLocked));
+        col = mix(col, xCol, clamp(xA, 0.0, 1.0));
+        alpha = max(alpha, xA);
+
+        alpha *= uOpacity * insideCard;
+        if (alpha <= 0.004) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    clipping: true,
+    side: THREE.FrontSide,
+  });
+}
+
+function getOrCreateShredOrderBadgeTexture(order: number): THREE.CanvasTexture {
+  const clamped = Math.max(1, Math.min(20, Math.round(order)));
+  const hit = cachedShredBadgeTextures.get(clamped);
+  if (hit) return hit;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 56;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Riveted dark-iron & crimson brass tag (`✕ #1`)
+    ctx.fillStyle = '#180d0b';
+    ctx.fillRect(2, 2, 124, 52);
+    ctx.strokeStyle = '#d4af6a';
+    ctx.lineWidth = 3.5;
+    ctx.strokeRect(4, 4, 120, 48);
+    ctx.fillStyle = '#8f1912';
+    ctx.fillRect(8, 8, 40, 40);
+
+    ctx.fillStyle = '#f6ebd2';
+    ctx.font = 'bold 26px "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('✕', 28, 29);
+
+    ctx.fillStyle = '#f3dfb4';
+    ctx.font = 'bold 27px "Courier New", monospace';
+    ctx.fillText(`#${clamped}`, 84, 30);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedShredBadgeTextures.set(clamped, tex);
+  return tex;
+}
+
 function createHistoricalGoldEdgeMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -290,6 +475,7 @@ export interface Card3DProps {
   hp?: number;
   baseMaxHp?: number;
   minion?: MinionInstance;
+  ongoing?: OngoingInstance;
   stamped?: boolean;
   isLocked?: boolean;
   /** Cleanly desaturates/dims the card face & 3D edge frame without showing lock chains (e.g. unavailable Undo card) */
@@ -333,6 +519,12 @@ export interface Card3DProps {
   smoothLambda?: number;
   /** Disable raycasting on the visual card mesh when driven by a stationary external hitbox */
   disableRaycast?: boolean;
+  /** Shredder targeting / locked crimson 'X' mark state */
+  shredMarkState?: 'none' | 'hover_aim' | 'marked';
+  /** 1-based queue order badge (`✕ #1`, `✕ #2`) when marked for batch shredding */
+  shredMarkOrder?: number;
+  /** Optional world-space clipping planes (e.g. cutter-blade bite line inside the shredder hopper) */
+  clippingPlanes?: THREE.Plane[] | null;
   /** Carries the card along a path of its own; `position`, `rotation` and `scale` take over where it lets go */
   flight?: CardFlight;
   onClick?: (e: ThreeEvent<MouseEvent>) => void;
@@ -357,6 +549,7 @@ export const Card3D: React.FC<Card3DProps> = ({
   hp,
   baseMaxHp,
   minion,
+  ongoing,
   stamped = false,
   isLocked = false,
   disabled = false,
@@ -381,6 +574,9 @@ export const Card3D: React.FC<Card3DProps> = ({
   ownLight,
   smoothLambda = 12,
   disableRaycast = false,
+  shredMarkState = 'none',
+  shredMarkOrder = 0,
+  clippingPlanes = null,
   flight,
   onClick,
   onPointerDown,
@@ -404,8 +600,19 @@ export const Card3D: React.FC<Card3DProps> = ({
   const shadowRef = useRef<THREE.Mesh>(null);
   const haloRef = useRef<THREE.Mesh>(null);
   const activationWaveRef = useRef<THREE.Mesh>(null);
+  const shredMarkRef = useRef<THREE.Mesh>(null);
+  const shredBadgeMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const sharedPlanes = useMemo(() => getSharedCardPlaneResources(), []);
   const activationWaveMat = useMemo(() => createCardActivationWaveMaterial(), []);
+  const shredCrossMat = useMemo(() => createShredCrossMarkMaterial(), []);
+  const shredBadgeGeo = useMemo(() => new THREE.PlaneGeometry(0.38, 0.165), []);
+  const shredStrokeProgressRef = useRef(0);
+  const shredLockedLerpRef = useRef(0);
+  const shredOpacityRef = useRef(0);
+  const shredStampTimerRef = useRef(0);
+  const prevShredMarkStateRef = useRef(shredMarkState);
+  const shredMarkStateRef = useRef(shredMarkState);
+  shredMarkStateRef.current = shredMarkState;
   const historicalEdgeMat = useMemo(
     () => (historicalEvent ? createHistoricalGoldEdgeMaterial() : null),
     [historicalEvent],
@@ -454,6 +661,7 @@ export const Card3D: React.FC<Card3DProps> = ({
   targetRot.current.set(...rotation);
   targetScale.current = scale;
 
+  const visualStyle = useTableVisualStyle();
   const baseTexture = useMemo(
     () =>
       textureOverride ??
@@ -464,12 +672,14 @@ export const Card3D: React.FC<Card3DProps> = ({
         hp,
         baseMaxHp,
         minion,
+        ongoing,
         stamped,
         costDanger,
         incapacitated,
         historicalEvent,
       }),
     [
+      visualStyle,
       textureOverride,
       cardId,
       practiceFace,
@@ -477,12 +687,21 @@ export const Card3D: React.FC<Card3DProps> = ({
       hp,
       baseMaxHp,
       minion,
+      ongoing,
       stamped,
       costDanger,
       incapacitated,
       historicalEvent,
     ],
   );
+
+  // Pin active card texture in the LRU cache for the exact lifetime this card uses it
+  useLayoutEffect(() => {
+    retainCardTexture(baseTexture);
+    return () => {
+      releaseCardTexture(baseTexture);
+    };
+  }, [baseTexture]);
 
   const softHaloTex = useMemo(() => getSoftRoundedHaloTexture(), []);
 
@@ -530,8 +749,21 @@ export const Card3D: React.FC<Card3DProps> = ({
   useEffect(() => {
     return () => {
       activationWaveMat.dispose();
+      shredCrossMat.dispose();
+      shredBadgeGeo.dispose();
     };
-  }, [activationWaveMat]);
+  }, [activationWaveMat, shredCrossMat, shredBadgeGeo]);
+
+  useEffect(() => {
+    const prev = prevShredMarkStateRef.current;
+    prevShredMarkStateRef.current = shredMarkState;
+    if (shredMarkState === 'hover_aim' && prev === 'none') {
+      shredStrokeProgressRef.current = 0;
+    } else if (shredMarkState === 'marked' && prev !== 'marked') {
+      shredStrokeProgressRef.current = Math.max(shredStrokeProgressRef.current, 0.45);
+      shredStampTimerRef.current = 0.15;
+    }
+  }, [shredMarkState]);
 
   useEffect(() => {
     return () => {
@@ -555,6 +787,9 @@ export const Card3D: React.FC<Card3DProps> = ({
     let clonedEdgeMat: THREE.MeshStandardMaterial | null = null;
     let originalEdgeMat: THREE.Material | THREE.Material[] | null = null;
     let edgeMesh: THREE.Mesh | null = null;
+    let clonedBackMat: THREE.MeshStandardMaterial | null = null;
+    let originalBackMat: THREE.Material | THREE.Material[] | null = null;
+    let backMesh: THREE.Mesh | null = null;
 
     cardScene.traverse((obj) => {
       if (obj.name === 'lock_chain_overlay') {
@@ -579,6 +814,17 @@ export const Card3D: React.FC<Card3DProps> = ({
       // Only the 20-tri front_face casts tabletop shadow for deployed cards; hidden/internal parts skip shadow pass
       obj.castShadow = obj.name === 'front_face' && !isHandCard;
       obj.receiveShadow = obj.name === 'front_face' || obj.name === 'edge_trim';
+
+      if (obj.name === 'back_face') {
+        backMesh = obj;
+        originalBackMat = obj.material;
+        const mat = (obj.material as THREE.MeshStandardMaterial).clone();
+        mat.clippingPlanes = clippingPlanes ?? null;
+        mat.needsUpdate = true;
+        obj.material = mat;
+        clonedBackMat = mat;
+        return;
+      }
 
       if (obj.name === 'edge_trim') {
         edgeMesh = obj;
@@ -612,9 +858,10 @@ export const Card3D: React.FC<Card3DProps> = ({
           mat.clearcoat = 0;
           mat.clearcoatRoughness = 1;
         }
+        const selfLit = isHandCard || Boolean(ownLight);
         mat.map = baseTexture;
         mat.color.set(incapacitated ? '#94979C' : disabled ? DISABLED_FRONT_TINT : ownLight ? OWN_LIGHT_TINT : '#FFFFFF');
-        if (isHandCard) {
+        if (selfLit) {
           mat.emissiveMap = baseTexture;
           mat.emissive.set(disabled ? DISABLED_HAND_EMISSIVE_COLOR : HAND_EMISSIVE_COLOR);
           mat.emissiveIntensity = disabled
@@ -622,7 +869,7 @@ export const Card3D: React.FC<Card3DProps> = ({
             : (ownLight ?? HAND_EMISSIVE_INTENSITY);
           mat.roughness = incapacitated ? 0.86 : disabled ? 0.92 : 0.55;
           mat.metalness = ownLight ? 1 : disabled ? 0 : 0.03;
-          mat.envMapIntensity = disabled ? DISABLED_ENV_INTENSITY : 0.45;
+          mat.envMapIntensity = ownLight ? 0 : disabled ? DISABLED_ENV_INTENSITY : 0.45;
         } else {
           mat.emissiveMap = null;
           mat.emissive.set('#000000');
@@ -651,6 +898,12 @@ export const Card3D: React.FC<Card3DProps> = ({
       if (clonedEdgeMat) {
         clonedEdgeMat.dispose();
       }
+      if (backMesh && originalBackMat) {
+        backMesh.material = originalBackMat;
+      }
+      if (clonedBackMat) {
+        clonedBackMat.dispose();
+      }
       frontMeshRef.current = null;
       frontMatRef.current = null;
       edgeMatRef.current = null;
@@ -665,8 +918,9 @@ export const Card3D: React.FC<Card3DProps> = ({
       frontMeshRef.current.castShadow = !isHandCard;
     }
     if (frontMatRef.current) {
+      const selfLit = isHandCard || Boolean(ownLight);
       frontMatRef.current.map = baseTexture;
-      frontMatRef.current.emissiveMap = isHandCard ? baseTexture : null;
+      frontMatRef.current.emissiveMap = selfLit ? baseTexture : null;
       frontMatRef.current.color.set(
         incapacitated ? '#94979C' : disabled ? DISABLED_FRONT_TINT : ownLight ? OWN_LIGHT_TINT : '#FFFFFF',
       );
@@ -674,12 +928,12 @@ export const Card3D: React.FC<Card3DProps> = ({
         ? 0.86
         : disabled
           ? 0.92
-          : isHandCard
+          : selfLit
             ? 0.55
             : 0.48;
-      frontMatRef.current.metalness = ownLight ? 1 : disabled ? 0 : isHandCard ? 0.03 : 0.04;
-      frontMatRef.current.envMapIntensity = ownLight ? 0 : disabled ? DISABLED_ENV_INTENSITY : isHandCard ? 0.45 : 0.48;
-      if (isHandCard) {
+      frontMatRef.current.metalness = ownLight ? 1 : disabled ? 0 : selfLit ? 0.03 : 0.04;
+      frontMatRef.current.envMapIntensity = ownLight ? 0 : disabled ? DISABLED_ENV_INTENSITY : selfLit ? 0.45 : 0.48;
+      if (selfLit) {
         frontMatRef.current.emissive.set(
           disabled ? DISABLED_HAND_EMISSIVE_COLOR : HAND_EMISSIVE_COLOR,
         );
@@ -709,6 +963,33 @@ export const Card3D: React.FC<Card3DProps> = ({
   }, [baseTexture, isHandCard, ownLight, incapacitated, disabled]);
 
   useLayoutEffect(() => {
+    const planes = clippingPlanes ?? null;
+    if (frontMatRef.current) {
+      frontMatRef.current.clippingPlanes = planes;
+      frontMatRef.current.needsUpdate = true;
+    }
+    if (edgeMatRef.current) {
+      edgeMatRef.current.clippingPlanes = planes;
+      edgeMatRef.current.needsUpdate = true;
+    }
+    shredCrossMat.clippingPlanes = planes;
+    shredCrossMat.needsUpdate = true;
+    if (shredBadgeMatRef.current) {
+      shredBadgeMatRef.current.clippingPlanes = planes;
+      shredBadgeMatRef.current.needsUpdate = true;
+    }
+    cardScene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.name === 'back_face') {
+        const m = obj.material as THREE.Material;
+        if (m) {
+          m.clippingPlanes = planes;
+          m.needsUpdate = true;
+        }
+      }
+    });
+  }, [clippingPlanes, cardScene, shredCrossMat]);
+
+  useLayoutEffect(() => {
     if (lockOverlayRef.current) {
       lockOverlayRef.current.visible = isLocked;
     }
@@ -730,6 +1011,9 @@ export const Card3D: React.FC<Card3DProps> = ({
     }
     if (rejectTimer.current > 0) rejectTimer.current = Math.max(0, rejectTimer.current - dt);
     if (arrivalTimer.current > 0) arrivalTimer.current = Math.max(0, arrivalTimer.current - dt);
+    if (shredStampTimerRef.current > 0) {
+      shredStampTimerRef.current = Math.max(0, shredStampTimerRef.current - dt);
+    }
 
     // Compute dynamic combat & activation offsets without heap allocation
     let addX = 0;
@@ -848,6 +1132,15 @@ export const Card3D: React.FC<Card3DProps> = ({
       }
     }
 
+    // Crisp physical stamp recoil when locking a crimson 'X' mark onto a hand card
+    if (shredStampTimerRef.current > 0 && !reducedMotionRef.current) {
+      const u = 1 - shredStampTimerRef.current / 0.15;
+      const press = Math.sin(u * Math.PI);
+      addZ -= press * 0.045;
+      addY -= press * 0.025;
+      addScale *= 1 - press * 0.032;
+    }
+
     // Smoothly glide base transform via exponential decay (1.5-1.8s when smoothLambda ~2.05)
     // and layer crisp combat/padlock impulses directly on top without low-passing short shakes!
     const k = 1 - Math.exp(-smoothLambda * dt);
@@ -900,9 +1193,13 @@ export const Card3D: React.FC<Card3DProps> = ({
       historicalEdgeMat.uniforms.uReducedMotion.value = reducedMotionRef.current ? 1 : 0;
     }
 
-    // Burnished 3D metallic edge trim rim glow during activation, or subtle antique-gold trim for verified historical events
+    // Burnished 3D metallic edge trim rim glow during activation, shred-mark lock, or verified historical events
+    const smState = shredMarkStateRef.current;
     if (edgeMatRef.current) {
-      if (isActivating && actPalette) {
+      if (smState !== 'none') {
+        edgeMatRef.current.emissive.set(smState === 'marked' ? '#C93828' : '#A62D20');
+        edgeMatRef.current.emissiveIntensity = smState === 'marked' ? 0.52 : 0.28;
+      } else if (isActivating && actPalette) {
         edgeMatRef.current.emissive.set(actPalette.edge);
         edgeMatRef.current.emissiveIntensity =
           actRiseEnv * (reducedMotionRef.current ? 0.58 : 0.98) * actInten;
@@ -917,9 +1214,37 @@ export const Card3D: React.FC<Card3DProps> = ({
       }
     }
 
+    // Shredder crimson 'X' mark & crop-reticle overlay animation
+    if (shredMarkRef.current) {
+      const wantActive = smState !== 'none';
+      const targetOp = smState === 'marked' ? 1 : smState === 'hover_aim' ? 0.88 : 0;
+      shredOpacityRef.current = THREE.MathUtils.damp(shredOpacityRef.current, targetOp, 20, dt);
+      shredLockedLerpRef.current = THREE.MathUtils.damp(
+        shredLockedLerpRef.current,
+        smState === 'marked' ? 1 : 0,
+        22,
+        dt,
+      );
+      if (wantActive) {
+        const strokeSpeed = reducedMotionRef.current ? 16 : smState === 'marked' ? 9.5 : 6.8;
+        shredStrokeProgressRef.current = Math.min(1, shredStrokeProgressRef.current + dt * strokeSpeed);
+      } else if (shredOpacityRef.current < 0.02) {
+        shredStrokeProgressRef.current = 0;
+      }
+      const vis = shredOpacityRef.current > 0.008;
+      shredMarkRef.current.visible = vis;
+      if (vis) {
+        shredCrossMat.uniforms.uProgress.value = shredStrokeProgressRef.current;
+        shredCrossMat.uniforms.uLocked.value = shredLockedLerpRef.current;
+        shredCrossMat.uniforms.uTime.value = clock.elapsedTime;
+        shredCrossMat.uniforms.uOpacity.value = shredOpacityRef.current;
+      }
+    }
+
     // Hit flash / incapacitation flash / activation bloom / ongoing shimmer / warm balanced self-lit contrast for hand cards
     if (frontMatRef.current) {
-      const baseEmissive = isHandCard
+      const selfLit = isHandCard || Boolean(ownLight);
+      const baseEmissive = selfLit
         ? disabled
           ? DISABLED_HAND_EMISSIVE_INTENSITY
           : (ownLight ?? HAND_EMISSIVE_INTENSITY)
@@ -957,7 +1282,7 @@ export const Card3D: React.FC<Card3DProps> = ({
         frontMatRef.current.emissive.set(isIntl ? '#4E86B5' : '#C9A45A');
         // A brightening, not a veil: the card has to stay readable while it is being shown
         frontMatRef.current.emissiveIntensity = baseEmissive + f * 0.12;
-      } else if (isHandCard) {
+      } else if (selfLit) {
         frontMatRef.current.emissive.set(baseEmissiveColor);
         frontMatRef.current.emissiveIntensity = baseEmissive;
       } else if (frontMatRef.current.emissiveIntensity > 0.001) {
@@ -1071,6 +1396,35 @@ export const Card3D: React.FC<Card3DProps> = ({
         renderOrder={7}
       />
 
+      {/* Crimson Archival Shred Cancellation Cross ('X') & Mechanical Crop Reticle (0 draw calls when hidden) */}
+      <mesh
+        ref={shredMarkRef}
+        position={[0, 0, 0.024]}
+        visible={false}
+        geometry={sharedPlanes.activationWaveGeo}
+        material={shredCrossMat}
+        raycast={NOOP_RAYCAST}
+        renderOrder={8}
+      />
+
+      {/* Queue Order Brass Tag (`✕ #1`, `✕ #2`) when marked for shred batch */}
+      {shredMarkState === 'marked' && shredMarkOrder > 0 && (
+        <mesh
+          position={[0.35, 0.72, 0.028]}
+          geometry={shredBadgeGeo}
+          raycast={NOOP_RAYCAST}
+          renderOrder={9}
+        >
+          <meshBasicMaterial
+            ref={shredBadgeMatRef}
+            map={getOrCreateShredOrderBadgeTexture(shredMarkOrder)}
+            transparent
+            depthWrite={false}
+            clippingPlanes={clippingPlanes ?? null}
+          />
+        </mesh>
+      )}
+
       {/* Soft Feathered Rounded Outer Glow */}
       <mesh
         ref={haloRef}
@@ -1093,4 +1447,4 @@ export const Card3D: React.FC<Card3DProps> = ({
   );
 };
 
-useGLTF.preload('./assets/models/card_entity_3d.glb');
+// Preloaded on-demand via tablePictures.tsx delivery scheduler

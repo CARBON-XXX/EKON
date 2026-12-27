@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { preloadPictures, usePictures } from './tablePictures';
+import type { VisualStyle } from '../settings/graphicsSettings';
+import { preloadPictures, usePictures, useStyledGLTF, useTableVisualStyle } from './tablePictures';
 
 /** Built by scripts/build_props.py: the three gauges on the left, the machine that deals, the lever that settles, the card shredder, and everything else on the table */
 export type PropSet = 'statues' | 'dealer' | 'console' | 'desk' | 'shredder';
@@ -80,45 +80,58 @@ export function litByCandle(material: THREE.MeshStandardMaterial, wax = 0): THRE
   return material;
 }
 
-/** One for each time the table is set: the pictures belong to its renderer */
-const atlases = new WeakMap<THREE.Texture, THREE.MeshStandardMaterial>();
+/** Weakly keyed to the albedo texture so old materials are GC'd as soon as inactive style textures are disposed */
+const atlases = new WeakMap<THREE.Texture, Map<VisualStyle, THREE.MeshStandardMaterial>>();
 
 /** All parts of a set share one atlas, so they share one material too. */
-function atlasMaterial(set: PropSet, [map, normalMap, orm]: THREE.Texture[]): THREE.MeshStandardMaterial {
-  let material = atlases.get(map);
+function atlasMaterial(
+  set: PropSet,
+  [map, normalMap, orm]: THREE.Texture[],
+  style: VisualStyle,
+): THREE.MeshStandardMaterial {
+  let byStyle = atlases.get(map);
+  if (!byStyle) {
+    byStyle = new Map();
+    atlases.set(map, byStyle);
+  }
+  let material = byStyle.get(style);
   if (!material) {
+    const gritty = style === 'gritty';
     material = new THREE.MeshStandardMaterial({
       map,
       normalMap,
-      normalScale: new THREE.Vector2(0.42, 0.42),
+      normalScale: gritty ? new THREE.Vector2(1.0, 1.0) : new THREE.Vector2(0.42, 0.42),
       aoMap: orm,
-      aoMapIntensity: 0.62,
+      aoMapIntensity: gritty ? 1.0 : 0.62,
       roughnessMap: orm,
       metalnessMap: orm,
       roughness: 1,
       metalness: 1,
+      // Shredder is unique to this branch; warm-darken slightly in gritty mode so it blends into the rusted desk
+      ...(gritty && set === 'shredder' ? { color: new THREE.Color('#cfc2ae') } : {}),
     });
     if (set === 'statues' || set === 'dealer') litByCandle(material);
     if (set === 'dealer') material.defines = { ...material.defines, BEACON: '' };
-    atlases.set(map, material);
+    byStyle.set(style, material);
   }
   return material;
 }
 
 export function useDeskProps(set: PropSet) {
-  const { nodes } = useGLTF(modelUrl(set)) as unknown as { nodes: Record<string, THREE.Mesh> };
+  const style = useTableVisualStyle();
+  const { nodes } = useStyledGLTF(modelUrl(set)) as unknown as { nodes: Record<string, THREE.Mesh> };
   const textures = usePictures(textureUrls(set));
   return useMemo(
     () => ({
-      material: atlasMaterial(set, textures),
+      material: atlasMaterial(set, textures, style),
       /** Geometry of one part, around the pivot it was built with */
       part: (name: string): THREE.BufferGeometry => nodes[name].geometry,
     }),
-    [set, nodes, textures],
+    [set, nodes, textures, style],
   );
 }
 
+/** Its model is on the list in tablePictures.tsx; registers the texture set for the active style */
 export function preloadDeskProps(set: PropSet) {
-  useGLTF.preload(modelUrl(set));
   preloadPictures(textureUrls(set));
 }

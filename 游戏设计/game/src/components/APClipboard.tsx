@@ -714,7 +714,9 @@ export const InflationComparisonSVG: React.FC<{
   penWriteNonce = 0,
 }) => {
   const isEn = lang === 'en';
-  const hist = historicalRef ?? getStageConfig(state.stage, state.country).historicalInflationRef;
+  const hist =
+    historicalRef ??
+    getStageConfig(state.stage, state.country, state.mode, state.randomCampaign).historicalInflationRef;
   const W = large ? 500 : 420;
   const H = large ? 204 : 176;
   const padL = large ? 62 : 56;
@@ -761,15 +763,22 @@ export const InflationComparisonSVG: React.FC<{
 
   // One step for each turn, marked with the year it ends in (or generic turns in Ekon Land random mode)
   const randomMode = isRandomMode(state.mode);
-  const turns = getStageConfig(state.stage, state.country, state.mode).subturns;
+  const turns = getStageConfig(state.stage, state.country, state.mode, state.randomCampaign).subturns;
+  const denseAxis = turns.length >= 7;
   const startAxisLabel = randomMode
     ? isEn
-      ? 'Start'
-      : '期初'
+      ? denseAxis
+        ? 'T0'
+        : 'Start'
+      : denseAxis
+        ? '初'
+        : '期初'
     : turns[0].yearLabel.match(/\d{4}/)?.[0] ?? turns[0].yearLabel;
   const years = [
     startAxisLabel,
-    ...turns.map((turn) => (randomMode ? (isEn ? turn.until : `第${turn.subturn}期`) : turn.until)),
+    ...turns.map((turn) =>
+      randomMode ? (isEn ? turn.until : denseAxis ? `${turn.subturn}期` : `第${turn.subturn}期`) : turn.until,
+    ),
   ];
   const xForT = (t: number) => padL + (t / turns.length) * plotW;
   const yForV = (v: number) => padT + plotH * (1 - (symlogY(v) - minS) / spanS);
@@ -892,7 +901,7 @@ export const InflationComparisonSVG: React.FC<{
             y={padT + plotH + (large ? 24 : 21)}
             textAnchor="middle"
             className="fill-[#2D261F] font-times font-bold"
-            fontSize={large ? 14.5 : 13.5}
+            fontSize={denseAxis ? (large ? 12.2 : 11.2) : large ? 14.5 : 13.5}
           >
             {year}
           </text>

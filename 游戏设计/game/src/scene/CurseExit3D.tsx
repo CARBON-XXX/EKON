@@ -6,7 +6,7 @@ import type { CardId, LanguageMode } from '../engine/types';
 import type { CurseEntry, CurseExit } from '../sequencer/types';
 import { CARD_CATALOG } from '../engine/cards';
 import { Card3D } from './Card3D';
-import { getOrCreateCardTexture } from './CardTextureCache';
+import { getOrCreateCardTexture, releaseCardTexture, retainCardTexture } from './CardTextureCache';
 import { getParticleSystem } from './fx/ParticleSystem3D';
 import { ANCHOR_POSITIONS, getHandSlotPose, HAND_REST_SCALE } from './spatialAnchors';
 
@@ -38,10 +38,50 @@ const front = `
 const paper = front + `
   uniform sampler2D face;
   uniform bool reduced;
+  uniform float detonate;
   varying vec2 coord;
   void main(){
     // Cached card faces use glTF's top-left origin. The exit plane uses bottom-left UVs.
     vec3 ink = texture2D(face, vec2(coord.x, 1.0 - coord.y)).rgb;
+
+    // Retained curse auto-detonation: card stays intact in hand while a crimson shock ring,
+    // fractured ember veins, and scorched flash erupt across the face and fade back out.
+    if (detonate > 0.001) {
+      vec2 centered = (coord - 0.5) * vec2(1.0, 1.48);
+      float radial = length(centered);
+      float envelope = smoothstep(0.0, 0.14, detonate) * (1.0 - smoothstep(0.45, 1.0, detonate));
+      if (reduced) {
+        float edgeGlow = smoothstep(0.15, 0.72, radial);
+        vec3 col = mix(ink, ink * vec3(1.18, 0.68, 0.58) + vec3(0.42, 0.06, 0.03), envelope * (0.45 + 0.4 * edgeGlow));
+        gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
+        return;
+      }
+
+      float n1 = noise(coord * 13.0 + vec2(detonate * 2.4, -detonate * 1.8));
+      float n2 = noise(coord * 29.0);
+      float warpedR = radial + (n1 - 0.5) * 0.16 + (n2 - 0.5) * 0.06;
+      // Expanding detonation shockwave ring
+      float waveFront = detonate * 1.08;
+      float ring = exp(-pow((warpedR - waveFront) * 10.5, 2.0)) * (1.0 - smoothstep(0.55, 1.0, detonate));
+      // Crimson-hot core flash on initial detonation
+      float coreFlash = (1.0 - smoothstep(0.0, 0.52, radial)) * smoothstep(0.0, 0.08, detonate) * (1.0 - smoothstep(0.12, 0.55, detonate));
+      // Crackling scorched curse veins across the card face
+      float veinRidge = 1.0 - smoothstep(0.0, 0.085, abs(n1 - 0.5));
+      float veins = veinRidge * envelope * (0.55 + 0.45 * (1.0 - smoothstep(0.1, 0.75, radial)));
+      // Charred crimson-black vignette scorching around the rim
+      float rimScorch = smoothstep(0.32, 0.82, radial) * envelope;
+
+      vec3 col = mix(ink, ink * vec3(0.52, 0.24, 0.18), rimScorch * 0.62);
+      col += vec3(0.95, 0.18, 0.06) * ring * 1.15;
+      col += vec3(1.0, 0.56, 0.18) * ring * ring * 0.95;
+      col += vec3(0.88, 0.16, 0.05) * veins * 0.9;
+      col += vec3(1.0, 0.42, 0.14) * coreFlash * 0.85;
+      gl_FragColor = vec4(col, 1.0);
+      #include <colorspace_fragment>
+      return;
+    }
+
     if (reduced) {
       float ashMix = smoothstep(0.0, 0.72, burnProgress);
       vec3 grey = vec3(dot(ink, vec3(0.28, 0.56, 0.16))) * vec3(0.76, 0.71, 0.64);
@@ -87,7 +127,13 @@ const paperVertex = `
 export const createCurseSamples = (map: THREE.Texture): THREE.Material[] => [
   new THREE.MeshBasicMaterial({ map, toneMapped: false }),
   new THREE.ShaderMaterial({
-    uniforms: { face: { value: map }, burnProgress: { value: 0 }, ash: { value: false }, reduced: { value: false } },
+    uniforms: {
+      face: { value: map },
+      burnProgress: { value: 0 },
+      ash: { value: false },
+      reduced: { value: false },
+      detonate: { value: 0 },
+    },
     vertexShader: paperVertex,
     fragmentShader: paper,
     toneMapped: false,
@@ -133,38 +179,112 @@ export function CurseExit3D({ effect, lang, practice, reducedMotion }: Props) {
   const ash = effect.action === 'cleanse';
   const practiceFace = practice?.faces[effect.cardId];
 
+  const exitMap = useMemo(
+    () => getOrCreateCardTexture({ cardId: effect.cardId, lang, practiceFace }),
+    [effect.cardId, lang, practiceFace],
+  );
+
+  useEffect(() => {
+    retainCardTexture(exitMap);
+    return () => releaseCardTexture(exitMap);
+  }, [exitMap]);
+
   const uniforms = useMemo(
     () => ({
-      face: { value: getOrCreateCardTexture({ cardId: effect.cardId, lang, practiceFace }) },
+      face: { value: exitMap },
       burnProgress: { value: 0 },
       ash: { value: ash },
       reduced: { value: Boolean(reducedMotion) },
+      detonate: { value: 0 },
     }),
-    [effect.cardId, lang, practiceFace, ash, reducedMotion],
+    [exitMap, ash, reducedMotion],
   );
 
   useEffect(() => {
     elapsed.current = 0;
     ignited.current = false;
     uniforms.burnProgress.value = 0;
+    uniforms.detonate.value = 0;
   }, [effect.nonce, uniforms]);
 
   // The live hand keeps a permanent undo card at its right end outside practice mode.
   const slotCount = effect.hand.length + (practice ? 0 : 1);
   const pose = getHandSlotPose(effect.slot, slotCount);
   const burnStart = THREE.MathUtils.clamp(
-    effect.burnStartRatio ?? (effect.action === 'retain' ? 0.44 : 0.22),
+    effect.burnStartRatio ?? (effect.action === 'retain' ? 0.34 : 0.22),
     0.1,
     0.55,
   );
-  const burnEnd = effect.action === 'retain' ? 0.94 : 0.9;
+  const burnEnd = effect.action === 'retain' ? 0.84 : 0.9;
 
   useFrame((_, rawDelta) => {
     if (!group.current) return;
     elapsed.current += Math.min(rawDelta, 0.05) * 1000;
     const dur = Math.max(240, effect.durationMs);
     const t = Math.min(1, elapsed.current / dur);
-    const burnU = effect.action === 'retain' ? 0 : THREE.MathUtils.clamp((t - burnStart) / Math.max(0.05, burnEnd - burnStart), 0, 1);
+
+    if (effect.action === 'retain') {
+      // Retained curse auto-detonation in hand:
+      // 1) Telegraph lift & forward surge with building tremor (0 -> burnStart)
+      // 2) Detonation burst: crimson shockwave shader + GPU spark/shock/ash burst + violent recoil (burnStart -> burnEnd)
+      // 3) Heavy settle back into the hand slot since retained curses remain in hand (burnEnd -> 1)
+      const chargeU = THREE.MathUtils.clamp(t / Math.max(0.08, burnStart), 0, 1);
+      const detU = THREE.MathUtils.clamp((t - burnStart) / Math.max(0.08, burnEnd - burnStart), 0, 1);
+      const settleU = THREE.MathUtils.clamp((t - burnEnd) / Math.max(0.06, 1 - burnEnd), 0, 1);
+
+      const liftProfile =
+        t < burnStart
+          ? 1 - Math.pow(1 - chargeU, 2.4)
+          : t < burnEnd
+            ? 1 + Math.sin(detU * Math.PI) * 0.16 * (1 - detU * 0.5)
+            : 1 - settleU * settleU * (3 - 2 * settleU);
+
+      const liftY = (reducedMotion ? 0.14 : 0.36) * liftProfile;
+      const liftZ = (reducedMotion ? 0.08 : 0.26) * liftProfile;
+
+      if (t >= burnStart && !ignited.current) {
+        ignited.current = true;
+        if (!reducedMotion) {
+          getParticleSystem().curseDetonate(
+            [pose.position[0], pose.position[1] + liftY, pose.position[2] + liftZ + 0.05],
+            CARD_PLANE[0] * HAND_REST_SCALE * 1.18,
+            CARD_PLANE[1] * HAND_REST_SCALE * 1.18,
+            dur * (burnEnd - burnStart),
+          );
+        }
+      }
+
+      const preTremor =
+        !reducedMotion && t < burnStart && chargeU > 0.35
+          ? Math.sin(t * 210) * 0.012 * ((chargeU - 0.35) / 0.65)
+          : 0;
+      const blastDecay = detU > 0 && detU < 0.7 ? Math.pow(1 - detU / 0.7, 1.7) : 0;
+      const blastX = !reducedMotion ? Math.sin(detU * 190) * 0.045 * blastDecay : 0;
+      const blastY = !reducedMotion ? Math.cos(detU * 155) * 0.028 * blastDecay : 0;
+      const blastRotZ = !reducedMotion ? Math.sin(detU * 165) * 0.085 * blastDecay : 0;
+
+      const scaleBoost = reducedMotion
+        ? 0.06 * liftProfile
+        : 0.16 * liftProfile + (detU > 0 ? Math.sin(Math.min(1, detU * 3.2) * Math.PI) * 0.13 * (1 - detU) : 0);
+
+      group.current.position.set(
+        pose.position[0] + preTremor + blastX,
+        pose.position[1] + liftY + blastY,
+        pose.position[2] + 0.04 + liftZ,
+      );
+      group.current.rotation.set(
+        THREE.MathUtils.lerp(pose.rotation[0], -0.28, liftProfile * 0.65),
+        pose.rotation[1] * (1 - liftProfile * 0.5),
+        pose.rotation[2] * (1 - liftProfile * 0.5) + blastRotZ,
+      );
+      group.current.scale.setScalar(HAND_REST_SCALE * (1 + scaleBoost));
+      group.current.visible = true;
+      uniforms.burnProgress.value = 0;
+      uniforms.detonate.value = t < burnStart ? chargeU * 0.09 : detU;
+      return;
+    }
+
+    const burnU = THREE.MathUtils.clamp((t - burnStart) / Math.max(0.05, burnEnd - burnStart), 0, 1);
 
     if (burnU > 0 && !ignited.current) {
       ignited.current = true;
@@ -184,9 +304,11 @@ export function CurseExit3D({ effect, lang, practice, reducedMotion }: Props) {
     const shudder =
       !reducedMotion && burnU > 0 && burnU < 0.22 ? Math.sin(burnU * 140) * 0.01 * (1 - burnU / 0.22) : 0;
     group.current.position.set(pose.position[0] + shudder, pose.position[1], pose.position[2] + 0.03);
+    group.current.rotation.set(pose.rotation[0], pose.rotation[1], pose.rotation[2]);
     group.current.scale.setScalar(HAND_REST_SCALE * (1 + swell));
     group.current.visible = t < 1;
     uniforms.burnProgress.value = burnU;
+    uniforms.detonate.value = 0;
   });
 
   return (
@@ -225,6 +347,10 @@ export function CurseEntry3D({ effect, lang, practice, reducedMotion }: EntryPro
     () => getOrCreateCardTexture({ cardId: effect.cardId, lang, practiceFace }),
     [effect.cardId, lang, practiceFace],
   );
+  useEffect(() => {
+    retainCardTexture(map);
+    return () => releaseCardTexture(map);
+  }, [map]);
   const geometry = useMemo(() => {
     const g = new THREE.PlaneGeometry(CARD_PLANE[0], CARD_PLANE[1]);
     const uv = g.getAttribute('uv');
@@ -304,8 +430,8 @@ export function CurseCaption({ effect, lang, practice }: Props) {
         : '政策清除'
       : effect.action === 'retain'
         ? en
-          ? 'Held at turn end'
-          : '回合末滞留'
+          ? 'Retained curse detonated'
+          : '滞留引爆'
         : en
           ? 'Played to remove'
           : '打出清除';

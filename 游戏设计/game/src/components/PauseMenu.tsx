@@ -207,7 +207,7 @@ export const PauseMenu: React.FC<PauseMenuProps> = ({
               <Ring />
               {en ? 'Language' : '语言'}
             </span>
-            <em>{en ? 'English' : '中文'}</em>
+            <em>{en ? 'Ch/En' : '中/英'}</em>
           </button>
           {onToggleSpeed && (
             <button type="button" onClick={onToggleSpeed} data-testid="btn-toggle-speed">

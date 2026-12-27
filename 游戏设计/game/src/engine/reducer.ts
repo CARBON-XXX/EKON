@@ -1,5 +1,9 @@
 import {
   ALL_PLAYER_DECK_CARDS,
+  RANDOM_STAGE_COUNT_MAX,
+  RANDOM_STAGE_COUNT_MIN,
+  RANDOM_SUBTURN_COUNT_MAX,
+  RANDOM_SUBTURN_COUNT_MIN,
   getStageConfig,
   hasNextStage,
   isRandomMode,
@@ -52,6 +56,7 @@ import type {
   OngoingInstance,
   PlayTargetSelection,
   PlayValidation,
+  RandomCampaignPlan,
   StageNumber,
   StagedPolicyCard,
   StatKey,
@@ -129,6 +134,9 @@ const RANDOM_ENEMY_CORE_BY_STAGE: Record<StageNumber, readonly EnemyMinionCardId
     'em_shadow_mint',
     'em_sovereign_debt',
     'em_bank_run_mob',
+    'em_supply_bottleneck',
+    'em_capital_strike',
+    'em_debt_spiral_core',
   ],
   2: [
     'em_sovereign_debt',
@@ -137,6 +145,9 @@ const RANDOM_ENEMY_CORE_BY_STAGE: Record<StageNumber, readonly EnemyMinionCardId
     'em_contagion_core',
     'em_fiscal_deficit',
     'em_wage_price_spiral',
+    'em_credit_crunch',
+    'em_debt_spiral_core',
+    'em_capital_strike',
   ],
   3: [
     'em_parallel_dollar',
@@ -164,6 +175,8 @@ const RANDOM_ENEMY_SUPPORT_BY_STAGE: Record<StageNumber, readonly EnemyMinionCar
     'em_speculative_attack',
     'em_flight_wave',
     'em_contagion_core',
+    'em_policy_gridlock',
+    'em_margin_call',
   ],
   2: [
     'em_speculative_attack',
@@ -172,6 +185,8 @@ const RANDOM_ENEMY_SUPPORT_BY_STAGE: Record<StageNumber, readonly EnemyMinionCar
     'em_panic_rumor',
     'em_parallel_dollar',
     'em_shadow_mint',
+    'em_margin_call',
+    'em_policy_gridlock',
   ],
   3: [
     'em_vulture_fund',
@@ -204,7 +219,42 @@ const ALL_RANDOM_ENEMIES: readonly EnemyMinionCardId[] = [
   'em_vulture_fund',
   'em_contagion_core',
   'em_shadow_mint',
+  'em_supply_bottleneck',
+  'em_capital_strike',
+  'em_margin_call',
+  'em_policy_gridlock',
+  'em_credit_crunch',
+  'em_debt_spiral_core',
 ];
+
+function rollRandomCampaignPlan(
+  seed: number,
+  minStages: StageNumber = 1,
+): { plan: RandomCampaignPlan; nextSeed: number } {
+  let curSeed = mixSeed(seed);
+  const stageSpan = RANDOM_STAGE_COUNT_MAX - RANDOM_STAGE_COUNT_MIN + 1;
+  const rStage = nextRandom(curSeed);
+  curSeed = rStage.nextSeed;
+  const rolledTotal = RANDOM_STAGE_COUNT_MIN + Math.floor(rStage.value * stageSpan);
+  const clampedMin = Math.min(RANDOM_STAGE_COUNT_MAX, Math.max(RANDOM_STAGE_COUNT_MIN, minStages));
+  const totalStages = Math.min(
+    RANDOM_STAGE_COUNT_MAX,
+    Math.max(clampedMin, rolledTotal),
+  ) as 1 | 2 | 3;
+
+  const turnSpan = RANDOM_SUBTURN_COUNT_MAX - RANDOM_SUBTURN_COUNT_MIN + 1;
+  const stageTurnCounts: number[] = [];
+  for (let i = 0; i < totalStages; i++) {
+    const rTurns = nextRandom(curSeed);
+    curSeed = rTurns.nextSeed;
+    stageTurnCounts.push(RANDOM_SUBTURN_COUNT_MIN + Math.floor(rTurns.value * turnSpan));
+  }
+
+  return {
+    plan: { totalStages, stageTurnCounts },
+    nextSeed: curSeed,
+  };
+}
 
 function generateRandomEnemyWaves(
   stage: StageNumber,
@@ -327,9 +377,19 @@ function cloneCoreState(state: TurnBaseSnapshot): TurnBaseSnapshot {
     lastEvents: [],
     nextEnemyWavePreview: (state.nextEnemyWavePreview ?? []).map((w) => ({ ...w })),
     enemyNextAction: state.enemyNextAction,
+    randomCampaign: state.randomCampaign
+      ? {
+          totalStages: state.randomCampaign.totalStages,
+          stageTurnCounts: [...state.randomCampaign.stageTurnCounts],
+        }
+      : undefined,
     randomEnemyWaves: state.randomEnemyWaves
       ? state.randomEnemyWaves.map((w) => [...w])
       : undefined,
+    tutorialBossPowerRamps: state.tutorialBossPowerRamps
+      ? [...state.tutorialBossPowerRamps]
+      : undefined,
+    lockEarlyCrisisShatterUntilTurn: state.lockEarlyCrisisShatterUntilTurn,
   };
 }
 
@@ -403,13 +463,26 @@ function scaleShieldGain(state: GameState, rawAmount: number): number {
   return hasHalvedShieldGains(state) ? Math.floor(rawAmount / 2) : rawAmount;
 }
 
+function hasMinionQuotaLockedZero(state: GameState): boolean {
+  return state.playerOngoing.some((o) => Boolean(o.setsMinionQuotaZero));
+}
+
 function computeEffectiveCardCost(state: GameState, card: CardDef): Partial<Stats> {
+  // Hold-penalty (curse) purge costs are never modified by policy cost taxes (Stagflation) or discounts (Forward Guidance)
+  if (card.category === 'curse') {
+    const fixed: Partial<Stats> = {};
+    for (const k of STAT_KEYS) {
+      const c = card.cost[k] ?? 0;
+      if (c > 0) fixed[k] = c;
+    }
+    return fixed;
+  }
+
   const effective: Partial<Stats> = {};
   const roTax = state.enemyOngoing.reduce((acc, o) => acc + (o.roCostIncrease ?? 0), 0);
   const halvePolicy =
     Boolean(state.turnWards?.nextPolicyHalfCost) &&
-    isPolicyPlayCard(card) &&
-    card.category !== 'curse';
+    isPolicyPlayCard(card);
 
   for (const k of STAT_KEYS) {
     let c = card.cost[k] ?? 0;
@@ -532,14 +605,36 @@ function syncBoardDerivedFlags(state: GameState): void {
   }
 }
 
-/** A stage has one turn for each turning point of its history */
+/** A stage has one turn for each turning point of its history (or rolled random length) */
 export const turnsInStage = (
-  state: Pick<GameState, 'stage' | 'country'> & { mode?: GameMode },
-): number => getStageConfig(state.stage, state.country, state.mode).subturns.length;
+  state: Pick<GameState, 'stage' | 'country' | 'randomCampaign'> & { mode?: GameMode },
+): number =>
+  getStageConfig(state.stage, state.country, state.mode, state.randomCampaign).subturns.length;
 
 export const isLastTurn = (
-  state: Pick<GameState, 'stage' | 'country' | 'subturn'> & { mode?: GameMode },
+  state: Pick<GameState, 'stage' | 'country' | 'subturn' | 'randomCampaign'> & { mode?: GameMode },
 ): boolean => state.subturn >= turnsInStage(state);
+
+function getTurnBossPowerIncrease(
+  state: Pick<GameState, 'tutorialBossPowerRamps'>,
+  subturn: number,
+  fallback: number,
+): number {
+  const override = state.tutorialBossPowerRamps?.[subturn - 1];
+  return typeof override === 'number' ? override : fallback;
+}
+
+function getBossPowerFloor(
+  state: Pick<GameState, 'subturn' | 'lockEarlyCrisisShatterUntilTurn'>,
+): number {
+  if (
+    typeof state.lockEarlyCrisisShatterUntilTurn === 'number' &&
+    state.subturn < state.lockEarlyCrisisShatterUntilTurn
+  ) {
+    return 1;
+  }
+  return 0;
+}
 
 function getSubturnWaveIds(
   script: {
@@ -565,7 +660,7 @@ function getSubturnWaveIds(
 }
 
 function buildNextEnemyWavePreview(state: GameState): EnemyWavePreviewItem[] {
-  const cfg = getStageConfig(state.stage, state.country, state.mode);
+  const cfg = getStageConfig(state.stage, state.country, state.mode, state.randomCampaign);
   const nextScript = cfg.subturns.find((turn) => turn.subturn === state.subturn + 1);
   if (!nextScript) return [];
 
@@ -607,7 +702,7 @@ function computeEffectiveEnemyHitDamage(
  * for rendering on the board, HUD wave preview, and Crisis Control meter.
  */
 export function computeEnemyNextAction(state: GameState): EnemyNextActionPreview {
-  const cfg = getStageConfig(state.stage, state.country, state.mode);
+  const cfg = getStageConfig(state.stage, state.country, state.mode, state.randomCampaign);
 
   // Run the real combat sequence on a clone, stopping before resolution and
   // the next deal. This keeps curses, projects, guards, retaliation & enemy waves in sync.
@@ -630,7 +725,7 @@ export function computeEnemyNextAction(state: GameState): EnemyNextActionPreview
     const def = getCardDef(em.cardId);
     const te = def.minionSpec?.turnEnd;
     const isPierceCard = Boolean(em.pierceShield || def.minionSpec?.pierceShield);
-    const damageHits = te?.damagePlayerStat
+    let damageHits: Array<{ stat: StatKey; amount: number; pierceShield?: boolean }> = te?.damagePlayerStat
       ? te.damagePlayerStat.map((h) => {
           const hitPierce = Boolean(h.pierceShield || isPierceCard);
           return {
@@ -640,7 +735,40 @@ export function computeEnemyNextAction(state: GameState): EnemyNextActionPreview
           };
         })
       : [];
-    const bossPowerGain = te?.bossPowerDelta && te.bossPowerDelta > 0 ? te.bossPowerDelta : 0;
+    let bossPowerGain = te?.bossPowerDelta && te.bossPowerDelta > 0 ? te.bossPowerDelta : 0;
+
+    // Include shield-shatter / fallback intent (em_margin_call) so single-card enemy preview is never blank
+    if (te?.shatterAllShieldsDmg && te.shatterAllShieldsDmg > 0) {
+      const shields = state.playerMinions
+        .filter((m) => Boolean(m.guardStat) && m.hp > 0)
+        .sort((a, b) => a.slotIndex - b.slotIndex);
+      if (shields.length > 0) {
+        const shatterDmg =
+          te.shatterAllShieldsDmg + (em.escalatedBonus ?? 0) + (em.auraBuffBonus ?? 0);
+        const brokenCount = shields.filter((sh) => sh.hp <= shatterDmg).length;
+        const primaryGuard = shields[0].guardStat;
+        const hitStat: StatKey =
+          primaryGuard === 'CT' || primaryGuard === 'FS' || primaryGuard === 'RO'
+            ? primaryGuard
+            : 'FS';
+        damageHits = [...damageHits, { stat: hitStat, amount: shatterDmg }];
+        if (brokenCount > 0 && te.shatterBrokenBossP && te.shatterBrokenBossP > 0) {
+          bossPowerGain += brokenCount * te.shatterBrokenBossP;
+        }
+      } else if (te.shatterFallback?.damagePlayerStat) {
+        damageHits = [
+          ...damageHits,
+          ...te.shatterFallback.damagePlayerStat.map((h) => {
+            const hitPierce = Boolean(h.pierceShield);
+            return {
+              stat: h.stat,
+              amount: computeEffectiveEnemyHitDamage(state, em, h.amount, hitPierce),
+              pierceShield: hitPierce || undefined,
+            };
+          }),
+        ];
+      }
+    }
 
     activeMinionIntents.push({
       instanceId: em.instanceId,
@@ -680,7 +808,7 @@ export function computeEnemyNextAction(state: GameState): EnemyNextActionPreview
       tauntBoss: Boolean(nextDef.minionSpec?.tauntBoss),
       nextSubturn: nextScript.subturn,
       yearLabel: nextScript.yearLabel,
-      bossPowerSurge: nextScript.bossPowerIncrease,
+      bossPowerSurge: getTurnBossPowerIncrease(state, nextScript.subturn, nextScript.bossPowerIncrease),
     };
   }
 
@@ -741,6 +869,28 @@ function removePlayerOngoingById(
   const idx = state.playerOngoing.findIndex((o) => o.instanceId === instanceId);
   if (idx === -1) return undefined;
   const [removed] = state.playerOngoing.splice(idx, 1);
+
+  // Reclaim/restore dynamic per-turn quota shifts when a quota regime leaves the board mid-turn
+  if (state.phase === 'PLAYER_ACTION') {
+    if (removed.policyQuotaDelta && removed.policyQuotaDelta > 0) {
+      state.policyPlaysLeft = Math.max(0, state.policyPlaysLeft - removed.policyQuotaDelta);
+    }
+    if (removed.setsMinionQuotaZero && !hasMinionQuotaLockedZero(state)) {
+      const usedMinionSlotThisTurn = state.turnPlayedActions.some((a) => {
+        const d = getCardDef(a.cardId);
+        return isMinionPlayCard(d) || d.id === 'gl_emergency_decree';
+      });
+      if (!usedMinionSlotThisTurn && state.minionPlaysLeft === 0) {
+        let baseMinionQuota = 1;
+        for (const em of state.enemyMinions) {
+          if (!isEnemyMinionActive(em) || em.cardId === 'ar2_corralito_gate') continue;
+          const spec = getCardDef(em.cardId).minionSpec;
+          if (spec?.minionQuotaDelta) baseMinionQuota += spec.minionQuotaDelta;
+        }
+        state.minionPlaysLeft = Math.max(0, baseMinionQuota);
+      }
+    }
+  }
 
   emitEvent(state, 'REGIME_REMOVED', {
     groupId: meta?.groupId,
@@ -855,7 +1005,12 @@ export function injectCurseToHandOrDeck(
 function spawnEnemyMinion(
   state: GameState,
   enemyId: EnemyMinionCardId,
-  meta?: { groupId?: number; phase?: EventBeatPhase; source?: EventEntityRef },
+  meta?: {
+    groupId?: number;
+    phase?: EventBeatPhase;
+    source?: EventEntityRef;
+    spawnedByInstanceId?: string;
+  },
 ): MinionInstance | null {
   const slot = firstOpenSlot(
     state.enemyMinions.map((m) => m.slotIndex),
@@ -879,6 +1034,7 @@ function spawnEnemyMinion(
     auraBuffBonus: 0,
     tags: [...(spec.tags ?? def.tags)],
     slotIndex: slot,
+    spawnedByInstanceId: meta?.spawnedByInstanceId,
   };
   state.enemyMinions.push(minion);
   syncBoardDerivedFlags(state);
@@ -947,6 +1103,15 @@ function spawnEnemyRegime(
     regressProjectsPerTurn: spec?.regressProjectsPerTurn,
   };
   state.enemyOngoing.push(inst);
+  if (def.apDelta) {
+    state.macro = applyAPDelta(
+      state.macro,
+      state.stats,
+      def.apDelta,
+      undefined,
+      getCountryMapper(state.country, state.stage, state.mode),
+    );
+  }
   syncBoardDerivedFlags(state);
 
   emitEvent(state, 'REGIME_INSTALLED', {
@@ -970,14 +1135,14 @@ function pickActiveProject(
   explicitInstanceId?: string,
 ): OngoingInstance | undefined {
   const active = state.playerOngoing
-    .filter((o) => Boolean(o.projectTarget) && !o.projectCompleted)
+    .filter((o) => Boolean(o.projectTarget) && !o.projectCompleted && !o.projectStalled)
     .sort((a, b) => a.slotIndex - b.slotIndex);
   if (active.length === 0) return undefined;
   if (explicitInstanceId) {
     const exact = active.find((o) => o.instanceId === explicitInstanceId);
     if (exact) return exact;
   }
-  return active.find((o) => !o.projectStalled) ?? active[0];
+  return active[0];
 }
 
 function advanceProjectInstance(
@@ -990,7 +1155,7 @@ function advanceProjectInstance(
     source?: EventEntityRef;
   },
 ): boolean {
-  if (!o.projectTarget || o.projectCompleted || steps <= 0) return false;
+  if (!o.projectTarget || o.projectCompleted || o.projectStalled || steps <= 0) return false;
   const ongoingRef: EventEntityRef = {
     kind: 'player_ongoing',
     instanceId: o.instanceId,
@@ -1024,7 +1189,8 @@ function advanceProjectInstance(
   });
 
   const emitProjStat = (stat: StatKey, amount: number): void => {
-    state.stats[stat] += amount;
+    state.stats[stat] =
+      amount > 0 ? Math.min(100, state.stats[stat] + amount) : state.stats[stat] + amount;
     if (meta.phase === 'player_play') {
       if (amount > 0) state.turnPlayerStatGains[stat] += amount;
       else state.turnPlayerStatCons[stat] += amount;
@@ -1067,7 +1233,7 @@ function advanceProjectInstance(
       });
       break;
     case 'intl_germany_rentenmark':
-      exhaustAllCursesInHandAndDiscard(state, {
+      exhaustAllCursesEverywhere(state, {
         groupId: meta.groupId,
         phase: meta.phase,
         source: ongoingRef,
@@ -1108,9 +1274,7 @@ function advanceProjectInstance(
     completedTags.add(tag);
   }
   state.completedProjectTags = [...completedTags];
-  const completedIds = new Set(state.completedProjectIds ?? []);
-  completedIds.add(o.cardId);
-  state.completedProjectIds = [...completedIds];
+  state.completedProjectIds = [...(state.completedProjectIds ?? []), o.cardId];
   removePlayerOngoingById(state, o.instanceId, {
     groupId: meta.groupId,
     phase: meta.phase,
@@ -1189,7 +1353,14 @@ function checkCrisisShattered(
   phase: EventBeatPhase,
   previewOnly = false,
 ): boolean {
-  if (state.mode === 'tutorial' || state.outcome !== 'ongoing' || state.boss.power > 0) {
+  if (
+    state.mode === 'tutorial' ||
+    (typeof state.lockEarlyCrisisShatterUntilTurn === 'number' &&
+      state.subturn < state.lockEarlyCrisisShatterUntilTurn) ||
+    state.outcome !== 'ongoing' ||
+    state.boss.power > 0 ||
+    STAT_KEYS.some((k) => state.stats[k] <= 0)
+  ) {
     return false;
   }
   state.boss.power = 0;
@@ -1338,7 +1509,8 @@ function damageEnemyMinion(
         (m) =>
           m.instanceId !== enemy.instanceId &&
           isEnemyMinionActive(m) &&
-          m.cardId === killBonus.collapseTokenId,
+          m.cardId === killBonus.collapseTokenId &&
+          (!m.spawnedByInstanceId || m.spawnedByInstanceId === enemy.instanceId),
       );
       for (const token of tokens) {
         collapsedTokenIds.push(token.instanceId);
@@ -1432,9 +1604,10 @@ function damageEnemyMinion(
         ? -killBonus.bossPowerDelta
         : 0;
     const totalKillBonusP = baseKillP + roleBonusP + collapsedTokenBossDrain;
+    const minP = getBossPowerFloor(state);
     if (totalKillBonusP > 0) {
       const prevP = state.boss.power;
-      state.boss.power = Math.max(0, state.boss.power - totalKillBonusP);
+      state.boss.power = Math.max(minP, state.boss.power - totalKillBonusP);
       const actualDrop = prevP - state.boss.power;
       if (actualDrop > 0) {
         emitEvent(state, 'BOSS_DAMAGED', {
@@ -1453,7 +1626,7 @@ function damageEnemyMinion(
     // Overkill Splash: excess lethal damage splashes directly into Boss Crisis Pressure P!
     if (overkill > 0) {
       const prevP = state.boss.power;
-      state.boss.power = Math.max(0, state.boss.power - overkill);
+      state.boss.power = Math.max(minP, state.boss.power - overkill);
       const splashActual = prevP - state.boss.power;
       emitEvent(state, 'OVERKILL_SPLASH', {
         groupId: meta?.groupId,
@@ -1506,23 +1679,41 @@ function damageEnemyMinion(
       }
     }
 
-    // Track whether the player felled at least one enemy this turn (for gl_emergency_decree)
-    if (isPlayerPlay) {
+    // Track whether the player felled at least one enemy this turn (including player ongoing/institution turn-end kills for gl_emergency_decree)
+    if (
+      isPlayerPlay ||
+      phase === 'player_ongoing_tick' ||
+      phase === 'player_minion_tick'
+    ) {
       state.turnWards = { ...state.turnWards, killedEnemyThisTurn: true };
     }
 
-    // Explicit policy quota refund kill bonus (em_policy_gridlock only; normal kills never emit POLICY_REFUNDED)
+    // Explicit policy quota refund kill bonus (em_policy_gridlock only; capped by actual turn-start quota taxed if set)
     if (killBonus?.policyQuotaRefund && killBonus.policyQuotaRefund > 0) {
-      state.policyPlaysLeft += killBonus.policyQuotaRefund;
-      emitEvent(state, 'POLICY_REFUNDED', {
-        groupId: meta?.groupId,
-        phase,
-        source: enemyRef,
-        target: { kind: 'player_hq' },
-        cardId: enemy.cardId,
-        amount: killBonus.policyQuotaRefund,
-        detail: 'enemy_kill_refund',
-      });
+      const taxedCap = state.turnWards?.gridlockQuotaTaxed;
+      const alreadyRefunded = state.turnWards?.gridlockQuotaRefunded ?? 0;
+      const actualRefund =
+        taxedCap !== undefined
+          ? Math.max(0, Math.min(killBonus.policyQuotaRefund, taxedCap - alreadyRefunded))
+          : killBonus.policyQuotaRefund;
+      if (actualRefund > 0) {
+        state.policyPlaysLeft += actualRefund;
+        if (taxedCap !== undefined) {
+          state.turnWards = {
+            ...state.turnWards,
+            gridlockQuotaRefunded: alreadyRefunded + actualRefund,
+          };
+        }
+        emitEvent(state, 'POLICY_REFUNDED', {
+          groupId: meta?.groupId,
+          phase,
+          source: enemyRef,
+          target: { kind: 'player_hq' },
+          cardId: enemy.cardId,
+          amount: actualRefund,
+          detail: 'enemy_kill_refund',
+        });
+      }
     }
 
     // Heal all active allied shields kill bonus (em_margin_call +5 HP)
@@ -1565,7 +1756,7 @@ function damageBossPower(
 ): void {
   if (amount <= 0) return;
   const prev = state.boss.power;
-  state.boss.power = Math.max(0, state.boss.power - amount);
+  state.boss.power = Math.max(getBossPowerFloor(state), state.boss.power - amount);
   emitEvent(state, 'BOSS_DAMAGED', {
     groupId: meta?.groupId,
     phase: meta?.phase,
@@ -1656,31 +1847,33 @@ function absorbPlayerDamage(
           const attacker = state.enemyMinions.find(
             (m) => m.instanceId === attackerId && isEnemyMinionActive(m),
           );
-          if (attacker && (guard.retaliateDamage ?? 0) > 0) {
-            const retDmg = guard.retaliateDamage!;
-            emitEvent(state, 'MINION_RETALIATE', {
-              groupId: meta.groupId,
-              phase: meta.phase ?? 'enemy_minion_attack',
-              source: guardRef,
-              target: meta.source,
-              cardId: guard.cardId,
-              targetId: attackerId,
-              amount: retDmg,
-            });
-            damageEnemyMinion(state, attackerId, retDmg, {
-              groupId: meta.groupId,
-              phase: meta.phase ?? 'enemy_minion_attack',
-              source: guardRef,
-              playId: `retaliate:${guard.instanceId}`,
-            });
-          }
-          if ((guard.retaliateBossDamage ?? 0) > 0) {
-            damageBossPower(state, guard.retaliateBossDamage!, {
-              groupId: meta.groupId,
-              phase: meta.phase ?? 'enemy_minion_attack',
-              source: guardRef,
-              detail: 'shield_retaliate',
-            });
+          if (attacker) {
+            if ((guard.retaliateDamage ?? 0) > 0) {
+              const retDmg = guard.retaliateDamage!;
+              emitEvent(state, 'MINION_RETALIATE', {
+                groupId: meta.groupId,
+                phase: meta.phase ?? 'enemy_minion_attack',
+                source: guardRef,
+                target: meta.source,
+                cardId: guard.cardId,
+                targetId: attackerId,
+                amount: retDmg,
+              });
+              damageEnemyMinion(state, attackerId, retDmg, {
+                groupId: meta.groupId,
+                phase: meta.phase ?? 'enemy_minion_attack',
+                source: guardRef,
+                playId: `retaliate:${guard.instanceId}`,
+              });
+            }
+            if ((guard.retaliateBossDamage ?? 0) > 0) {
+              damageBossPower(state, guard.retaliateBossDamage!, {
+                groupId: meta.groupId,
+                phase: meta.phase ?? 'enemy_minion_attack',
+                source: guardRef,
+                detail: 'shield_retaliate',
+              });
+            }
           }
         }
 
@@ -1851,7 +2044,7 @@ function drawOneFromDeck(state: GameState, reserved: Set<CatalogCardId>): Catalo
 }
 
 function pushHistorySnapshot(state: GameState, subturnIndex: number): void {
-  const cfg = getStageConfig(state.stage, state.country, state.mode);
+  const cfg = getStageConfig(state.stage, state.country, state.mode, state.randomCampaign);
   const label =
     subturnIndex === 0
       ? `S${state.stage}.0`
@@ -1876,7 +2069,7 @@ function pushHistorySnapshot(state: GameState, subturnIndex: number): void {
  * Step 1: TURN_START — Enemy HQ Dealer plays its 2–3 concrete enemy wave onto open enemy slots.
  */
 function runTurnStart(state: GameState): void {
-  const cfg = getStageConfig(state.stage, state.country, state.mode);
+  const cfg = getStageConfig(state.stage, state.country, state.mode, state.randomCampaign);
   const script = cfg.subturns[state.subturn - 1];
   const nextScript = cfg.subturns.find((turn) => turn.subturn === state.subturn + 1);
 
@@ -1898,8 +2091,17 @@ function runTurnStart(state: GameState): void {
     );
   }
 
-  // Remove temporary minions from previous turn (e.g., ar2_corralito_gate)
+  // Remove temporary minions from previous turn (e.g., ar2_corralito_gate) and thaw turn-local deposit freeze
   state.playerMinions = state.playerMinions.filter((m) => !m.temporary);
+  if (state.macro.tAccount.depositsFrozen) {
+    state.macro = applyAPDelta(
+      state.macro,
+      state.stats,
+      { depositsFrozen: false },
+      undefined,
+      getCountryMapper(state.country, state.stage, state.mode),
+    );
+  }
 
   emitEvent(state, 'TURN_STARTED', {
     groupId,
@@ -1908,15 +2110,16 @@ function runTurnStart(state: GameState): void {
   });
 
   // Optional scripted Boss +P & concrete 2-3 enemy card wave drop-in
-  if (script.bossPowerIncrease > 0) {
-    state.boss.power += script.bossPowerIncrease;
+  const turnPIncrease = getTurnBossPowerIncrease(state, state.subturn, script.bossPowerIncrease);
+  if (turnPIncrease > 0) {
+    state.boss.power += turnPIncrease;
     emitEvent(state, 'BOSS_POWER_UP', {
       groupId,
       phase: 'turn_start',
       source: { kind: 'shadow_enemy' },
       target: { kind: 'enemy_hq' },
       cameraCue: 'boss_loom',
-      amount: script.bossPowerIncrease,
+      amount: turnPIncrease,
       detail: 'scripted_crisis_surge',
     });
   }
@@ -1948,24 +2151,35 @@ function runTurnStart(state: GameState): void {
   }
 
   // Apply dynamic per-turn quotas from active player regimes & enemy disruptors
-  let policyQuota = 3;
+  let basePolicyQuota = 3;
   let minionQuota = 1;
   let lockMinionZero = false;
   for (const o of state.playerOngoing) {
-    if (o.policyQuotaDelta) policyQuota += o.policyQuotaDelta;
+    if (o.policyQuotaDelta) basePolicyQuota += o.policyQuotaDelta;
     if (o.setsMinionQuotaZero) lockMinionZero = true;
   }
+  let enemyPolicyDelta = 0;
   for (const em of state.enemyMinions) {
     if (!isEnemyMinionActive(em) || em.cardId === 'ar2_corralito_gate') continue;
     const spec = getCardDef(em.cardId).minionSpec;
-    if (spec?.policyQuotaDelta) policyQuota += spec.policyQuotaDelta;
+    if (spec?.policyQuotaDelta) enemyPolicyDelta += spec.policyQuotaDelta;
     if (spec?.minionQuotaDelta) minionQuota += spec.minionQuotaDelta;
   }
-  state.policyPlaysLeft = Math.max(1, policyQuota);
+  const finalPolicyQuota = Math.max(1, basePolicyQuota + enemyPolicyDelta);
+  state.policyPlaysLeft = finalPolicyQuota;
   state.minionPlaysLeft = lockMinionZero ? 0 : Math.max(0, minionQuota);
+  const actualGridlockTax = Math.max(0, basePolicyQuota - finalPolicyQuota);
+  if (actualGridlockTax > 0) {
+    state.turnWards = {
+      gridlockQuotaTaxed: actualGridlockTax,
+      gridlockQuotaRefunded: 0,
+    };
+  }
 
   // Set preview of next subturn intent
-  state.boss.nextTurnPIncrease = nextScript ? nextScript.bossPowerIncrease : 0;
+  state.boss.nextTurnPIncrease = nextScript
+    ? getTurnBossPowerIncrease(state, nextScript.subturn, nextScript.bossPowerIncrease)
+    : 0;
   state.boss.nextTurnSpawnId = nextScript ? getSubturnWaveIds(nextScript, state)[0] : undefined;
 
   const retained = state.hand.length;
@@ -2041,13 +2255,16 @@ function runTurnStart(state: GameState): void {
 }
 
 /**
- * Creates the initial GameState for Stage 1 or Stage 2 (and executes Subturn 1 TURN_START).
+ * Creates the initial GameState for a stage (and executes Subturn 1 TURN_START).
+ * In random mode, rolls 1–3 major chapters and 3–8 subturns per chapter unless an
+ * existing `randomCampaign` plan is supplied (e.g. stage transition or stage replay).
  */
 export function createInitialState(
   stage: StageNumber = 1,
   mode: GameMode = 'historical',
   seed?: number,
   country: CountryId = 'argentina',
+  existingRandomCampaign?: RandomCampaignPlan,
 ): GameState {
   const randomMode = isRandomMode(mode);
   const effectiveSeed =
@@ -2059,11 +2276,30 @@ export function createInitialState(
         ? generateFreshSeed()
         : 20011201;
 
-  const cfg = getStageConfig(stage, country, mode);
+  let randomCampaign: RandomCampaignPlan | undefined;
+  let campaignSeed = effectiveSeed;
+  if (randomMode) {
+    if (
+      existingRandomCampaign &&
+      stage <= existingRandomCampaign.totalStages &&
+      existingRandomCampaign.stageTurnCounts.length >= existingRandomCampaign.totalStages
+    ) {
+      randomCampaign = {
+        totalStages: existingRandomCampaign.totalStages,
+        stageTurnCounts: [...existingRandomCampaign.stageTurnCounts],
+      };
+    } else {
+      const rolled = rollRandomCampaignPlan(mixSeed(effectiveSeed ^ 0x3c6ef372), stage);
+      randomCampaign = rolled.plan;
+      campaignSeed = rolled.nextSeed;
+    }
+  }
+
+  const cfg = getStageConfig(stage, country, mode, randomCampaign);
   const stats: Stats = { ...cfg.initialStats };
   const macro = createInitialMacroState(stage, stats, getCountryMapper(country, stage, mode));
   const deckPool = randomMode ? ALL_PLAYER_DECK_CARDS : cfg.freeDeckBase;
-  const shuffledDeck = shuffleDeterministic(deckPool, effectiveSeed);
+  const shuffledDeck = shuffleDeterministic(deckPool, campaignSeed);
   const generatedWaves = randomMode
     ? generateRandomEnemyWaves(stage, cfg.subturns.length, mixSeed(shuffledDeck.nextSeed ^ 0x51f15e5))
     : null;
@@ -2108,9 +2344,9 @@ export function createInitialState(
     turnBaseSnapshot: null,
     boss: {
       ...cfg.boss,
-      nextTurnPIncrease: cfg.subturns[1].bossPowerIncrease,
+      nextTurnPIncrease: cfg.subturns[1]?.bossPowerIncrease ?? 0,
       nextTurnSpawnId:
-        generatedWaves?.waves[1]?.[0] ?? getSubturnWaveIds(cfg.subturns[1])[0],
+        generatedWaves?.waves[1]?.[0] ?? (cfg.subturns[1] ? getSubturnWaveIds(cfg.subturns[1])[0] : undefined),
     },
     minionPlaysLeft: 1,
     policyPlaysLeft: 3,
@@ -2136,6 +2372,7 @@ export function createInitialState(
     turnYearLabel: cfg.subturns[0].yearLabel,
     nextEnemyWavePreview: [],
     enemyNextAction: placeholderNextAction,
+    randomCampaign,
     randomEnemyWaves: generatedWaves?.waves,
   };
 
@@ -2348,6 +2585,16 @@ function validatePlayCardCore(
       ? validShieldTargetIds
       : fsShieldIds;
 
+  const validProjectTargetIds = state.playerOngoing
+    .filter((o) => Boolean(o.projectTarget) && !o.projectCompleted && !o.projectStalled)
+    .sort((a, b) => a.slotIndex - b.slotIndex)
+    .map((o) => o.instanceId);
+  const validEnemyOngoingTargetIds = state.enemyOngoing
+    .slice()
+    .sort((a, b) => a.slotIndex - b.slotIndex)
+    .map((o) => o.instanceId);
+  const canChooseForwardUnitQuota = !hasMinionQuotaLockedZero(state);
+
   const baseResult: Omit<PlayValidation, 'apPreview'> & { cardDef: CardDef } = {
     playable: true,
     needsRegimeReplace: false,
@@ -2358,6 +2605,9 @@ function validatePlayCardCore(
     validEnemyTargetIds,
     canTargetBoss,
     validShieldTargetIds: relevantShieldIds,
+    validProjectTargetIds,
+    validEnemyOngoingTargetIds,
+    canChooseForwardUnitQuota,
     recommendedChartTab: card.apChartTab,
     cardDef: card,
   };
@@ -2384,7 +2634,7 @@ function validatePlayCardCore(
             : 'Unit action exhausted (1 per turn).',
         zh:
           card.id === 'gl_emergency_decree'
-            ? '「紧急行政令」需要至少 1 次可用机构部署次数。'
+            ? '「应急行政令」需要至少 1 次可用机构部署次数。'
             : '本回合机构行动已用完（每回合限 1 次）。',
       },
     };
@@ -2507,6 +2757,38 @@ function validatePlayCardCore(
         };
       }
     }
+
+    if (
+      targets.projectInstanceId &&
+      (card.id === 'gl_forward_guidance' || card.id === 'intl_germany_kfw') &&
+      !validProjectTargetIds.includes(targets.projectInstanceId)
+    ) {
+      return {
+        ...baseResult,
+        playable: false,
+        reason: 'INVALID_TARGET',
+        reasonText: {
+          en: 'Selected project cannot be advanced right now.',
+          zh: '所选工程当前不可推进。',
+        },
+      };
+    }
+
+    if (
+      targets.enemyOngoingInstanceId &&
+      (card.id === 'ar1_rodrigazo_adjust' || card.id === 'intl_germany_dm_reform') &&
+      !validEnemyOngoingTargetIds.includes(targets.enemyOngoingInstanceId)
+    ) {
+      return {
+        ...baseResult,
+        playable: false,
+        reason: 'INVALID_TARGET',
+        reasonText: {
+          en: 'Selected enemy regime not found.',
+          zh: '所选敌方体制不存在。',
+        },
+      };
+    }
   }
 
   return baseResult;
@@ -2617,10 +2899,12 @@ function executePlayCardUnchecked(
 
   // Pay LIFE = COST (single-stat cost; shocks clamp floor at 1; respects Stagflation RO tax & Forward Guidance 50% discount)
   const effectiveCost = computeEffectiveCardCost(state, card);
+  const hasPositiveStatCost = STAT_KEYS.some((k) => (effectiveCost[k] ?? 0) > 0);
   const consumedHalfPolicyDiscount =
     Boolean(state.turnWards?.nextPolicyHalfCost) &&
     isPolicyPlayCard(card) &&
-    card.category !== 'curse';
+    card.category !== 'curse' &&
+    hasPositiveStatCost;
 
   for (const k of STAT_KEYS) {
     const costVal = effectiveCost[k] ?? 0;
@@ -2755,7 +3039,13 @@ function executePlayCardUnchecked(
 
     case 'ar2_patacones': {
       emitCardStat('RO', 14);
-      if (state.stage === 2) {
+      if (
+        state.country === 'argentina' &&
+        state.stage === 2 &&
+        state.routeBranch !== 'B' &&
+        !state.playerOngoing.some((o) => o.cardId === 'intl_chile_float') &&
+        !state.completedProjectIds?.includes('intl_chile_float')
+      ) {
         state.routeBranch = 'A';
       }
       break;
@@ -2819,41 +3109,24 @@ function executePlayCardUnchecked(
         'ar1_bcra_nationalize',
         playMeta,
       );
-      let stripped = dismantledTakeover;
-      if (state.enemyOngoing.length > 0) {
-        const [removed] = state.enemyOngoing.splice(0, 1);
-        stripped = true;
-        emitEvent(state, 'REGIME_REMOVED', {
-          groupId,
-          phase: 'player_play',
-          source: cardSource,
-          target: {
-            kind: 'enemy_ongoing',
-            instanceId: removed.instanceId,
-            slotIndex: removed.slotIndex,
-            cardId: removed.cardId,
-          },
-          cardId: removed.cardId,
-          targetId: removed.instanceId,
-        });
-      }
+      let bonusTriggered = dismantledTakeover;
       if (targets?.targetBoss || (!targets?.enemyTargetId && activeEnemyMinions().length === 0)) {
-        damageBossPower(state, 8 + (stripped ? 8 : 0), playMeta);
+        damageBossPower(state, 8 + (bonusTriggered ? 8 : 0), playMeta);
       } else {
         const enemy = pickEnemyTarget();
         if (enemy) {
-          const isBooster = enemy.enemyRole === 'booster' || enemy.tags.includes('booster');
-          if (isBooster) {
-            stripped = true;
-            enemy.tags = enemy.tags.filter((t) => t !== 'booster');
-            syncBoardDerivedFlags(state);
+          if (
+            enemy.cardId === 'em_credit_downgrade' ||
+            enemy.cardId === 'em_panic_rumor'
+          ) {
+            bonusTriggered = true;
           }
           dealPolicyEnemyDmg(enemy.instanceId, 12);
-          if (stripped) {
+          if (bonusTriggered) {
             damageBossPower(state, 8, { ...playMeta, detail: 'charter_aura_strip' });
           }
         } else {
-          damageBossPower(state, 8 + (stripped ? 8 : 0), playMeta);
+          damageBossPower(state, 8 + (bonusTriggered ? 8 : 0), playMeta);
         }
       }
       break;
@@ -2886,18 +3159,14 @@ function executePlayCardUnchecked(
 
     // --- 4. ALL-ENEMY SWEEP SHOCKS (3) ---
     case 'ar1_rodrigazo_adjust': {
-      const enemyIds = activeEnemyMinions()
-        .sort((a, b) => a.slotIndex - b.slotIndex)
-        .map((m) => m.instanceId);
-      for (const id of enemyIds) {
-        dealPolicyEnemyDmg(id, 10);
-      }
+      // Remove enemy regime BEFORE sweeping so kill bonuses (e.g. Margin Call shield heal) are not penalized by the dismantled regime
       if (state.enemyOngoing.length > 0) {
         const targetOngoingIdx = targets?.enemyOngoingInstanceId
           ? state.enemyOngoing.findIndex((o) => o.instanceId === targets.enemyOngoingInstanceId)
           : 0;
         const idxToRemove = targetOngoingIdx >= 0 ? targetOngoingIdx : 0;
         const [removed] = state.enemyOngoing.splice(idxToRemove, 1);
+        syncBoardDerivedFlags(state);
         emitEvent(state, 'REGIME_REMOVED', {
           groupId,
           phase: 'player_play',
@@ -2912,6 +3181,12 @@ function executePlayCardUnchecked(
           targetId: removed.instanceId,
         });
       }
+      const enemyIds = activeEnemyMinions()
+        .sort((a, b) => a.slotIndex - b.slotIndex)
+        .map((m) => m.instanceId);
+      for (const id of enemyIds) {
+        dealPolicyEnemyDmg(id, 10);
+      }
       break;
     }
 
@@ -2919,9 +3194,13 @@ function executePlayCardUnchecked(
       const exitedPeg = removePlayerOngoingByCardId(state, 'ar2_currency_board', playMeta);
       const exitedCompletedPeg =
         !exitedPeg &&
+        !state.pesificationUsedCompletedPeg &&
         Boolean(state.completedProjectIds?.includes('ar2_currency_board')) &&
         !state.playerOngoing.some((o) => o.cardId === 'intl_chile_float') &&
         !state.completedProjectIds?.includes('intl_chile_float');
+      if (exitedCompletedPeg) {
+        state.pesificationUsedCompletedPeg = true;
+      }
       const sweepDmg = exitedPeg || exitedCompletedPeg ? 14 : 10;
       const enemyIds = activeEnemyMinions()
         .sort((a, b) => a.slotIndex - b.slotIndex)
@@ -3014,6 +3293,23 @@ function executePlayCardUnchecked(
 
     case 'intl_germany_rentenmark': {
       removePlayerOngoingByCardId(state, 'ar1_bcra_nationalize', playMeta);
+      // Immediately clear any Patacon Flood already held in hand to honor curse immunity
+      const keptHand: CardInstance[] = [];
+      for (const c of state.hand) {
+        if (c.cardId === 'curse_patacon') {
+          state.exhaustPile.push(c.cardId);
+          emitEvent(state, 'CURSE_EXHAUSTED', {
+            groupId,
+            phase: 'player_play',
+            source: cardSource,
+            target: { kind: 'hand_card', cardId: c.cardId },
+            cardId: c.cardId,
+          });
+        } else {
+          keptHand.push(c);
+        }
+      }
+      state.hand = keptHand;
       installPlayerOngoing(state, card, replaceId, ['curse_patacon'], playMeta, {
         projectProgress: 0,
         projectTarget: card.projectSpec?.targetSteps ?? 2,
@@ -3202,7 +3498,7 @@ function executePlayCardUnchecked(
         (!targets?.forwardChoice && Boolean(proj));
       if (shouldAdvance && proj) {
         advanceProjectInstance(state, proj, 1, playMeta);
-      } else {
+      } else if (!hasMinionQuotaLockedZero(state)) {
         state.minionPlaysLeft += 1;
       }
       if (hadAnchor) {
@@ -3229,7 +3525,9 @@ function executePlayCardUnchecked(
               : [...STAT_KEYS].sort((a, b) => state.stats[a] - state.stats[b])[0];
           emitCardStat(healStat, healAmt, 'reserve_release_heal');
         }
-        state.minionPlaysLeft += 1;
+        if (!hasMinionQuotaLockedZero(state)) {
+          state.minionPlaysLeft += 1;
+        }
       }
       break;
     }
@@ -3237,10 +3535,14 @@ function executePlayCardUnchecked(
     case 'gl_emergency_decree': {
       state.minionPlaysLeft = Math.max(0, state.minionPlaysLeft - 1);
       state.policyPlaysLeft += 2;
+      const prevCount =
+        state.turnWards?.emergencyDecreeCount ??
+        (state.turnWards?.emergencyDecreeActive ? 1 : 0);
       state.turnWards = {
         ...state.turnWards,
         tempPolicyDmgBonus: (state.turnWards?.tempPolicyDmgBonus ?? 0) + 3,
         emergencyDecreeActive: true,
+        emergencyDecreeCount: prevCount + 1,
       };
       break;
     }
@@ -3326,7 +3628,7 @@ function executePlayCardUnchecked(
         });
       }
       const projectsSnapshot = state.playerOngoing
-        .filter((o) => Boolean(o.projectTarget) && !o.projectCompleted)
+        .filter((o) => Boolean(o.projectTarget) && !o.projectCompleted && !o.projectStalled)
         .sort((a, b) => a.slotIndex - b.slotIndex);
       for (const proj of projectsSnapshot) {
         advanceProjectInstance(state, proj, 1, playMeta);
@@ -3368,7 +3670,9 @@ function executePlayCardUnchecked(
               ? ([...STAT_KEYS].sort((a, b) => incomingByStat[b] - incomingByStat[a])[0])
               : ([...STAT_KEYS].sort((a, b) => state.stats[a] - state.stats[b])[0]);
         }
-        shield.guardStat = targetStat;
+        if (shield.guardStat !== 'ALL') {
+          shield.guardStat = targetStat;
+        }
         const fortifyAmt = scaleShieldGain(state, 8);
         if (fortifyAmt > 0) {
           shield.hp += fortifyAmt;
@@ -3392,7 +3696,7 @@ function executePlayCardUnchecked(
       const sortedByVal = [...STAT_KEYS].sort((a, b) => state.stats[a] - state.stats[b]);
       const minStat = sortedByVal[0];
       const maxStat = sortedByVal[sortedByVal.length - 1];
-      if (maxStat !== minStat) {
+      if (state.stats[maxStat] > state.stats[minStat]) {
         const deduct = Math.min(6, Math.max(0, state.stats[maxStat] - 1));
         if (deduct > 0) {
           emitCardStat(maxStat, -deduct, 'swap_line_transfer');
@@ -3418,8 +3722,8 @@ function executePlayCardUnchecked(
     state.discardPile.push(card.id);
   }
 
-  // Undo works for staged short-term policies AND persistent cards (regimes + institutions played this turn); purged curses burn permanently.
-  const undoable = card.category !== 'curse';
+  // Undo works for staged short-term policies, persistent cards (regimes + institutions), AND purged curses played this turn.
+  const undoable = true;
   if (card.category === 'instant') {
     const statDeltas: Partial<Stats> = {};
     for (const k of STAT_KEYS) {
@@ -3509,9 +3813,19 @@ function applyPlayCard(
   );
 }
 
+export function canDiscardHandCard(state: GameState, uid: string): boolean {
+  if (state.phase !== 'PLAYER_ACTION' || state.outcome !== 'ongoing') return false;
+  const card = state.hand.find((c) => c.uid === uid);
+  if (!card) return false;
+  // Hold-penalty (curse) cards can NEVER be shredded for free — they must be purged via policy action or cleansing cards
+  if (getCardDef(card.cardId).category === 'curse') return false;
+  return true;
+}
+
 function discardFromHand(state: GameState, uid: string) {
   const i = state.hand.findIndex((c) => c.uid === uid);
   if (i < 0) return;
+  if (getCardDef(state.hand[i].cardId).category === 'curse') return;
   const [card] = state.hand.splice(i, 1);
   state.discardPile.push(card.cardId);
   state.turnDiscards = [...(state.turnDiscards ?? []), { uid, afterPlays: state.turnPlayedActions.length }];
@@ -3519,7 +3833,7 @@ function discardFromHand(state: GameState, uid: string) {
 }
 
 function applyDiscardCard(prev: GameState, uid: string): GameState {
-  if (prev.phase !== 'PLAYER_ACTION' || prev.outcome !== 'ongoing') return prev;
+  if (!canDiscardHandCard(prev, uid)) return prev;
   const state = cloneState(prev);
   const removed = discardFromHand(state, uid);
   if (!removed) return prev;
@@ -3760,7 +4074,7 @@ function exhaustAllCursesInHand(
   return purgedCount;
 }
 
-function exhaustAllCursesInHandAndDiscard(
+function exhaustAllCursesEverywhere(
   state: GameState,
   meta?: { groupId?: number; phase?: EventBeatPhase; source?: EventEntityRef },
 ): number {
@@ -3782,6 +4096,23 @@ function exhaustAllCursesInHandAndDiscard(
     }
   }
   state.discardPile = keptDiscard;
+  const keptDraw: CatalogCardId[] = [];
+  for (const cid of state.drawPile) {
+    if (isCurseCardId(cid)) {
+      state.exhaustPile.push(cid);
+      purged += 1;
+      emitEvent(state, 'CURSE_EXHAUSTED', {
+        groupId: meta?.groupId,
+        phase: meta?.phase ?? 'player_ongoing_tick',
+        source: meta?.source,
+        target: { kind: 'hand_card', cardId: cid },
+        cardId: cid,
+      });
+    } else {
+      keptDraw.push(cid);
+    }
+  }
+  state.drawPile = keptDraw;
   return purged;
 }
 
@@ -3975,35 +4306,8 @@ function applyEndTurn(prevState: GameState, previewOnly = false): GameState {
   }
 
   // =========================================================================
-  // STEP 4a: Turn-Ward Wagers, Player Ongoing Regimes, 2-Step Projects & Active Institutions
+  // STEP 4a: Player Ongoing Regimes, 2-Step Projects & Active Institutions
   // =========================================================================
-  if (state.turnWards?.emergencyDecreeActive) {
-    const decreeGroupId = nextEventGroup(state);
-    if (state.turnWards.killedEnemyThisTurn) {
-      damageBossPower(state, 5, {
-        groupId: decreeGroupId,
-        phase: 'player_ongoing_tick',
-        source: { kind: 'player_hq' },
-        detail: 'emergency_decree_payoff',
-      });
-      if (checkCrisisShattered(state, decreeGroupId, 'player_ongoing_tick', previewOnly)) {
-        return state;
-      }
-    } else {
-      state.stats.CT -= 4;
-      emitEvent(state, 'STAT_CHANGE', {
-        groupId: decreeGroupId,
-        phase: 'player_ongoing_tick',
-        source: { kind: 'player_hq' },
-        target: { kind: 'stat_statue', stat: 'CT' },
-        cardId: 'gl_emergency_decree',
-        stat: 'CT',
-        amount: -4,
-        detail: 'emergency_decree_miss',
-      });
-    }
-  }
-
   syncBoardDerivedFlags(state);
   const playerOngoingSorted = [...state.playerOngoing].sort(
     (a, b) => a.slotIndex - b.slotIndex,
@@ -4019,7 +4323,8 @@ function applyEndTurn(prevState: GameState, previewOnly = false): GameState {
     };
 
     const emitOngoingStat = (stat: StatKey, amount: number, detail = 'ongoing_tick'): void => {
-      state.stats[stat] += amount;
+      state.stats[stat] =
+        amount > 0 ? Math.min(100, state.stats[stat] + amount) : state.stats[stat] + amount;
       emitEvent(state, 'STAT_CHANGE', {
         groupId,
         phase: 'player_ongoing_tick',
@@ -4204,7 +4509,7 @@ function applyEndTurn(prevState: GameState, previewOnly = false): GameState {
       for (const k of STAT_KEYS) {
         const d = te.statDeltas[k] ?? 0;
         if (d !== 0) {
-          state.stats[k] += d;
+          state.stats[k] = d > 0 ? Math.min(100, state.stats[k] + d) : state.stats[k] + d;
           emitEvent(state, 'STAT_CHANGE', {
             groupId,
             phase: 'player_minion_tick',
@@ -4303,12 +4608,45 @@ function applyEndTurn(prevState: GameState, previewOnly = false): GameState {
   }
 
   // =========================================================================
-  // STEP 4a-END: UNIFIED PRE-ENEMY DEATH LIQUIDATION
+  // STEP 4a-END: UNIFIED PRE-ENEMY DEATH LIQUIDATION & EMERGENCY DECREE WAGER
   // Liquidates ALL enemies felled by player plays, 2/2 projects, institution auto-attacks,
-  // and their mother-collapsed tokens together in ONE contiguous block BEFORE enemies act.
+  // and their mother-collapsed tokens together in ONE contiguous block BEFORE enemies act,
+  // then resolves Emergency Decree wagers (so Tax Bureau / 2/2 project kills count!).
   // =========================================================================
   if (liquidateIncapacitatedEnemies(state, previewOnly, 'pre_enemy')) {
     return state;
+  }
+
+  const decreeCount =
+    state.turnWards?.emergencyDecreeCount ??
+    (state.turnWards?.emergencyDecreeActive ? 1 : 0);
+  if (decreeCount > 0) {
+    for (let i = 0; i < decreeCount; i++) {
+      const decreeGroupId = nextEventGroup(state);
+      if (state.turnWards?.killedEnemyThisTurn) {
+        damageBossPower(state, 5, {
+          groupId: decreeGroupId,
+          phase: 'player_ongoing_tick',
+          source: { kind: 'player_hq' },
+          detail: 'emergency_decree_payoff',
+        });
+        if (checkCrisisShattered(state, decreeGroupId, 'player_ongoing_tick', previewOnly)) {
+          return state;
+        }
+      } else {
+        state.stats.CT -= 4;
+        emitEvent(state, 'STAT_CHANGE', {
+          groupId: decreeGroupId,
+          phase: 'player_ongoing_tick',
+          source: { kind: 'player_hq' },
+          target: { kind: 'stat_statue', stat: 'CT' },
+          cardId: 'gl_emergency_decree',
+          stat: 'CT',
+          amount: -4,
+          detail: 'emergency_decree_miss',
+        });
+      }
+    }
   }
 
   // =========================================================================
@@ -4574,13 +4912,14 @@ function applyEndTurn(prevState: GameState, previewOnly = false): GameState {
       }
     }
 
-    // 5. Spawner token deployment (em_contagion_core -> em_panic_selloff, em_shadow_mint -> em_rogue_scrip)
+    // 5. Spawner token deployment (em_contagion_core / em_debt_spiral_core -> em_panic_selloff, em_shadow_mint -> em_rogue_scrip)
     if (te.spawnEnemyId) {
       const groupId = nextEventGroup(state);
       spawnEnemyMinion(state, te.spawnEnemyId, {
         groupId,
         phase: 'enemy_minion_attack',
         source: emRef,
+        spawnedByInstanceId: em.instanceId,
       });
     }
 
@@ -4831,10 +5170,15 @@ const ERA_RETIRED_REGIMES_BY_NEXT_STAGE: Partial<Record<StageNumber, Set<Catalog
  * Computes exact R8 Stage N -> Stage N+1 preview (Option 1 Historical Reset vs. Option 2 Carry-Over).
  */
 export function computeCarryOverPreview(endState: GameState): CarryOverPreview {
-  const nextStage: StageNumber = hasNextStage(endState.country, endState.stage, endState.mode)
+  const nextStage: StageNumber = hasNextStage(
+    endState.country,
+    endState.stage,
+    endState.mode,
+    endState.randomCampaign,
+  )
     ? ((endState.stage + 1) as StageNumber)
     : endState.stage;
-  const nextCfg = getStageConfig(nextStage, endState.country, endState.mode);
+  const nextCfg = getStageConfig(nextStage, endState.country, endState.mode, endState.randomCampaign);
 
   const minionBonuses: Stats = {
     CT: 5 * endState.playerMinions.filter((m) => m.guardStat === 'CT').length,
@@ -4900,7 +5244,12 @@ export function transitionToNextStage(
 ): GameState {
   const mode = modeOverride ?? endState.mode;
   const randomMode = isRandomMode(mode);
-  const nextStage: StageNumber = hasNextStage(endState.country, endState.stage, mode)
+  const nextStage: StageNumber = hasNextStage(
+    endState.country,
+    endState.stage,
+    mode,
+    endState.randomCampaign,
+  )
     ? ((endState.stage + 1) as StageNumber)
     : endState.stage;
 
@@ -4908,12 +5257,12 @@ export function transitionToNextStage(
     const nextSeed = randomMode
       ? mixSeed((endState.rngSeed ^ 0x9e3779b9) >>> 0)
       : endState.rngSeed;
-    return createInitialState(nextStage, mode, nextSeed, endState.country);
+    return createInitialState(nextStage, mode, nextSeed, endState.country, endState.randomCampaign);
   }
 
   const preview = computeCarryOverPreview({ ...endState, mode });
   const country = endState.country;
-  const nextCfg = getStageConfig(nextStage, country, mode);
+  const nextCfg = getStageConfig(nextStage, country, mode, endState.randomCampaign);
   const opt2 = preview.option2CarryOver;
 
   let keptRegimes = opt2.retainedRegimes;
@@ -4971,13 +5320,14 @@ export function transitionToNextStage(
     boss: {
       ...nextCfg.boss,
       power: opt2.bossPower,
-      nextTurnPIncrease: nextCfg.subturns[1].bossPowerIncrease,
+      nextTurnPIncrease: nextCfg.subturns[1]?.bossPowerIncrease ?? 0,
       nextTurnSpawnId:
-        generatedWaves?.waves[1]?.[0] ?? getSubturnWaveIds(nextCfg.subturns[1])[0],
+        generatedWaves?.waves[1]?.[0] ?? (nextCfg.subturns[1] ? getSubturnWaveIds(nextCfg.subturns[1])[0] : undefined),
     },
     minionPlaysLeft: 1,
     policyPlaysLeft: 3,
-    hand: endState.hand.map((c) => ({ ...c })),
+    // Carry over only unresolved hold-penalty (curse) cards so old-stage normal hand cards never overflow next stage Turn 1 historical hands
+    hand: endState.hand.filter((c) => isCurseCardId(c.cardId)).map((c) => ({ ...c })),
     drawPile: shuffled.items,
     discardPile: [],
     exhaustPile: [],
@@ -4999,6 +5349,12 @@ export function transitionToNextStage(
     turnYearLabel: nextCfg.subturns[0].yearLabel,
     nextEnemyWavePreview: [],
     enemyNextAction: endState.enemyNextAction,
+    randomCampaign: endState.randomCampaign
+      ? {
+          totalStages: endState.randomCampaign.totalStages,
+          stageTurnCounts: [...endState.randomCampaign.stageTurnCounts],
+        }
+      : undefined,
     randomEnemyWaves: generatedWaves?.waves,
   };
 
@@ -5040,52 +5396,82 @@ export function buildDemoJumpState(
     argentina: {
       1: [
         ['ar1_bcra_nationalize', 'ar1_price_commission', ['gl_deficit_print', 'em_credit_downgrade']],
-        ['ar1_rodrigazo_adjust', 'gl_tax_bureau', 'intl_brazil_urv'],
-        ['gl_clearing_house', ['gl_fx_intervene', 'em_credit_crunch'], 'gl_ela_window'],
-        [['gl_debt_restructure', 'em_debt_spiral_core'], ['gl_fiscal_austerity', 'em_policy_gridlock'], 'intl_germany_kfw'],
-        ['ar1_austral_plan', ['gl_fx_intervene', 'em_capital_strike'], ['gl_price_control', 'em_fiscal_deficit']],
+        [['gl_fiscal_austerity', 'em_sovereign_debt'], 'gl_tax_bureau', ['gl_rate_hike', 'em_panic_rumor']],
+        [['gl_price_control', 'em_fiscal_deficit'], ['gl_deficit_print', 'em_fiscal_deficit'], 'ar1_price_commission', 'intl_brazil_urv'],
+        ['ar1_rodrigazo_adjust', ['gl_price_control', 'em_wage_price_spiral'], 'intl_brazil_urv'],
+        ['gl_forward_guidance', ['gl_fx_intervene', 'em_credit_crunch'], 'gl_ela_window'],
+        [['gl_reserve_release', 'em_margin_call'], ['gl_debt_restructure', 'em_debt_spiral_core']],
+        ['intl_germany_kfw', 'ar1_austral_plan', ['ar1_indep_charter_draft', 'em_fiscal_deficit']],
+        [['gl_rate_hike', 'em_wage_price_spiral'], 'curse_black_fx'],
       ],
       2: route === 'B' ? [
-        ['gl_reserve_pool', ['gl_deficit_print', 'em_sovereign_debt'], 'ar2_currency_board', 'intl_brazil_urv'],
-        [['gl_fx_intervene', 'em_bank_run_mob'], ['gl_reserve_release', 'em_margin_call'], 'gl_clearing_house', ['gl_fiscal_austerity', 'em_bank_run_mob']],
-        ['ar2_imf_blindaje', ['gl_fiscal_austerity', 'em_capital_strike'], ['gl_debt_restructure', 'em_capital_strike']],
-        ['intl_chile_float', 'intl_sweden_securum', ['gl_debt_restructure', 'em_debt_spiral_core']],
+        ['gl_reserve_pool', 'intl_brazil_urv', ['gl_deficit_print', 'em_flight_wave'], 'ar2_currency_board'],
+        ['gl_forward_guidance', ['gl_fx_intervene', 'em_sovereign_debt'], ['gl_reserve_release', 'em_margin_call'], 'gl_clearing_house'],
+        [['gl_debt_restructure', 'em_fiscal_deficit'], 'intl_swiss_swap_line'],
+        [['gl_debt_restructure', 'em_debt_spiral_core'], ['gl_fiscal_austerity', 'em_capital_strike'], 'intl_sweden_securum', 'intl_chile_float'],
+        [['gl_fx_intervene', 'em_bank_run_mob'], ['gl_rate_hike', 'em_bank_run_mob'], ['intl_swiss_ela', 'em_vulture_fund']],
       ] : [
         ['ar2_currency_board', 'gl_reserve_pool'],
-        [['gl_fx_intervene', 'em_bank_run_mob'], ['gl_fiscal_austerity', 'em_margin_call']],
+        ['intl_brazil_urv', ['gl_fx_intervene', 'em_bank_run_mob'], ['gl_fiscal_austerity', 'em_margin_call']],
         ['ar2_imf_blindaje', ['gl_debt_restructure', 'em_fiscal_deficit'], 'intl_chile_copper_fund'],
         ['ar2_patacones', ['gl_debt_restructure', 'em_debt_spiral_core']],
+        ['ar2_corralito', ['ar2_sovereign_default', 'em_vulture_fund'], ['gl_fx_intervene', 'em_bank_run_mob']],
       ],
       3: [
-        ['gl_clearing_house', ['gl_deficit_print', 'em_fiscal_deficit'], ['gl_price_control', 'em_panic_rumor']],
-        ['intl_germany_dm_reform', ['gl_debt_restructure', 'em_vulture_fund'], 'gl_capital_control'],
+        ['gl_clearing_house', ['gl_deficit_print', 'em_fiscal_deficit'], ['gl_price_control', 'em_panic_rumor'], 'curse_black_fx'],
+        ['intl_germany_dm_reform', ['gl_debt_restructure', 'em_vulture_fund'], 'curse_black_fx'],
         ['ar2_imf_blindaje', ['gl_rate_hike', 'em_margin_call'], ['gl_fx_intervene', 'em_credit_crunch']],
       ],
       4: [
-        ['gl_emergency_decree', ['gl_fiscal_austerity', 'em_policy_gridlock'], 'intl_germany_dm_reform', ['gl_zero_deficit_anchor', 'em_capital_strike']],
-        ['intl_chile_float', 'gl_clearing_house', 'gl_forward_guidance', ['gl_debt_restructure', 'em_debt_spiral_core']],
+        ['intl_germany_dm_reform', ['gl_fiscal_austerity', 'em_policy_gridlock'], ['gl_zero_deficit_anchor', 'em_capital_strike']],
       ],
     },
     germany: {
       1: [
-        ['gl_tax_bureau', ['gl_rate_hike', 'em_fiscal_deficit'], ['gl_debt_restructure', 'em_panic_rumor']],
-        [['gl_fiscal_austerity', 'em_credit_downgrade'], ['gl_debt_restructure', 'em_wage_price_spiral'], 'intl_brazil_urv'],
-        [['gl_fx_intervene', 'em_fiscal_deficit'], 'intl_germany_rentenmark', ['gl_deficit_print', 'em_shadow_mint']],
+        [['gl_rate_hike', 'em_fiscal_deficit'], ['gl_deficit_print', 'em_panic_rumor']],
+        [['gl_fiscal_austerity', 'em_policy_gridlock'], ['gl_debt_restructure', 'em_sovereign_debt'], 'gl_tax_bureau'],
+        [['gl_fx_intervene', 'em_credit_downgrade'], 'intl_brazil_urv', ['gl_debt_restructure', 'em_wage_price_spiral']],
+        [['gl_deficit_print', 'em_fiscal_deficit'], ['gl_rate_hike', 'em_fiscal_deficit'], ['gl_fx_intervene', 'em_shadow_mint']],
+        [['gl_rate_hike', 'em_speculative_attack'], 'gl_clearing_house', 'intl_germany_rentenmark'],
       ],
       2: [
-        [['gl_debt_restructure', 'em_supply_bottleneck'], ['gl_fx_intervene', 'em_supply_bottleneck'], ['gl_deficit_print', 'em_shadow_mint']],
-        ['intl_germany_kfw', ['gl_rate_hike', 'em_shadow_mint'], ['gl_fx_intervene', 'em_credit_downgrade'], ['curse_black_fx', 'em_parallel_dollar']],
+        [['gl_debt_restructure', 'em_shadow_mint'], ['gl_deficit_print', 'em_shadow_mint'], ['gl_fx_intervene', 'BOSS']],
+        [['gl_debt_restructure', 'em_fiscal_deficit'], ['gl_deficit_print', 'em_fiscal_deficit']],
+        [['gl_fx_intervene', 'em_credit_downgrade'], ['gl_rate_hike', 'em_parallel_dollar'], 'curse_black_fx'],
+        ['intl_germany_dm_reform', ['gl_fx_intervene', 'em_capital_strike'], ['gl_fiscal_austerity', 'em_supply_bottleneck']],
+      ],
+      3: [
+        [['gl_fx_intervene', 'em_flight_wave'], ['gl_rate_hike', 'em_flight_wave']],
+        [['gl_rate_hike', 'em_speculative_attack'], 'gl_clearing_house', ['gl_fx_intervene', 'BOSS'], 'intl_chile_float'],
+        [['gl_rate_hike', 'em_fiscal_deficit'], ['gl_fiscal_austerity', 'em_parallel_dollar'], 'gl_forward_guidance', 'intl_germany_kfw'],
+        ['intl_swiss_swap_line', ['gl_reserve_release', 'em_capital_strike'], 'curse_black_fx'],
+      ],
+      4: [
+        [['gl_fiscal_austerity', 'em_policy_gridlock'], 'gl_clearing_house', 'gl_forward_guidance', 'gl_policy_committee'],
+        [['gl_debt_restructure', 'em_capital_strike'], ['gl_rate_hike', 'em_fiscal_deficit'], ['gl_fiscal_austerity', 'em_credit_crunch']],
+        [['gl_debt_restructure', 'em_sovereign_debt'], 'gl_forward_guidance', ['intl_swiss_ela', 'em_contagion_core']],
+        ['gl_forward_guidance', ['gl_fx_intervene', 'em_panic_rumor']],
+        [['gl_deficit_print', 'em_fiscal_deficit'], ['gl_zero_deficit_anchor', 'em_fiscal_deficit'], 'gl_ela_window'],
+        ['intl_germany_dm_reform', ['gl_rate_hike', 'em_capital_strike'], ['gl_fiscal_austerity', 'em_margin_call'], ['gl_zero_deficit_anchor', 'em_supply_bottleneck']],
       ],
     },
     zimbabwe: {
       1: [
-        [['gl_fiscal_austerity', 'em_fiscal_deficit'], 'gl_tax_bureau', ['gl_fx_intervene', 'em_shadow_mint']],
-        [['gl_rate_hike', 'em_parallel_dollar'], 'gl_capital_control', ['gl_debt_restructure', 'em_vulture_fund']],
-        [['gl_price_control', 'BOSS'], ['gl_fx_intervene', 'em_shadow_mint'], ['gl_debt_restructure', 'em_shadow_mint']],
+        [['gl_fiscal_austerity', 'em_fiscal_deficit'], ['gl_fx_intervene', 'em_fiscal_deficit'], 'gl_tax_bureau', ['gl_deficit_print', 'em_shadow_mint']],
+        [['gl_debt_restructure', 'em_vulture_fund'], ['gl_rate_hike', 'em_bank_run_mob']],
+        ['intl_brazil_urv', ['gl_fx_intervene', 'em_parallel_dollar']],
+        [['gl_debt_restructure', 'em_panic_rumor'], ['gl_rate_hike', 'em_supply_bottleneck']],
       ],
       2: [
-        ['gl_reserve_pool', ['gl_debt_restructure', 'em_bank_run_mob'], ['gl_fx_intervene', 'em_flight_wave']],
-        [['intl_swiss_ela', 'em_contagion_core'], ['gl_fiscal_austerity', 'em_contagion_core'], 'intl_swiss_swap_line'],
+        [['gl_debt_restructure', 'em_bank_run_mob'], ['gl_fx_intervene', 'em_bank_run_mob'], 'gl_reserve_pool'],
+        [['gl_fx_intervene', 'em_flight_wave'], ['gl_reserve_release', 'em_credit_crunch'], ['gl_fiscal_austerity', 'BOSS'], 'gl_tax_bureau'],
+      ],
+      3: [
+        [['gl_debt_restructure', 'em_speculative_attack'], ['gl_fx_intervene', 'em_speculative_attack'], ['gl_rate_hike', 'em_parallel_dollar']],
+        ['intl_sweden_securum', ['gl_fx_intervene', 'em_panic_rumor'], 'intl_brazil_urv'],
+        ['gl_forward_guidance', ['gl_reserve_release', 'em_capital_strike'], ['gl_rate_hike', 'em_credit_crunch'], 'gl_clearing_house'],
+        ['intl_germany_dm_reform', ['gl_fiscal_austerity', 'em_fiscal_deficit'], ['gl_fiscal_austerity', 'em_shadow_mint']],
+        [['gl_debt_restructure', 'em_vulture_fund'], ['gl_rate_hike', 'em_speculative_attack'], 'intl_brazil_urv'],
       ],
     },
   };
@@ -5122,6 +5508,7 @@ export function gameReducer(state: GameState, action: GameReducerAction): GameSt
         action.mode,
         action.seed,
         action.country ?? state.country,
+        action.randomCampaign,
       );
 
     case 'PLAY_CARD':

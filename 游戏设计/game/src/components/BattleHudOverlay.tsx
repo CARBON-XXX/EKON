@@ -7,7 +7,6 @@ import type {
   GameState,
   LanguageMode,
   PlayValidation,
-  StatKey,
 } from '../engine/types';
 import { CARD_CATALOG } from '../engine/cards';
 import { HAND_LIMIT } from '../engine/reducer';
@@ -48,6 +47,8 @@ export interface BattleHudOverlayProps {
   onInspectorPointerEnter?: () => void;
   onInspectorPointerLeave?: () => void;
   selectedCardUid: string | null;
+  /** Suppresses the top targeting banner while the centered paper dispatch sheet (AllyTargetModal) is open */
+  suppressTargetingBanner?: boolean;
   validations: Record<string, PlayValidation>;
   /** Settling now would lose the game */
   lethal: boolean;
@@ -64,7 +65,10 @@ export interface BattleHudOverlayProps {
   away?: boolean;
   flat?: boolean;
   discarding?: boolean;
+  discardMarkedCount?: number;
   onToggleDiscard?: () => void;
+  onConfirmDiscard?: () => void;
+  onCancelDiscard?: () => void;
   onClickUndoCard?: () => void;
   onSelectUndoPolicy?: (playId: string) => void;
   onCancelUndo?: () => void;
@@ -79,8 +83,6 @@ export interface BattleHudOverlayProps {
   onTargetEnemy: (instanceId: string) => void;
   onTargetBoss: () => void;
   onTargetShield: (instanceId: string) => void;
-  onSelectForwardChoice?: (choice: 'unit_quota' | 'advance_project', projectInstanceId?: string) => void;
-  onSelectSwapTarget?: (shieldInstanceId: string, swapToStat: StatKey) => void;
 }
 
 const VITALS = [
@@ -119,6 +121,7 @@ export const BattleHudOverlay: React.FC<BattleHudOverlayProps> = ({
   onInspectorPointerEnter,
   onInspectorPointerLeave,
   selectedCardUid,
+  suppressTargetingBanner = false,
   validations,
   lethal,
   enemySpotlight = null,
@@ -130,7 +133,10 @@ export const BattleHudOverlay: React.FC<BattleHudOverlayProps> = ({
   away = false,
   flat = false,
   discarding = false,
+  discardMarkedCount = 0,
   onToggleDiscard,
+  onConfirmDiscard,
+  onCancelDiscard,
   onClickUndoCard,
   onSelectUndoPolicy,
   onCancelUndo,
@@ -145,8 +151,6 @@ export const BattleHudOverlay: React.FC<BattleHudOverlayProps> = ({
   onTargetEnemy,
   onTargetBoss,
   onTargetShield,
-  onSelectForwardChoice,
-  onSelectSwapTarget,
 }) => {
   const isEn = lang === 'en';
   const nameOf = (id: CardId) => {
@@ -209,34 +213,23 @@ export const BattleHudOverlay: React.FC<BattleHudOverlayProps> = ({
               isHistoricalEventCard(state, inspectId, 'board')),
   );
 
-  const activeIncompleteProjects = state.playerOngoing.filter(
-    (o) => Boolean(o.projectTarget && !o.projectCompleted && !o.projectStalled),
-  );
-  const isForwardChoiceMode = Boolean(
-    targeting && selectedInst?.cardId === 'gl_forward_guidance' && onSelectForwardChoice,
-  );
-  const isSwapChoiceMode = Boolean(
-    targeting && selectedInst?.cardId === 'intl_swiss_swap_line' && onSelectSwapTarget,
-  );
-
-  const hint = targeting && selectedInst
-    ? isForwardChoiceMode
-      ? isEn
-        ? 'Forward Guidance: choose +1 Unit Deployment or advance an active project'
-        : '前瞻指引：选择本回合机构次数 +1，或推进 1 项进行中的工程'
-      : isSwapChoiceMode
-        ? isEn
-          ? 'FX Swap Line: pick an allied shield and its new guarded stat (CT / FS / RO)'
-          : '央行货币互换：选择要改造的护盾及新守护属性（CT / FS / RO）'
+  const hint =
+    targeting && selectedInst
+      ? suppressTargetingBanner
+        ? null
         : isEn
           ? `Choose a target for ${nameOf(selectedInst.cardId)}`
           : `为「${nameOf(selectedInst.cardId)}」选择目标`
-    : undoing
-      ? undoableCards.length === 0
-        ? isEn ? 'No card can be taken back' : '本回合没有可撤回的牌'
-        : isEn ? 'Choose a card to take back' : '点击桌上要撤回的牌'
-      : notice;
-  const waysOut = targeting || undoing || (cameraMode !== 'overview' && !isAnimating && !enemySpotlight);
+      : undoing
+        ? undoableCards.length === 0
+          ? isEn ? 'No card can be taken back' : '本回合没有可撤回的牌'
+          : isEn ? 'Choose a card to take back' : '点击桌上要撤回的牌'
+        : notice;
+  const waysOut =
+    (targeting && !suppressTargetingBanner) ||
+    undoing ||
+    discarding ||
+    (cameraMode !== 'overview' && !isAnimating && !enemySpotlight);
 
   return (
     <div className="hud-root pointer-events-none fixed inset-0 z-20 select-none" data-away={away || undefined}>
@@ -273,57 +266,30 @@ export const BattleHudOverlay: React.FC<BattleHudOverlayProps> = ({
       )}
 
       {hint && (
-        <div className="hud-ui hud-hint" role="status" data-testid={targeting ? 'targeting-banner' : undoing ? 'undo-banner' : undefined}>
+        <div className="hud-ui hud-hint" role="status" data-testid={targeting ? 'targeting-banner' : undoing ? 'undo-banner' : discarding ? 'shred-banner' : undefined}>
           <p>{hint}</p>
-          {isForwardChoiceMode && onSelectForwardChoice && (
-            <div className="pointer-events-auto mt-2 flex flex-wrap items-center justify-center gap-2" data-testid="forward-guidance-choices">
+          {discarding && discardMarkedCount > 0 && onConfirmDiscard && (
+            <div className="pointer-events-auto mt-2 flex flex-wrap items-center justify-center gap-2" data-testid="shred-confirm-controls">
               <button
                 type="button"
-                className="px-3 py-1 rounded border border-[#C4A675] bg-[#162735]/95 text-[#F4ECDC] text-xs font-bold hover:bg-[#233D52] cursor-pointer"
-                data-testid="choice-forward-unit"
-                onClick={() => onSelectForwardChoice('unit_quota')}
+                data-testid="btn-confirm-shred"
+                className="px-3.5 py-1 rounded border border-[#D4AF6A] bg-[#7A1812]/95 text-[#FAF0DC] text-xs font-bold hover:bg-[#99221A] cursor-pointer"
+                onClick={onConfirmDiscard}
               >
-                {isEn ? '+1 Unit Deployment' : '+1 机构部署次数'}
+                {isEn
+                  ? `Confirm Shred (${discardMarkedCount}) · Enter`
+                  : `确认统一粉碎（已选 ${discardMarkedCount} 张）· Enter`}
               </button>
-              {activeIncompleteProjects.map((proj) => (
+              {onCancelDiscard && (
                 <button
-                  key={proj.instanceId}
                   type="button"
-                  className="px-3 py-1 rounded border border-[#DFC17E] bg-[#3A2B11]/95 text-[#FFF2CE] text-xs font-bold hover:bg-[#523C16] cursor-pointer"
-                  data-testid={`choice-forward-project-${proj.cardId}`}
-                  onClick={() => onSelectForwardChoice('advance_project', proj.instanceId)}
+                  data-testid="btn-cancel-shred"
+                  className="px-2.5 py-1 rounded border border-[#8C7A5B] bg-[#1A1714]/90 text-[#DFD4BE] text-xs hover:bg-[#2A2520] cursor-pointer"
+                  onClick={onCancelDiscard}
                 >
-                  {isEn
-                    ? `Advance ${proj.name.en} (+1)`
-                    : `推进「${proj.name.zh}」(+1 步)`}
+                  {isEn ? 'Cancel · Esc' : '取消 · Esc'}
                 </button>
-              ))}
-            </div>
-          )}
-          {isSwapChoiceMode && onSelectSwapTarget && selectedValidation && (
-            <div className="pointer-events-auto mt-2 flex flex-wrap items-center justify-center gap-2" data-testid="swap-line-choices">
-              {selectedValidation.validShieldTargetIds.map((sid) => {
-                const m = state.playerMinions.find((pm) => pm.instanceId === sid);
-                if (!m) return null;
-                return (
-                  <div key={sid} className="inline-flex items-center gap-1 rounded border border-[#9E875E] bg-[#1A1613]/95 px-2 py-1 text-xs">
-                    <span className="text-[#E9DEC8] font-bold mr-1">
-                      {isEn ? m.name.en : m.name.zh} ({m.hp})
-                    </span>
-                    {(['CT', 'FS', 'RO'] as const).map((stKey) => (
-                      <button
-                        key={stKey}
-                        type="button"
-                        className="px-2 py-0.5 rounded border border-[#C4A675] bg-[#1A2F42] text-[#F5EFE2] font-bold hover:bg-[#2A4B69] cursor-pointer"
-                        data-testid={`choice-swap-${m.cardId}-${stKey}`}
-                        onClick={() => onSelectSwapTarget(sid, stKey)}
-                      >
-                        → {stKey}
-                      </button>
-                    ))}
-                  </div>
-                );
-              })}
+              )}
             </div>
           )}
         </div>
@@ -334,10 +300,18 @@ export const BattleHudOverlay: React.FC<BattleHudOverlayProps> = ({
           tabIndex={-1}
           className="hud-ui hud-back"
           data-testid="btn-step-back"
-          onClick={() => (targeting ? onCancelSelection() : undoing ? onCancelUndo?.() : onSelectCameraMode('overview'))}
+          onClick={() =>
+            targeting
+              ? onCancelSelection()
+              : undoing
+                ? onCancelUndo?.()
+                : discarding
+                  ? (onCancelDiscard ?? onToggleDiscard)?.()
+                  : onSelectCameraMode('overview')
+          }
         >
           <kbd>{isEn ? 'Right click' : '右键'}</kbd>{' '}
-          {targeting || undoing ? (isEn ? 'Cancel' : '取消') : isEn ? 'Back' : '返回'}
+          {targeting || undoing || discarding ? (isEn ? 'Cancel' : '取消') : isEn ? 'Back' : '返回'}
         </button>
       )}
 

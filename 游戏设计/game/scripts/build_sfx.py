@@ -316,11 +316,62 @@ def hit(i):
                             (0.018, small_things(278 + i, 0.25), 0.14)), 1.1), 0.4, 3)
 
 
-@cue(-11.5, 3, (-6, -6, -6, -6, -9))
+def kill_chime(seed, sec, freqs, gains, t60s, brightness=5800.0):
+    """Crisp brass-and-bell harmonic bloom that turns a lethal blow into unmistakable positive feedback."""
+    t, r = clock(sec), dice(seed)
+    y = np.zeros(len(t))
+    for f, g, d in zip(freqs, gains, t60s):
+        for detune in (0.9978, 1.0022):
+            phase = r.uniform(0, 2 * np.pi)
+            y += 0.5 * g * np.sin(2 * np.pi * f * detune * t + phase) * np.exp(-6.908 * t / d)
+    # Add a short bright metallic ping on the front edge so small speakers feel the snap too
+    ping = rod(seed + 17, freqs[-1] * 1.5, min(0.35, sec), min(0.18, sec * 0.45), 0.72, brightness)
+    y = eq(drive(y, 1.35), ('high', 110), ('low', brightness))
+    return mix(sec, (0, y, 1.0), (0, ping, 0.24))
+
+
+@cue(-10.2, 3, (-6, -5, -5, -5, -8), -0.6)
 def kill(i):
-    crunch = grains(280 + i, 0.2, np.array([700, 300, 80]), eq(click(281 + i, 0.009, 400, 7000), ('peak', 1500, 1.4, 6)), 0.9, np.array([1, 0.6, 0.2]))
-    return squash(drive(mix(0.95, (0, hit(i)), (0, strike(('iron', 'iron2', 'iron')[i], (1.1, 1.3, 0.95)[i]), 0.7), (0.004, crunch, 0.8), (0.02, paper_tear(i % 2), 0.6),
-                            (0.07, debris(284 + i, 0.75, 14), 0.4), (0, thump(0.6, 126, 40, 0.04, 0.36, 2.2), 0.7)), 1.1), 0.4, 3)
+    crunch = grains(280 + i, 0.22, np.array([760, 320, 90]), eq(click(281 + i, 0.0085, 480, 8200), ('peak', 1750, 1.3, 6)), 0.9, np.array([1, 0.65, 0.22]))
+    snap = eq(noise(287 + i, 0.045), ('high', 1100), ('peak', 3200, 1.1, 6)) * fall(samples(0.045), 0.026)
+    ring_ = kill_chime(
+        292 + i, 0.55,
+        (293.66, 440.0, 587.33, 880.0),
+        (0.52, 0.68, 0.50, 0.24),
+        (0.32, 0.36, 0.28, 0.18),
+        6400.0,
+    )
+    return squash(drive(mix(1.0, (0, hit(i)), (0, snap, 0.95), (0, strike(('iron', 'iron2', 'iron')[i], (1.15, 1.32, 1.04)[i]), 0.85), (0.003, crunch, 0.85), (0.016, paper_tear(i % 2), 0.65),
+                            (0.014, ring_, 0.36), (0.065, debris(284 + i, 0.75, 15), 0.42), (0, thump(0.62, 146, 40, 0.036, 0.36, 2.25), 0.82)), 1.15), 0.38, 3.2)
+
+
+@cue(-9.2, 2, (-5, -5, -5, -5, -8), -0.4)
+def overkill(i):
+    """Heavy decisive execution: penetrating metallic cleave + crystalline shatter + golden harmonic payoff."""
+    r = dice(305 + i * 19)
+    cleave = eq(noise(306 + i, 0.065), ('high', 900), ('peak', 2800, 1.0, 7)) * fall(samples(0.065), 0.036)
+    crunch = grains(308 + i, 0.26, np.array([920, 420, 120]), eq(click(309 + i, 0.008, 600, 10500), ('peak', 2200, 1.2, 6)), 0.92, np.array([1, 0.72, 0.25]))
+    shards = [(0.012 + abs(r.normal(0, 0.065)), rod(310 + i * 30 + k, r.uniform(2100, 6600), 0.22, r.uniform(0.04, 0.14), 0.74), r.uniform(0.07, 0.20)) for k in range(16)]
+    bloom = kill_chime(
+        345 + i, 0.88,
+        (146.83, 293.66, 440.0, 587.33, 739.99, 880.0),
+        (0.45, 0.68, 0.78, 0.62, 0.42, 0.24),
+        (0.54, 0.56, 0.58, 0.46, 0.38, 0.26),
+        7400.0,
+    )
+    raw = mix(
+        1.25,
+        (0, cleave, 1.1),
+        (0, strike(('iron', 'iron2')[i], (1.02, 1.14)[i]), 1.0),
+        (0, strike('shut', 0.92 + 0.08 * i), 0.88),
+        (0, thump(0.68, 192, 37, 0.030, 0.42, 2.35), 1.15),
+        (0.004, crunch, 0.92),
+        (0.016, paper_tear(i % 2), 0.72),
+        (0.018, bloom, 0.54),
+        *shards,
+        (0.055, debris(355 + i, 0.85, 18, 0.85, 2.1), 0.48),
+    )
+    return squash(drive(raw, 1.12), 0.38, 3.6, 0.004, 0.14)
 
 
 @cue(-14, 2, (-9, -6, -5, -6, -10))
@@ -394,15 +445,68 @@ def pressure(_):
                       (0, thump(0.5, 96, 44, 0.05, 0.4, 2), 0.8)), 0.45, 3)
 
 
-@cue(-8.5, 1, (-6, -6, -6, -7, -10), -0.4)
+@cue(-7.8, 1, (-5, -5, -5, -5, -8), -0.3)
 def shatter(_):
+    """Boss crisis shatter (P=0 forced kill): locked impact (0.0s) -> taut rise (0..0.46s) -> cathartic mask burst & triumphant bronze chord (0.46s)."""
     r = dice(420)
-    strain = mix(0.5, (0, creak(421, 0.46, np.array([30, 60, 130, 220]), 470, np.array([0.3, 0.6, 0.9, 1])), 0.6), (0, scrape(16, 0.47, 0.7, ((0, 0.1), (0.8, 1), (1, 1))), 0.7))
-    glass = [(0.48 + abs(r.normal(0, 0.15)), rod(430 + k, r.uniform(1900, 6200), 0.3, r.uniform(0.05, 0.2), 0.7), r.uniform(0.06, 0.24)) for k in range(40)]
-    iron = [(0.50 + 0.062 * k * r.uniform(0.8, 1.35), strike(('iron', 'iron2', 'door', 'shut', 'press')[k % 5], r.uniform(0.7, 1.5)), 0.75 * 0.88 ** k) for k in range(15)]
-    dust = sweep(noise(500, 1.9, -3), 60, np.geomspace(6500, 380, 12)) * bend(1.9, (0, 0), (0.03, 1), (0.5, 0.4), (1.9, 0))
-    return squash(drive(mix(3.0, (0, strike('iron', 1.3), 0.8), (0, strike('latch', 0.9), 0.6), (0.02, strain, 0.6), (0.48, thump(1.7, 136, 33, 0.06, 1.3, 2.4), 1.2), (0.48, strike('iron', 0.75)),
-                            (0.48, dust, 1.0), *glass, *iron, (0.6, debris(490, 1.7, 40, 0.7, 1.8), 0.6)), 1.0), 0.4, 4, 0.006, 0.2)
+    # 0.00s..0.46s: immediate lethal lock-in snap + accelerating stress cracks + rising harmonic tension
+    lock_crack = eq(noise(418, 0.06), ('high', 1000), ('peak', 3100, 1.1, 6)) * fall(samples(0.06), 0.032)
+    t_rise = clock(0.46)
+    f_rise = 220.0 * (4.0 ** ((t_rise / 0.46) ** 1.35))
+    ph_rise = 2 * np.pi * np.cumsum(f_rise) / SR
+    riser = (np.sin(ph_rise) * 0.65 + np.sin(ph_rise * 1.5) * 0.45 + np.sin(ph_rise * 2.0) * 0.25) * bend(
+        0.46, (0, 0.08), (0.12, 0.32), (0.36, 0.85), (0.44, 1.0), (0.46, 0.15)
+    )
+    riser = eq(drive(riser, 1.4), ('high', 180), ('low', 5200))
+    strain = mix(
+        0.48,
+        (0, creak(421, 0.45, np.array([38, 85, 175, 290]), 520, np.array([0.35, 0.68, 0.95, 1.0])), 0.68),
+        (0, scrape(16, 0.46, 0.78, ((0, 0.15), (0.75, 1.0), (1, 1.0))), 0.66),
+        (0, riser, 0.56),
+    )
+
+    # 0.46s: obsidian/bronze mask explosion aligned to BlackMistBoss SHATTER_BREAK (0.48s)
+    burst_snap = eq(noise(424, 0.085), ('high', 950), ('peak', 3200, 0.95, 7)) * fall(samples(0.085), 0.044)
+    glass = [
+        (0.462 + abs(r.normal(0, 0.14)), rod(430 + k, r.uniform(2000, 7200), 0.32, r.uniform(0.055, 0.22), 0.75), r.uniform(0.07, 0.24))
+        for k in range(48)
+    ]
+    iron = [
+        (0.475 + 0.056 * k * r.uniform(0.8, 1.3), strike(('iron', 'iron2', 'door', 'shut', 'press')[k % 5], r.uniform(0.75, 1.55)), 0.78 * 0.87 ** k)
+        for k in range(14)
+    ]
+    dust = sweep(noise(500, 1.85, -2.5), 65, np.geomspace(7600, 420, 12)) * bend(1.85, (0, 0), (0.025, 1.0), (0.45, 0.42), (1.85, 0))
+    release_steam = sweep(noise(503, 0.95), np.geomspace(850, 1800, 6), np.geomspace(11000, 4600, 6)) * bend(0.95, (0, 0), (0.02, 0.95), (0.32, 0.42), (0.95, 0))
+
+    # Cathartic D-major bronze bell/horn chord blooming right on the shatter burst
+    chord = kill_chime(
+        506, 2.35,
+        (73.42, 110.0, 146.83, 220.0, 293.66, 369.99, 440.0, 587.33, 739.99),
+        (0.62, 0.56, 0.78, 0.74, 0.86, 0.66, 0.72, 0.54, 0.34),
+        (1.65, 1.55, 1.75, 1.65, 1.55, 1.35, 1.40, 1.05, 0.82),
+        8200.0,
+    )
+    chord *= bend(2.35, (0, 0.0), (0.018, 1.0), (0.35, 0.88), (1.45, 0.42), (2.35, 0.0))
+
+    raw = mix(
+        3.0,
+        (0, lock_crack, 0.95),
+        (0, strike('iron', 1.32), 0.92),
+        (0, strike('latch', 0.96), 0.68),
+        (0, thump(0.26, 196, 56, 0.022, 0.16, 2.1), 0.85),
+        (0.015, strain, 0.72),
+        (0.46, burst_snap, 1.15),
+        (0.46, thump(1.55, 178, 33, 0.045, 1.15, 2.5), 1.35),
+        (0.46, strike('iron', 0.78), 1.15),
+        (0.46, strike('shut', 0.85), 0.95),
+        (0.46, dust, 0.92),
+        (0.465, chord, 0.92),
+        (0.49, release_steam, 0.38),
+        *glass,
+        *iron,
+        (0.56, debris(490, 1.65, 38, 0.72, 1.9), 0.58),
+    )
+    return squash(drive(raw, 1.06), 0.38, 4.0, 0.005, 0.18)
 
 
 # --- how it ends -----------------------------------------------------------------------------------------------------
@@ -469,6 +573,95 @@ def works(_):
 def gauge_tap(i):
     """A finger on wax, on a bar, on brick"""
     return mix(0.12, (0, key(i, (1.7, 1.3, 1.0)[i]), 0.8), (0, rod(571 + i, (1250, 760, 520)[i], 0.1, 0.04, 0.5), 0.25), (0, desk(572 + i, 0.06, 0.4, 0.04), 0.3))
+
+
+# --- the card shredder -----------------------------------------------------------------------------------------------
+
+SHRED_MOTOR_LOOP = (0.45, 1.95)
+
+
+@cue(-23.5, 3, PAPER)
+def shred_mark(i):
+    """Two crisp crimson-ink cross strokes ('X') slashed across heavy cardstock"""
+    stroke_a = mix(0.072, (0, paper(10 + i, 0.068, ((0, 0.25), (0.22, 1.0), (0.78, 0.65), (1, 0)))),
+                   (0.002, eq(click(700 + i, 0.005, 1400, 9500), ('peak', 2800, 1.4, 5)), 0.55))
+    stroke_b = mix(0.082, (0, paper(14 + i, 0.076, ((0, 0.30), (0.20, 1.0), (0.72, 0.55), (1, 0)))),
+                   (0.002, eq(card(i + 1, 1.38 + 0.05 * i), ('high', 650)), 0.65))
+    return mix(0.18, (0, stroke_a, 0.95), (0.066 + 0.004 * i, stroke_b, 1.05),
+               (0.068 + 0.004 * i, rod(710 + i, 1850 + 110 * i, 0.05, 0.022, 0.65), 0.14))
+
+
+@cue(-21.0, 2, CATCH)
+def shred_arm(i):
+    """Heavy contactor clunk + brief AC stator magnetising hum & cutter-tooth clearance tick"""
+    hum = mains(0.28, ((0, 0), (0.018, 1.0), (0.11, 0.45), (0.28, 0)), 50, 8, 720 + i)
+    return mix(0.32, (0, strike('bolt', 0.92 + 0.05 * i), 0.95), (0, relay(i % 3), 0.85),
+               (0, thump(0.14, 148, 72, 0.018, 0.09), 0.55), (0.010, hum, 0.30),
+               (0.042, rod(725 + i, 1620 + 90 * i, 0.08, 0.036, 0.75), 0.24))
+
+
+@cue(-27.5, 1, (-13, -6, -5, -7, -12))
+def shred_motor(_):
+    """0.75 HP cast-iron motor & 3-gear spur train: spins up in 0.45 s, loops cleanly 0.45..1.95 s"""
+    sec, (start, end) = 2.05, SHRED_MOTOR_LOOP
+    t, period = clock(sec), end - start
+    speed_curve = np.where(t < start, np.clip(t / start, 0, 1) ** 0.52, 1.0)
+    turn = np.cumsum(speed_curve) / SR
+    turn -= turn[samples(start)] - start
+    whole = lambda f: round(f * period) / period
+    stator = sum(a * np.sin(2 * np.pi * whole(f) * turn + p) for f, a, p in (
+        (50, 0.65, 0.0), (100, 1.0, 0.8), (150, 0.48, 1.7), (200, 0.52, 0.3),
+        (300, 0.32, 2.1), (450, 0.20, 1.2), (650, 0.15, 0.5),
+    ))
+    spur_mesh = (1 + 0.65 * np.sin(2 * np.pi * whole(26.0) * turn)) * np.sin(
+        2 * np.pi * whole(1040) * turn + 1.25 * np.sin(2 * np.pi * whole(78) * turn)
+    )
+
+    def around(sig):
+        blend = np.linspace(0, 1, samples(0.10))
+        one = sig[:samples(period)].copy()
+        one[:len(blend)] = one[:len(blend)] * np.sqrt(blend) + sig[samples(period):samples(period) + len(blend)] * np.sqrt(1 - blend)
+        return np.resize(np.roll(one, samples(start) % samples(period)), len(t))
+
+    air = eq(around(noise(730, period + 0.12, -1.8)), ('band', 1950, 0.85)) * (0.72 + 0.28 * np.sin(2 * np.pi * whole(50) * turn))
+    gear_roll = around(stretch(cut('theme_printing_press.wav', 0.12, 1.08, 0.01, 0.05), (period + 0.2) / 0.96, 2048, 19))
+    y = stator * 0.52 + spur_mesh * 0.11 + air * 0.44 + gear_roll / (np.abs(gear_roll).max() + 1e-9) * 0.82
+    return y * np.minimum(1.0, t / 0.07 + 0.10) * (0.38 + 0.62 * speed_curve)
+
+
+@cue(-15.5, 3, (-11, -7, -5, -4, -6))
+def shred_cut(i):
+    """Cardstock slides into steel hopper (0..0.10s), twin 20-disc serrated cutters chew it (0.10..0.46s), strips rain into wire basket"""
+    r = dice(740 + i)
+    slide_in = mix(0.12, (0, card(i, 1.15 + 0.05 * i), 0.75),
+                   (0.008, paper(i + 2, 0.10, ((0, 0.2), (0.4, 1.0), (1, 0.2))), 0.8))
+    # Serrated steel cutter teeth shearing thick archival card fibres
+    bite_body = mix(0.024, (0, click(750 + i, 0.0045, 1100, 11500), 1.0),
+                    (0, rod(755 + i, 2350 + 180 * i, 0.022, 0.012, 0.8), 0.36))
+    shear = grains(760 + i, 0.37, np.array([340, 880, 1180, 960, 380]), bite_body, 0.55,
+                   np.array([0.45, 1.0, 0.96, 0.88, 0.18]))
+    chassis_load = mix(0.38, (0, scrape(5 + i, 0.34, 0.88 + 0.06 * i, ((0, 0.2), (0.25, 1.0), (0.8, 0.85), (1, 0))), 0.48),
+                       (0, thump(0.30, 152, 62, 0.035, 0.20, 1.8), 0.58),
+                       (0, plate(768 + i, 285 + 16 * i, 0.32, 0.14, 0.65, 4200), 0.28))
+    # Freshly cut strips fluttering into the welded round-wire basket
+    basket_ting = [(0.42 + 0.026 * k + r.uniform(0, 0.010),
+                    rod(780 + i * 10 + k, r.uniform(2400, 4400), 0.07, 0.032, 0.7),
+                    r.uniform(0.06, 0.14) * (0.84 ** k)) for k in range(5)]
+    confetti = paper(7 + i, 0.22, ((0, 0.9), (0.45, 0.55), (1, 0)))
+    raw = mix(0.64, (0, slide_in, 0.85), (0.095, eq(shear, ('high', 620)), 1.15),
+              (0.095, paper_tear(i % 2), 0.72), (0.100, chassis_load, 0.82),
+              (0.40, confetti, 0.45), *basket_ting)
+    return squash(drive(raw, 1.08), 0.42, 3.2)
+
+
+@cue(-20.5, 1, IRON)
+def shred_stop(_):
+    """Motor power cut: turbine winds down, relay drops out, shredded paper settles in the wire basket"""
+    spin_down = generator(0.54, 108, 26, ((0, 0.85), (0.22, 0.55), (0.54, 0)))
+    settle = paper(3, 0.28, ((0, 0.75), (0.4, 0.35), (1, 0)))
+    return mix(0.58, (0, strike('catch', 1.04), 0.82), (0, spin_down, 0.46),
+               (0.065, strike('latch', 0.88), 0.52), (0.04, thump(0.18, 122, 54, 0.022, 0.11), 0.45),
+               (0.08, settle, 0.32))
 
 
 # --- typewriter ------------------------------------------------------------------------------------------------------

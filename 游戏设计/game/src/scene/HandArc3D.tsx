@@ -14,10 +14,11 @@ import type {
   StageNumber,
   SubturnNumber,
 } from '../engine/types';
+import { CARD_CATALOG } from '../engine/cards';
 import { isHistoricalEventCard } from '../engine/argentinaCampaign';
 import { audioDirector } from '../audio/AudioDirector';
 import { Card3D } from './Card3D';
-import { getOrCreateUndoCardTexture } from './CardTextureCache';
+import { getOrCreateUndoCardTexture, releaseCardTexture, retainCardTexture } from './CardTextureCache';
 import { useHandDeal } from './handDeal';
 import { getShredderThroatWorldPos, SHREDDER_ROT_Y } from './Shredder3D';
 import {
@@ -35,6 +36,10 @@ export interface HandArc3DProps {
   turnDeal?: GameState['turnDeal'];
   discarded?: GameEvent;
   discarding?: boolean;
+  /** Map of `cardUid -> 1..N` queue order for cards currently marked with crimson 'X' */
+  discardMarkedOrderMap?: Record<string, number>;
+  /** True while close-up sequential shredding cinema is running (tucks hand fan cleanly) */
+  shredding?: boolean;
   /** Changes with every new hand, which then comes out of the dealing machine card by card */
   handKey: string;
   gameMode?: GameMode;
@@ -60,7 +65,11 @@ export interface HandArc3DProps {
   /** True while user is choosing a tabletop policy card to undo (hides hand fan) */
   undoSelecting?: boolean;
   onHoverCard: (uid: string | null) => void;
-  onClickCard: (uid: string) => void;
+  onClickCard: (uid: string, options?: { shiftKey?: boolean }) => void;
+  /** Drag-sweep marking across multiple hand cards while holding left mouse button in shred mode */
+  onSweepMarkCard?: (uid: string) => void;
+  /** Right-click single-card unmark while in shred mode */
+  onUnmarkDiscardCard?: (uid: string) => void;
   /** Triggered when clicking or dragging up the permanent rightmost Undo card */
   onClickUndoCard?: () => void;
   /** Fires on clicking a locked/unplayable card alongside 3D Padlock <=180ms shudder */
@@ -105,6 +114,8 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
   turnDeal,
   discarded,
   discarding = false,
+  discardMarkedOrderMap,
+  shredding = false,
   handKey,
   gameMode,
   country = 'argentina',
@@ -125,6 +136,8 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
   undoSelecting = false,
   onHoverCard,
   onClickCard,
+  onSweepMarkCard,
+  onUnmarkDiscardCard,
   onClickUndoCard,
   onClickLockedCard,
   onPrepareCardOrigin,
@@ -135,6 +148,12 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
 
   const previewTap = useRef<string | null>(null);
   const suppressClick = useRef(false);
+  const shredSweepActiveRef = useRef(false);
+  const shredSweepCleanupRef = useRef<(() => void) | null>(null);
+  const discardingRef = useRef(discarding);
+  discardingRef.current = discarding;
+  const onSweepMarkRef = useRef(onSweepMarkCard);
+  onSweepMarkRef.current = onSweepMarkCard;
   const dragRafRef = useRef<number | null>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const dragRef = useRef<{
@@ -176,13 +195,18 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
     cameraMode === 'statues' ||
     cameraMode === 'enemy_hq' ||
     selectedUid !== null ||
-    undoSelecting;
+    undoSelecting ||
+    shredding;
 
   const showUndoCard = !practice;
   const undoTexture = useMemo(
     () => (showUndoCard ? getOrCreateUndoCardTexture(undoableCount, lang) : null),
     [showUndoCard, undoableCount, lang],
   );
+  useEffect(() => {
+    retainCardTexture(undoTexture);
+    return () => releaseCardTexture(undoTexture);
+  }, [undoTexture]);
 
   const cancelActiveDrag = useCallback(() => {
     if (dragRafRef.current !== null) {
@@ -192,6 +216,9 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
     dragCleanupRef.current?.();
     dragCleanupRef.current = null;
     dragRef.current = null;
+    shredSweepCleanupRef.current?.();
+    shredSweepCleanupRef.current = null;
+    shredSweepActiveRef.current = false;
     setDragVisual(null);
   }, []);
 
@@ -228,6 +255,11 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
       }
       document.body.style.cursor = isPlayable ? 'pointer' : 'not-allowed';
 
+      // Drag-sweep multi-card marking while holding primary button in shredder mode
+      if (discardingRef.current && shredSweepActiveRef.current && isPlayable) {
+        onSweepMarkRef.current?.(uid);
+      }
+
       if (activeHoverUidRef.current === uid) {
         if (hoverEnterTimerRef.current !== null) {
           window.clearTimeout(hoverEnterTimerRef.current);
@@ -242,13 +274,21 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
         hoverEnterTimerRef.current = null;
       }
 
+      const playHoverCue = () => {
+        if (discardingRef.current && isPlayable) {
+          audioDirector.playShredAimHover(slotNorm);
+        } else {
+          audioDirector.playCardHover(slotNorm);
+        }
+      };
+
       const delayMs =
         activeHoverUidRef.current !== null ? HOVER_SWITCH_DELAY_MS : HOVER_FRESH_ENTER_MS;
       if (delayMs <= 0) {
         pendingEnterUidRef.current = null;
         activeHoverUidRef.current = uid;
         setUndoHovered(false);
-        audioDirector.playCardHover(slotNorm);
+        playHoverCue();
         onHoverCard(uid);
         return;
       }
@@ -262,7 +302,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
         if (targetUid === uid && activeHoverUidRef.current !== uid) {
           activeHoverUidRef.current = uid;
           setUndoHovered(false);
-          audioDirector.playCardHover(slotNorm);
+          playHoverCue();
           onHoverCard(uid);
         }
       }, delayMs);
@@ -365,7 +405,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
           />
         ) : null,
       )}
-      {discarded?.cardId && !reducedMotion && (
+      {discarded?.cardId && !reducedMotion && !shredding && (
         <DiscardDrop
           key={discarded.seq}
           event={discarded}
@@ -382,9 +422,22 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
         const isSelected = !isAnimating && !isHandHidden && selectedUid === card.uid;
         const active = isDraggingThis || isHovered || isSelected;
 
+        const isCurseCard = CARD_CATALOG[card.cardId]?.category === 'curse';
+        const markedOrder = discarding && !isCurseCard ? (discardMarkedOrderMap?.[card.uid] ?? 0) : 0;
+        const isMarkedForShred = markedOrder > 0;
+        const shredMarkState: 'none' | 'hover_aim' | 'marked' =
+          !discarding || isCurseCard
+            ? 'none'
+            : isMarkedForShred
+              ? 'marked'
+              : isHovered
+                ? 'hover_aim'
+                : 'none';
+
         const val = validations[card.uid];
-        const isPlayable =
-          discarding || !val || val.playable || val.needsRegimeReplace || Boolean(val.needsBoardSlotReplace);
+        const isPlayable = discarding
+          ? !isCurseCard
+          : !val || val.playable || val.needsRegimeReplace || Boolean(val.needsBoardSlotReplace);
         const isRegimeForbidden = Boolean(val && !val.playable && val.reason === 'FORBIDDEN_BY_REGIME');
         const isLocked = val
           ? !val.playable &&
@@ -436,9 +489,20 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
             cardScale = dragVisual.ready ? 1.02 : 0.96;
           } else {
             const read = getHandReadPose(idx, totalCount);
-            visualPos = active ? [visualX, read.position[1], read.position[2]] : [visualX, restY, restZ];
-            visualRot = active ? read.rotation : rest.rotation;
-            cardScale = active ? HAND_READ_SCALE : HAND_REST_SCALE;
+            if (active) {
+              visualPos = [visualX, read.position[1], read.position[2]];
+              visualRot = read.rotation;
+              cardScale = HAND_READ_SCALE;
+            } else if (isMarkedForShred) {
+              // Marked cards stay visibly stepped forward out of the fan with their crimson 'X' clearly readable
+              visualPos = [visualX, restY + 0.28, restZ - 0.16];
+              visualRot = [rest.rotation[0] * 0.65, rest.rotation[1] * 0.5, rest.rotation[2] * 0.45];
+              cardScale = HAND_REST_SCALE * 1.045;
+            } else {
+              visualPos = [visualX, restY, restZ];
+              visualRot = rest.rotation;
+              cardScale = HAND_REST_SCALE;
+            }
           }
           // Stationary column matching GitHub EKON hit area so hover/click stays effortless
           hitPos = [staticX, restY + 0.22, restZ + 0.06];
@@ -446,7 +510,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
         }
 
         const highlightMode =
-          discarding && active
+          discarding && (active || isMarkedForShred)
             ? 'target_red'
             : isSelected || (isDraggingThis && dragVisual?.ready && isPlayable)
               ? 'selected'
@@ -466,10 +530,55 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
 
         const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
           if (isAnimating || isHandHidden) return;
-          if (e.button === 2) return;
+          if (e.button === 2) {
+            if (discarding && isMarkedForShred && onUnmarkDiscardCard) {
+              e.stopPropagation();
+              onUnmarkDiscardCard(card.uid);
+            }
+            return;
+          }
           e.stopPropagation();
           clearHoverTimers();
           cancelActiveDrag();
+
+          // In shred targeting mode: support holding left button & sweeping across multiple cards to batch-mark 'X'
+          if (discarding) {
+            const startX = e.clientX;
+            const startY = e.clientY;
+            let swept = false;
+
+            const cleanupSweep = () => {
+              window.removeEventListener('pointermove', onSweepMove);
+              window.removeEventListener('pointerup', onSweepEnd);
+              window.removeEventListener('pointercancel', onSweepEnd);
+              shredSweepActiveRef.current = false;
+              shredSweepCleanupRef.current = null;
+            };
+
+            const onSweepMove = (ev: PointerEvent) => {
+              if (!swept && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 14) {
+                swept = true;
+                shredSweepActiveRef.current = true;
+                if (isPlayable) {
+                  onSweepMarkRef.current?.(card.uid);
+                }
+              }
+            };
+
+            const onSweepEnd = () => {
+              if (swept) {
+                suppressClick.current = true;
+              }
+              cleanupSweep();
+            };
+
+            shredSweepCleanupRef.current = cleanupSweep;
+            window.addEventListener('pointermove', onSweepMove, { passive: true });
+            window.addEventListener('pointerup', onSweepEnd, { passive: true });
+            window.addEventListener('pointercancel', onSweepEnd, { passive: true });
+            return;
+          }
+
           // Touch has no persistent hover. A first tap inspects the card, another signs it.
           const touch = e.pointerType === 'touch';
           suppressClick.current = touch && (previewTap.current !== card.uid || hoveredUid !== card.uid);
@@ -649,12 +758,12 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
                   return;
                 }
                 previewTap.current = null;
-                if (!isPlayable && val) {
+                if (!discarding && !isPlayable && val) {
                   triggerLockedReject(card.uid, val);
                   return;
                 }
                 onPrepareCardOrigin?.(visualPos);
-                onClickCard(card.uid);
+                onClickCard(card.uid, { shiftKey: Boolean(e.shiftKey) });
               }}
             >
               <planeGeometry args={[hitWidth, hitHeight]} />
@@ -685,10 +794,12 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
                   'hand',
                 )
               }
-              isLocked={!discarding && (isRegimeForbidden || isLocked)}
+              isLocked={!discarding ? (isRegimeForbidden || isLocked) : isCurseCard}
               rejectNonce={rejectMap[card.uid] ?? 0}
-              costDanger={hasDanger}
+              costDanger={!discarding && hasDanger}
               highlightMode={highlightMode}
+              shredMarkState={shredMarkState}
+              shredMarkOrder={markedOrder}
               smoothLambda={cardSmoothLambda}
               disableRaycast
               flight={isWaiting ? deal.flightOf(card.uid) : undefined}

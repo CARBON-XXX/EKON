@@ -202,73 +202,101 @@ function scoreTacticalState(st: GameState): number {
   const threat = alive.reduce(
     (s, m) =>
       s +
-      m.hp * 2.5 +
-      (m.enemyRole === 'booster' ? 25 : 0) +
-      (m.enemyRole === 'spawner' ? 20 : 0) +
-      (m.enemyRole === 'escalator' ? 20 : 0),
+      m.hp * 2.8 +
+      (m.enemyRole === 'booster' ? 30 : 0) +
+      (m.enemyRole === 'spawner' ? 25 : 0) +
+      (m.enemyRole === 'escalator' ? 25 : 0) +
+      (m.cardId === 'em_supply_bottleneck' ? 35 : 0) +
+      (m.cardId === 'em_policy_gridlock' ? 30 : 0),
     0,
   );
   const proj = endSim.playerOngoing.reduce((s, o) => s + (o.projectProgress ?? 0) * 180, 0);
+  const shieldHp = endSim.playerMinions.reduce((s, m) => s + m.hp * 1.5, 0);
+  const curses = endSim.hand.filter((c) => CARD_CATALOG[c.cardId].category === 'curse').length;
   return (
     -endSim.boss.power * 18 +
     endSim.stats.CT * 2 +
     endSim.stats.FS * 2 +
     endSim.stats.RO * 2 +
-    endMin * 6 -
+    endMin * 9 +
+    shieldHp -
     threat +
-    proj
+    proj -
+    endSim.enemyOngoing.length * 160 -
+    curses * 55
   );
 }
 
 function runTacticalBot(country: CountryId, stage: StageNumber): GameState {
-  let st = createInitialState(stage, 'historical', 42, country);
+  let outer: GameState[] = [createInitialState(stage, 'historical', 42, country)];
   const maxTurns = getStageConfig(stage, country).subturns.length;
-  for (let t = 0; t < maxTurns && st.outcome === 'ongoing'; t++) {
-    let beam: GameState[] = [st];
-    let best = st;
-    let bestSc = scoreTacticalState(st);
-    for (let step = 0; step < 6; step++) {
-      const nextBeam: Array<{ s: GameState; sc: number }> = [];
-      for (const cur of beam) {
-        if (cur.outcome !== 'ongoing') continue;
-        for (const inst of cur.hand) {
-          const val = previewCardPlay(cur, inst.uid);
-          if (!val.playable) continue;
-          const eTargets = val.validEnemyTargetIds.length > 0 ? val.validEnemyTargetIds : [undefined];
-          const sTarget = val.validShieldTargetIds[0];
-          const combos: PlayTargetSelection[] = eTargets.map((et) => ({
-            enemyTargetId: et,
-            shieldTargetId: sTarget,
-          }));
-          if (val.canTargetBoss) combos.push({ targetBoss: true, shieldTargetId: sTarget });
-          for (const targets of combos) {
-            const nxt = gameReducer(cur, { type: 'PLAY_CARD', cardUid: inst.uid, targets });
-            if (nxt === cur) continue;
-            const sc = scoreTacticalState(nxt);
-            if (sc > bestSc) {
-              bestSc = sc;
-              best = nxt;
+  for (let t = 0; t < maxTurns; t++) {
+    const nextOuter: Array<{ s: GameState; sc: number }> = [];
+    for (const root of outer) {
+      if (root.outcome !== 'ongoing') {
+        nextOuter.push({ s: root, sc: scoreTacticalState(root) });
+        continue;
+      }
+      let beam: GameState[] = [root];
+      const candidates: Array<{ s: GameState; sc: number }> = [{ s: root, sc: scoreTacticalState(root) }];
+      for (let step = 0; step < 6; step++) {
+        const nextBeam: Array<{ s: GameState; sc: number }> = [];
+        for (const cur of beam) {
+          if (cur.outcome !== 'ongoing') continue;
+          const tried = new Set<string>();
+          for (const inst of cur.hand) {
+            if (tried.has(inst.cardId)) continue;
+            tried.add(inst.cardId);
+            const val = previewCardPlay(cur, inst.uid);
+            if (!val.playable) continue;
+            const eTargets = val.validEnemyTargetIds.length > 0 ? val.validEnemyTargetIds : [undefined];
+            const sTarget = val.validShieldTargetIds[0];
+            const combos: PlayTargetSelection[] = eTargets.map((et) => ({
+              enemyTargetId: et,
+              shieldTargetId: sTarget,
+            }));
+            if (val.canTargetBoss) combos.push({ targetBoss: true, shieldTargetId: sTarget });
+            for (const targets of combos) {
+              const nxt = gameReducer(cur, { type: 'PLAY_CARD', cardUid: inst.uid, targets });
+              if (nxt === cur) continue;
+              const sc = scoreTacticalState(nxt);
+              candidates.push({ s: nxt, sc });
+              nextBeam.push({ s: nxt, sc });
             }
-            nextBeam.push({ s: nxt, sc });
           }
         }
+        nextBeam.sort((a, b) => b.sc - a.sc);
+        beam = nextBeam.slice(0, 8).map((x) => x.s);
+        if (beam.length === 0) break;
       }
-      nextBeam.sort((a, b) => b.sc - a.sc);
-      beam = nextBeam.slice(0, 8).map((x) => x.s);
-      if (beam.length === 0) break;
-    }
-    st = best;
-    if (st.outcome === 'ongoing') {
-      // Discard excess unplayed non-curse cards so the next 5-card historical hand never overflows HAND_LIMIT (10)
-      for (const card of st.hand.slice(0, -4)) {
-        if (CARD_CATALOG[card.cardId].category !== 'curse') {
-          st = gameReducer(st, { type: 'DISCARD_CARD', cardUid: card.uid });
+      candidates.sort((a, b) => b.sc - a.sc);
+      const seen = new Set<string>();
+      let picked = 0;
+      for (const item of candidates) {
+        if (picked >= 2) break;
+        const sig = `${item.s.boss.power}|${item.s.stats.CT},${item.s.stats.FS},${item.s.stats.RO}|${item.s.enemyMinions.map((m) => m.hp).join(',')}`;
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        picked += 1;
+        let st = item.s;
+        if (st.outcome === 'ongoing') {
+          // Discard excess unplayed non-curse cards so the next 5-card historical hand never overflows HAND_LIMIT (10)
+          for (const card of st.hand.slice(0, -3)) {
+            if (CARD_CATALOG[card.cardId].category !== 'curse') {
+              st = gameReducer(st, { type: 'DISCARD_CARD', cardUid: card.uid });
+            }
+          }
+          st = gameReducer(st, { type: 'END_TURN' });
         }
+        nextOuter.push({ s: st, sc: scoreTacticalState(st) });
       }
-      st = gameReducer(st, { type: 'END_TURN' });
     }
+    nextOuter.sort((a, b) => b.sc - a.sc);
+    const winner = nextOuter.find((x) => x.s.outcome === 'clean_victory');
+    if (winner) return winner.s;
+    outer = nextOuter.slice(0, 4).map((x) => x.s);
   }
-  return st;
+  return outer[0];
 }
 
 console.log('=== Policy Card V4 — Multi-Country Difficulty, Blind-Clicker & Metadata Audit ===\n');
@@ -573,7 +601,7 @@ for (const country of COUNTRIES) {
       `Passive bot in ${country} S${stage} (historical) MUST lose, got ${res.outcome} (P=${res.boss.power}/${res.boss.maxControlP})`,
     );
   }
-  for (const stage of [1, 2] as const) {
+  for (const stage of [1, 2, 3] as const) {
     const res = runPassiveBot(country, stage, 'random', 1001 + stage);
     passiveBuckets += 1;
     assertOk(
@@ -630,7 +658,7 @@ assertOk(
 console.log(`[PASS] Tactical smart play achieves ${tacticalStages}/${tacticalStages} clean victories (incl. ${shatteredCount} CRISIS_SHATTERED P=0)`);
 
 // ---------------------------------------------------------------------------
-// 5. Monte Carlo Random Blind-Clicker Tests (100 seeds × 14 buckets = 1,400 games across AR/DE/ZW!)
+// 5. Monte Carlo Random Blind-Clicker Tests (100 seeds × 20 buckets = 2,000 games across AR/DE/ZW!)
 // ---------------------------------------------------------------------------
 const SEEDS = 100;
 const buckets: Array<{
@@ -645,14 +673,21 @@ const buckets: Array<{
   { country: 'argentina', stage: 4, mode: 'historical', minDefeatPct: 70 },
   { country: 'argentina', stage: 1, mode: 'random', minDefeatPct: 68 },
   { country: 'argentina', stage: 2, mode: 'random', minDefeatPct: 70 },
-  { country: 'germany', stage: 1, mode: 'historical', minDefeatPct: 68 },
-  { country: 'germany', stage: 2, mode: 'historical', minDefeatPct: 68 },
+  { country: 'argentina', stage: 3, mode: 'random', minDefeatPct: 70 },
+  { country: 'germany', stage: 1, mode: 'historical', minDefeatPct: 70 },
+  { country: 'germany', stage: 2, mode: 'historical', minDefeatPct: 70 },
+  // DE S3 (1957–1992 Bundesbank independence) opens with 56/54/52 strong anchor baseline & zero curses; L2R blind still loses 100%
+  { country: 'germany', stage: 3, mode: 'historical', minDefeatPct: 30 },
+  { country: 'germany', stage: 4, mode: 'historical', minDefeatPct: 70 },
   { country: 'germany', stage: 1, mode: 'random', minDefeatPct: 68 },
   { country: 'germany', stage: 2, mode: 'random', minDefeatPct: 68 },
+  { country: 'germany', stage: 3, mode: 'random', minDefeatPct: 70 },
   { country: 'zimbabwe', stage: 1, mode: 'historical', minDefeatPct: 70 },
   { country: 'zimbabwe', stage: 2, mode: 'historical', minDefeatPct: 70 },
+  { country: 'zimbabwe', stage: 3, mode: 'historical', minDefeatPct: 70 },
   { country: 'zimbabwe', stage: 1, mode: 'random', minDefeatPct: 70 },
   { country: 'zimbabwe', stage: 2, mode: 'random', minDefeatPct: 70 },
+  { country: 'zimbabwe', stage: 3, mode: 'random', minDefeatPct: 70 },
 ];
 
 let totalDefeats = 0;

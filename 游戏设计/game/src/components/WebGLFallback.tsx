@@ -37,7 +37,8 @@ interface WebGLFallbackProps {
   onHoverCard: (uid: string | null) => void;
   reducedMotion?: boolean;
   discarding?: boolean;
-  onClickCard: (uid: string) => void;
+  discardMarkedOrderMap?: Record<string, number>;
+  onClickCard: (uid: string, options?: { shiftKey?: boolean }) => void;
   onClickUndoCard?: () => void;
   onSelectUndoPolicy?: (playId: string) => void;
   onClickLockedCard?: (uid: string, validation: PlayValidation) => void;
@@ -64,6 +65,7 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
   onHoverCard,
   reducedMotion,
   discarding,
+  discardMarkedOrderMap,
   onClickCard,
   onClickUndoCard,
   onSelectUndoPolicy,
@@ -672,8 +674,12 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
             const isSelected = selectedCardUid === inst.uid;
             const isHovered = hoveredCardUid === inst.uid;
             const isNeedsReplace = Boolean(val?.needsRegimeReplace || val?.needsBoardSlotReplace);
-            const isPlayable = discarding || !val || val.playable || isNeedsReplace;
-            const isLocked = !discarding && Boolean(val && !val.playable && !isNeedsReplace);
+            const isCurse = def.category === 'curse';
+            const markedOrder = discarding && !isCurse ? (discardMarkedOrderMap?.[inst.uid] ?? 0) : 0;
+            const isMarkedShred = markedOrder > 0;
+            const showAimCross = Boolean(discarding && !isCurse && (isHovered || isMarkedShred));
+            const isPlayable = discarding ? !isCurse : !val || val.playable || isNeedsReplace;
+            const isLocked = discarding ? isCurse : Boolean(val && !val.playable && !isNeedsReplace);
             const isHist = !practice && isHistoricalEventCard(state, inst.cardId, 'hand');
             const slotNorm = state.hand.length > 1 ? (idx / (state.hand.length - 1)) * 2 - 1 : 0;
             const cardSizeCls = state.hand.length >= 9
@@ -697,14 +703,14 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
                   onHoverCard(inst.uid);
                 }}
                 onMouseLeave={() => onHoverCard(null)}
-                onClick={() => {
+                onClick={(e) => {
                   if (handLocked) return;
-                  if (isLocked && val) {
+                  if (!discarding && isLocked && val) {
                     audioDirector.playFlipClick();
                     onClickLockedCard?.(inst.uid, val);
                     return;
                   }
-                  onClickCard(inst.uid);
+                  onClickCard(inst.uid, { shiftKey: Boolean(e.shiftKey) });
                 }}
                 onFocus={() => onHoverCard(inst.uid)}
                 onBlur={() => onHoverCard(null)}
@@ -715,13 +721,41 @@ export const WebGLFallback: React.FC<WebGLFallbackProps> = ({
                     ? 'bg-[#F8F3E8] text-[#1A1612] border-[#D4B782] ring-2 ring-[#C4A675] -translate-y-2 shadow-lg cursor-pointer'
                     : isPlayable
                       ? `bg-[#ECE3D1] text-[#1A1612] ${
-                          discarding ? 'border-[#A63A2B] hover:border-[#E25D48]' : isHist ? 'border-[#D9B45D]' : 'border-[#8C7552]'
+                          isMarkedShred
+                            ? 'border-[#B8281D] ring-2 ring-[#C93B2B] -translate-y-2'
+                            : discarding
+                              ? 'border-[#A63A2B] hover:border-[#E25D48]'
+                              : isHist
+                                ? 'border-[#D9B45D]'
+                                : 'border-[#8C7552]'
                         } hover:-translate-y-1.5 cursor-pointer ${
                           isHovered ? '-translate-y-1.5 border-[#C4A675]' : ''
                         }`
                       : 'bg-[#2C3338] text-[#9BA3AB] border-[#525B64] opacity-85 cursor-not-allowed'
                 }`}
               >
+                {showAimCross && (
+                  <span
+                    data-testid={`fallback-shred-cross-${inst.cardId}`}
+                    data-marked={isMarkedShred ? 'true' : 'aim'}
+                    className={`pointer-events-none absolute inset-0 flex items-center justify-center rounded ${
+                      isMarkedShred ? 'bg-[#5A110C]/20' : 'bg-[#5A110C]/8'
+                    }`}
+                  >
+                    <span
+                      className={`font-bold text-4xl leading-none select-none ${
+                        isMarkedShred ? 'text-[#9E1912] drop-shadow' : 'text-[#C83224]/75'
+                      }`}
+                    >
+                      ✕
+                    </span>
+                    {isMarkedShred && (
+                      <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-sm bg-[#180D0B] border border-[#D4AF6A] text-[#F3DFB4] text-[10px] font-num font-bold">
+                        ✕ #{markedOrder}
+                      </span>
+                    )}
+                  </span>
+                )}
                 {isHovered && (
                   <span className="pointer-events-none absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-52 p-3 bg-[#efe4cc] border border-[#9a7847] text-[#261d15] text-sm shadow-lg z-30">
                     <strong className="block mb-1">{isEn ? def.name.en : def.name.zh}</strong>

@@ -24,13 +24,20 @@ import type {
   StatKey,
   TransitionChoice,
 } from './engine/types';
-import { isLastTurn, turnsInStage } from './engine/reducer';
+import { turnsInStage } from './engine/reducer';
 import { audioDirector, installInterfaceAudio, type AudioMode } from './audio/AudioDirector';
+import {
+  pickRandomCountryTrack,
+  resolveBattleCountryTrack,
+  resolveBattleTension,
+  type BgmCountryTrack,
+} from './audio/BgmEngine';
 import { EntryScreen, SceneBoundary } from './components/EntryScreen';
 import { getCountryScenario } from './data/scenarios';
 import { useActionSequencer, type ManualCameraView } from './sequencer';
+import { useShredderController } from './scene/useShredderController';
 import { ExhibitHome } from './components/ExhibitHome';
-import { SiteBackdrop } from './components/SiteBackdrop';
+import { Grain, SiteBackdrop } from './components/SiteBackdrop';
 import { CountrySelectView } from './components/CountrySelectView';
 import {
   APClipboard,
@@ -44,6 +51,11 @@ import {
   type LockedRejectFeedback,
   type UndoablePolicyItem,
 } from './components/BattleHudOverlay';
+import {
+  AllyTargetModal,
+  type AllyTargetModalMode,
+  type TargetDraftState,
+} from './components/AllyTargetModal';
 import { RegimeReplaceModal } from './components/RegimeReplaceModal';
 import { PhaseTransitionModal } from './components/PhaseTransitionModal';
 import { OutcomeModal } from './components/OutcomeModal';
@@ -53,16 +65,27 @@ import { TelegramReader } from './components/TelegramReader';
 import { TypedCaption } from './components/TypedCaption';
 import { settlingLoses } from './components/settlingLoses';
 import { CAPITAL, RANDOM_CAPITAL, getFilmScript, type FilmAct } from './data/openingFilm';
-import { getHandSlotPose } from './scene/spatialAnchors';
+import {
+  ANCHOR_POSITIONS,
+  getEnemySlotPos,
+  getHandSlotPose,
+  getPlayerOngoingAnchor,
+  getPlayerSlotPos,
+} from './scene/spatialAnchors';
+import type { AllyBuffFxTrigger } from './scene/CardPlayFX3D';
 import type { TelegramText } from './components/telegramFace';
+import { fetchHeldPictures } from './components/Held';
+import { coverIsHere, fetchFilm } from './net/delivery';
 import { SettingsModal } from './components/SettingsModal';
 import { useBackgroundPause } from './hooks/useBackgroundPause';
 import {
   loadGraphicsSettings,
   saveGraphicsSettings,
+  setActiveVisualStyle,
   type FpsCap,
   type GraphicsQuality,
   type GraphicsSettings,
+  type VisualStyle,
 } from './settings/graphicsSettings';
 
 /** From the first move over the telegram until its photograph begins to show, in the last moment of the move (LEAN_SEC in scene/CameraRig.tsx) */
@@ -218,6 +241,14 @@ export const App: React.FC = () => {
   viewRef.current = view;
   const [sceneReady, setSceneReady] = useState(false);
   const [stageInitNonce, setStageInitNonce] = useState(0);
+  const lastRandomBgmTrackRef = useRef<BgmCountryTrack | undefined>(undefined);
+  const [randomBgmTrack, setRandomBgmTrack] = useState<BgmCountryTrack>('argentina');
+  const rerollRandomBgmTrack = useCallback(() => {
+    const next = pickRandomCountryTrack(lastRandomBgmTrackRef.current);
+    lastRandomBgmTrackRef.current = next;
+    setRandomBgmTrack(next);
+    return next;
+  }, []);
   const handleSceneReady = useCallback(() => setSceneReady(true), []);
   const [viewTransition, setViewTransition] = useState<ViewTransitionState>({
     phase: 'idle',
@@ -271,7 +302,16 @@ export const App: React.FC = () => {
   // Interactive selection & inspection states
   const [hoveredCardUid, setHoveredCardUid] = useState<string | null>(null);
   const [selectedCardUid, setSelectedCardUid] = useState<string | null>(null);
-  const [discarding, setDiscarding] = useState(false);
+  const [targetDraft, setTargetDraft] = useState<TargetDraftState>({});
+  const [allyBuffFx, setAllyBuffFx] = useState<AllyBuffFxTrigger | null>(null);
+  const allyBuffFxNonceRef = useRef<number>(0);
+  const shredResetRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!selectedCardUid) {
+      setTargetDraft({});
+    }
+  }, [selectedCardUid]);
   const [undoSelecting, setUndoSelecting] = useState<boolean>(false);
   const [inspectedBoardCardId, setInspectedBoardCardId] = useState<CardId | null>(null);
   const [inspectedBoardInstanceId, setInspectedBoardInstanceId] = useState<string | null>(null);
@@ -404,22 +444,35 @@ export const App: React.FC = () => {
     };
   }, [clearApTimers]);
 
-  // The case files are laid out while the player looks at the main menu, so that going to them is only a move of the camera
+  // The case files are laid out after the cover arrives so the first paint stays fast and lightweight
   const [deskLaid, setDeskLaid] = useState(false);
   useEffect(() => {
     if (view === 'country_select') setDeskLaid(true);
     else if (view !== 'home') setDeskLaid(false);
     else if (viewTransition.phase === 'idle') {
-      const later = window.setTimeout(() => setDeskLaid(true), 150);
-      return () => window.clearTimeout(later);
+      let gone = false;
+      const later = window.setTimeout(() => void coverIsHere.then(() => { if (!gone) setDeskLaid(true); }), 220);
+      return () => {
+        gone = true;
+        window.clearTimeout(later);
+      };
     }
   }, [view, viewTransition.phase]);
 
-  // The table and its models are fetched while the player is still in the menus
+  // Prioritized loading: cover -> table code/assets -> opening film (skipped on slow lines)
   useEffect(() => {
     if (view !== 'home' && view !== 'country_select') return;
-    const later = window.setTimeout(() => void loadDesk().catch(() => {}), view === 'home' ? 1200 : 700);
-    return () => window.clearTimeout(later);
+    let gone = false;
+    const later = window.setTimeout(() => {
+      void fetchHeldPictures().then(() => {
+        if (!gone) void loadDesk().catch(() => {});
+      });
+      if (!detectReducedMotion() && !gone) void fetchFilm();
+    }, view === 'home' ? 900 : 400);
+    return () => {
+      gone = true;
+      window.clearTimeout(later);
+    };
   }, [view]);
 
   const navigateToView = useCallback(
@@ -544,6 +597,10 @@ export const App: React.FC = () => {
     document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
   }, [lang]);
 
+  useEffect(() => {
+    setActiveVisualStyle(graphicsSettings.visualStyle);
+  }, [graphicsSettings.visualStyle]);
+
   const handleChangeQuality = useCallback((quality: GraphicsQuality) => {
     setGraphicsSettings((prev) => {
       if (prev.quality === quality) return prev;
@@ -557,6 +614,16 @@ export const App: React.FC = () => {
     setGraphicsSettings((prev) => {
       if (prev.fpsCap === fpsCap) return prev;
       const next: GraphicsSettings = { ...prev, fpsCap };
+      saveGraphicsSettings(next);
+      return next;
+    });
+  }, []);
+
+  const handleChangeVisualStyle = useCallback((visualStyle: VisualStyle) => {
+    setActiveVisualStyle(visualStyle);
+    setGraphicsSettings((prev) => {
+      if (prev.visualStyle === visualStyle) return prev;
+      const next: GraphicsSettings = { ...prev, visualStyle };
       saveGraphicsSettings(next);
       return next;
     });
@@ -617,33 +684,58 @@ export const App: React.FC = () => {
   // The film brings its own sound, and the training entrance is silent
   const coverSilent = waitsForTable || act === 'playing' || (view === 'training' && !trainingEntered);
 
+  const activeBattleBgmTrack = useMemo(
+    () =>
+      resolveBattleCountryTrack(
+        presentedState.country,
+        isRandomMode(presentedState.mode),
+        randomBgmTrack,
+      ),
+    [presentedState.country, presentedState.mode, randomBgmTrack],
+  );
+
   // What the score and the room know about the game.
-  // Order matters: silence first when a cover goes up, scene first when it comes down.
+  // Order matters: silence first when a cover goes up, country track before scene mode when it comes down.
   useEffect(() => {
     if (view !== 'training') setTrainingEntered(false);
     if (coverSilent) audioDirector.setCoverSilence(true);
+    if (view === 'battle') audioDirector.setCountryTrack(activeBattleBgmTrack);
     audioDirector.setSceneMode(view === 'battle' || view === 'training' ? 'battle' : 'menu');
     if (!coverSilent) audioDirector.setCoverSilence(false);
-  }, [view, coverSilent]);
+  }, [view, coverSilent, activeBattleBgmTrack]);
 
   useEffect(() => {
     // Also behind the film's telegram: the score opens up when it goes down
     audioDirector.setBriefingMuffled(view === 'battle' && (briefingOpen || menuOpen));
   }, [view, briefingOpen, menuOpen]);
 
-  /** The last turn of the stage, or one bad turn away from losing: the alarm joins the score */
-  const highBattleTension =
-    isLastTurn(presentedState) ||
-    Math.min(presentedState.stats.CT, presentedState.stats.FS, presentedState.stats.RO) <= 20;
-
-  useEffect(() => {
-    if (view === 'battle') audioDirector.setBattleTension(highBattleTension ? 'high' : 'normal');
-  }, [view, highBattleTension]);
-
   const battlePhase = filmRunning ? 'arrive' : presentedState.outcome !== 'ongoing' ? 'over' : settling ? 'settle' : 'think';
   useEffect(() => {
     if (view === 'battle') audioDirector.setBattlePhase(battlePhase);
   }, [view, battlePhase]);
+
+  /**
+   * Strictly > 65% crisis (boss pressure > 65 or any vital stat < 35) switches into Climax.
+   * Hold music tension steady while numeric settlement / split-flap animations are in flight
+   * (so a rise-then-drop flap never triggers a brief false climax) and only update once settled.
+   */
+  const tensionSettling = settling || isAnimating;
+  const settledBossPower = presentedState.boss.power;
+  const settledCT = presentedState.stats.CT;
+  const settledFS = presentedState.stats.FS;
+  const settledRO = presentedState.stats.RO;
+  const settledOutcome = presentedState.outcome;
+
+  useEffect(() => {
+    if (view !== 'battle') return;
+    const nextTension = resolveBattleTension(
+      audioDirector.getBattleTension(),
+      settledBossPower,
+      { CT: settledCT, FS: settledFS, RO: settledRO },
+      { settling: tensionSettling, outcome: settledOutcome },
+    );
+    audioDirector.setBattleTension(nextTension);
+  }, [view, tensionSettling, settledOutcome, settledBossPower, settledCT, settledFS, settledRO]);
 
   // Current subturn's history-focused Thunder Briefing
   const activeBriefing = useMemo(() => {
@@ -654,6 +746,7 @@ export const App: React.FC = () => {
       modeKey,
       presentedState.routeBranch,
       presentedState.country,
+      presentedState.randomCampaign,
     );
   }, [
     presentedState.stage,
@@ -661,14 +754,16 @@ export const App: React.FC = () => {
     presentedState.mode,
     presentedState.routeBranch,
     presentedState.country,
+    presentedState.randomCampaign,
   ]);
 
   const telegramText = useMemo<TelegramText>(() => {
-    const { boss, subturn, stage, turnYearLabel, mode } = presentedState;
+    const { boss, subturn, stage, turnYearLabel, mode, randomCampaign } = presentedState;
     const en = lang === 'en';
     const randomMode = isRandomMode(mode);
     const headline = activeBriefing.headlineEn;
     const turns = turnsInStage(presentedState);
+    const randomTotalStages = randomCampaign?.totalStages;
     const place = randomMode
       ? en
         ? `Ekon Land, turn ${subturn} of ${turns}`
@@ -678,8 +773,12 @@ export const App: React.FC = () => {
         : `${country.name.zh} · 第 ${subturn}/${turns} 回合`;
     const yearText = randomMode
       ? en
-        ? `Stage ${stage} · Turn ${subturn}`
-        : `第 ${stage} 阶段 · 第 ${subturn} 期`
+        ? randomTotalStages
+          ? `Stage ${stage}/${randomTotalStages} · Turn ${subturn}`
+          : `Stage ${stage} · Turn ${subturn}`
+        : randomTotalStages
+          ? `第 ${stage}/${randomTotalStages} 阶段 · 第 ${subturn} 期`
+          : `第 ${stage} 阶段 · 第 ${subturn} 期`
       : turnYearLabel;
     return {
       key: `${stageInitNonce}-${stage}-${subturn}`,
@@ -701,7 +800,7 @@ export const App: React.FC = () => {
     };
     // The numbers on it are those of the turn it came with
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBriefing, country, lang, presentedState.mode, presentedState.stage, presentedState.subturn, presentedState.turnYearLabel, stageInitNonce]);
+  }, [activeBriefing, country, lang, presentedState.mode, presentedState.stage, presentedState.subturn, presentedState.turnYearLabel, presentedState.randomCampaign, stageInitNonce]);
   const captionLines = useMemo(
     () => [{ text: telegramText.year }, { text: lang === 'en' ? telegramText.headlineEn : telegramText.headline }],
     [telegramText, lang],
@@ -755,9 +854,11 @@ export const App: React.FC = () => {
     () => {
       clearApTimers();
       sequencer.skipAll();
-      setDiscarding(false);
+      shredResetRef.current?.();
       setHoveredCardUid(null);
       setSelectedCardUid(null);
+      setTargetDraft({});
+      setAllyBuffFx(null);
       setUndoSelecting(false);
       setInspectedBoardCardId(null);
       setInspectedBoardInstanceId(null);
@@ -1487,10 +1588,49 @@ export const App: React.FC = () => {
         sequencer.recordHandOrigin(getHandSlotPose(handIdx, state.hand.length + 1).position, { fallback: true });
       }
 
+      // Emit 3D allied empowerment particle stream & ground energy ripple when targeting an allied slot
+      if (inst) {
+        const playedDef = CARD_CATALOG[inst.cardId];
+        const isIntlPlay = Boolean(playedDef?.origin?.startsWith('intl_'));
+        if (targets?.shieldTargetId) {
+          const shieldInst = state.playerMinions.find((m) => m.instanceId === targets.shieldTargetId);
+          if (shieldInst) {
+            setAllyBuffFx({
+              nonce: ++allyBuffFxNonceRef.current,
+              pos: getPlayerSlotPos(shieldInst.slotIndex, 0.06),
+              kind: playedDef?.id === 'intl_swiss_swap_line' ? 'swap' : 'shield',
+              isIntl: isIntlPlay,
+            });
+          }
+        } else if (
+          targets?.projectInstanceId ||
+          targets?.forwardChoice === 'advance_project' ||
+          playedDef?.id === 'intl_germany_dm_reform' ||
+          playedDef?.id === 'intl_germany_kfw'
+        ) {
+          const targetProj =
+            (targets?.projectInstanceId
+              ? state.playerOngoing.find((o) => o.instanceId === targets.projectInstanceId)
+              : undefined) ??
+            state.playerOngoing.find(
+              (o) => Boolean(o.projectTarget && !o.projectCompleted && !o.projectStalled),
+            );
+          if (targetProj) {
+            setAllyBuffFx({
+              nonce: ++allyBuffFxNonceRef.current,
+              pos: getPlayerOngoingAnchor(targetProj.slotIndex, 0.06),
+              kind: 'project',
+              isIntl: isIntlPlay,
+            });
+          }
+        }
+      }
+
       setUndoCascadeNotice(null);
       dispatch({ type: 'PLAY_CARD', cardUid, targets, deferCrisisShatter: true });
       setUndoSelecting(false);
       setSelectedCardUid(null);
+      setTargetDraft({});
       setHoveredCardUid(null);
       setInspectedBoardCardId(null);
       setInspectedBoardInstanceId(null);
@@ -1501,6 +1641,35 @@ export const App: React.FC = () => {
     },
     [isAnimating, briefingOpen, state, sequencer, triggerLockedCardFeedback, clearRetainedInspect],
   );
+
+  const rejectCurseForShredder = useCallback((discardDef: (typeof CARD_CATALOG)[keyof typeof CARD_CATALOG]) => {
+    audioDirector.playForbiddenBuzz();
+    audioDirector.playDangerPulse();
+    const isEnNow = langRef.current === 'en';
+    setLockedRejectFeedback({
+      nonce: ++lockedRejectNonceRef.current,
+      cardTitle: isEnNow ? discardDef.name.en : discardDef.name.zh,
+      reason: isEnNow
+        ? 'Penalty cards cannot be shredded — play them to purge.'
+        : '滞留负面牌无法被碎纸机粉碎，须消耗行动与指标打出清除。',
+    });
+    if (lockedRejectTimerRef.current !== null) {
+      window.clearTimeout(lockedRejectTimerRef.current);
+    }
+    lockedRejectTimerRef.current = window.setTimeout(() => {
+      setLockedRejectFeedback(null);
+      lockedRejectTimerRef.current = null;
+    }, 1850);
+  }, []);
+
+  const commitSingleDiscard = useCallback((uid: string) => {
+    dispatch({ type: 'DISCARD_CARD', cardUid: uid });
+  }, []);
+
+  const clearShredHoverAndInspect = useCallback(() => {
+    setHoveredCardUid(null);
+    clearRetainedInspect();
+  }, [clearRetainedInspect]);
 
   const canDiscard =
     view === 'battle' &&
@@ -1518,31 +1687,57 @@ export const App: React.FC = () => {
     !filmRunning &&
     (flat || cameraMode === 'overview') &&
     !effectiveClipboardOpen;
-  useEffect(() => {
-    if (!canDiscard) setDiscarding(false);
-  }, [canDiscard]);
+
+  const shredder = useShredderController({
+    hand: state.hand,
+    canDiscard,
+    reducedMotion,
+    sequencerSpeed: sequencer.speed,
+    onCommitSingleDiscard: commitSingleDiscard,
+    onRejectCurseCard: rejectCurseForShredder,
+    onClearHoverAndInspect: clearShredHoverAndInspect,
+  });
+  const { discarding } = shredder;
+  const sceneAnimating = isAnimating || shredder.shredding;
+
+  shredResetRef.current = () => {
+    shredder.skipShredSequence(true);
+    shredder.setDiscarding(false);
+  };
+
   const toggleDiscard = useCallback(() => {
-    if (!canDiscard && !discarding) return;
-    audioDirector.unlock();
-    audioDirector.playShredderArm(!discarding);
-    setDiscarding((current) => !current);
-    setHoveredCardUid(null);
-    clearRetainedInspect();
-  }, [canDiscard, discarding, clearRetainedInspect]);
+    shredder.toggleDiscard(true);
+  }, [shredder]);
+
+  const enterCardSelection = useCallback(
+    (cardUid: string, initialDraft: TargetDraftState = {}) => {
+      const nextSelected = selectedCardUid === cardUid ? null : cardUid;
+      if (nextSelected !== null) {
+        setUndoSelecting(false);
+        setHoveredCardUid(null);
+        setInspectedBoardCardId(null);
+        setInspectedBoardInstanceId(null);
+        pinnedByUserRef.current = false;
+        setPinnedByUser(false);
+        clearRetainedInspect();
+        setTargetDraft(initialDraft);
+      } else {
+        setTargetDraft({});
+      }
+      setSelectedCardUid(nextSelected);
+    },
+    [selectedCardUid, clearRetainedInspect],
+  );
 
   const handleClickHandCard = useCallback(
-    (cardUid: string) => {
-      if (isAnimating || briefingOpen) return;
+    (cardUid: string, options?: { shiftKey?: boolean }) => {
+      if (isAnimating || shredder.shredding || briefingOpen) return;
       audioDirector.unlock();
       const inst = state.hand.find((c) => c.uid === cardUid);
       if (!inst) return;
       if (discarding) {
         if (!canDiscard) return;
-        audioDirector.playCardShred();
-        dispatch({ type: 'DISCARD_CARD', cardUid });
-        setDiscarding(false);
-        setHoveredCardUid(null);
-        clearRetainedInspect();
+        shredder.handleShredCardClick(cardUid, options);
         return;
       }
       const val = validations[cardUid];
@@ -1553,41 +1748,64 @@ export const App: React.FC = () => {
       }
 
       const def = CARD_CATALOG[inst.cardId];
+      const validProjects =
+        val.validProjectTargetIds ??
+        state.playerOngoing
+          .filter((o) => Boolean(o.projectTarget && !o.projectCompleted && !o.projectStalled))
+          .map((o) => o.instanceId);
+      const validEnemyRegimes =
+        val.validEnemyOngoingTargetIds ?? state.enemyOngoing.map((o) => o.instanceId);
 
+      // 1. Forward Guidance: choose +1 Unit Deployment or advance a specific non-stalled project
       if (def.id === 'gl_forward_guidance') {
-        const activeProjects = state.playerOngoing.filter((o) =>
-          Boolean(o.projectTarget && !o.projectCompleted && !o.projectStalled),
-        );
-        if (activeProjects.length === 0) {
+        if (validProjects.length === 0) {
           executePlayCardNow(cardUid, { forwardChoice: 'unit_quota' });
           return;
         }
-        const nextSelected = selectedCardUid === cardUid ? null : cardUid;
-        if (nextSelected !== null) {
-          setUndoSelecting(false);
-          setHoveredCardUid(null);
-          setInspectedBoardCardId(null);
-          setInspectedBoardInstanceId(null);
-          pinnedByUserRef.current = false;
-          setPinnedByUser(false);
-          clearRetainedInspect();
-        }
-        setSelectedCardUid(nextSelected);
+        enterCardSelection(cardUid);
         return;
       }
 
-      if (def.id === 'intl_swiss_swap_line' && val.validShieldTargetIds.length >= 1) {
-        const nextSelected = selectedCardUid === cardUid ? null : cardUid;
-        if (nextSelected !== null) {
-          setUndoSelecting(false);
-          setHoveredCardUid(null);
-          setInspectedBoardCardId(null);
-          setInspectedBoardInstanceId(null);
-          pinnedByUserRef.current = false;
-          setPinnedByUser(false);
-          clearRetainedInspect();
+      // 2. Swiss FX Swap Line: always keep stat-choice UI whenever >=1 shield exists (never auto-skip!)
+      if (def.id === 'intl_swiss_swap_line') {
+        if (val.validShieldTargetIds.length === 0) {
+          executePlayCardNow(cardUid);
+          return;
         }
-        setSelectedCardUid(nextSelected);
+        enterCardSelection(
+          cardUid,
+          val.validShieldTargetIds.length === 1
+            ? { shieldTargetId: val.validShieldTargetIds[0] }
+            : {},
+        );
+        return;
+      }
+
+      // 3. Multi-project choice on deploy (KfW Bank when 2+ active non-stalled projects exist)
+      if (def.id === 'intl_germany_kfw') {
+        if (validProjects.length >= 2) {
+          enterCardSelection(cardUid);
+          return;
+        }
+        executePlayCardNow(
+          cardUid,
+          validProjects.length === 1 ? { projectInstanceId: validProjects[0] } : undefined,
+        );
+        return;
+      }
+
+      // 4. Multi-enemy-regime repeal choice (Rodrigazo / DM Reform when 2+ enemy regimes exist)
+      if (def.id === 'ar1_rodrigazo_adjust' || def.id === 'intl_germany_dm_reform') {
+        if (validEnemyRegimes.length >= 2) {
+          enterCardSelection(cardUid);
+          return;
+        }
+        executePlayCardNow(
+          cardUid,
+          validEnemyRegimes.length === 1
+            ? { enemyOngoingInstanceId: validEnemyRegimes[0] }
+            : undefined,
+        );
         return;
       }
 
@@ -1619,15 +1837,22 @@ export const App: React.FC = () => {
         }
       }
 
-      if (
-        def.targetMode === 'enemy_minion_and_shield' &&
-        val.validEnemyTargetIds.length <= 1 &&
-        val.validShieldTargetIds.length <= 1
-      ) {
-        executePlayCardNow(cardUid, {
-          enemyTargetId: val.validEnemyTargetIds[0],
-          shieldTargetId: val.validShieldTargetIds[0],
-        });
+      if (def.targetMode === 'enemy_minion_and_shield') {
+        if (val.validEnemyTargetIds.length <= 1 && val.validShieldTargetIds.length <= 1) {
+          executePlayCardNow(cardUid, {
+            enemyTargetId: val.validEnemyTargetIds[0],
+            shieldTargetId: val.validShieldTargetIds[0],
+          });
+          return;
+        }
+        const initDraft: TargetDraftState = {};
+        if (val.validEnemyTargetIds.length === 1) {
+          initDraft.enemyTargetId = val.validEnemyTargetIds[0];
+        }
+        if (val.validShieldTargetIds.length === 1) {
+          initDraft.shieldTargetId = val.validShieldTargetIds[0];
+        }
+        enterCardSelection(cardUid, initDraft);
         return;
       }
 
@@ -1642,82 +1867,338 @@ export const App: React.FC = () => {
           });
           return;
         }
+        const initDraft: TargetDraftState = {};
+        if (totalEnemyOpts === 1) {
+          if (val.canTargetBoss) initDraft.targetBoss = true;
+          else if (val.validEnemyTargetIds[0]) initDraft.enemyTargetId = val.validEnemyTargetIds[0];
+        }
+        if (val.validShieldTargetIds.length === 1) {
+          initDraft.shieldTargetId = val.validShieldTargetIds[0];
+        }
+        enterCardSelection(cardUid, initDraft);
+        return;
       }
 
-      const nextSelected = selectedCardUid === cardUid ? null : cardUid;
-      if (nextSelected !== null) {
-        setUndoSelecting(false);
-        setHoveredCardUid(null);
-        setInspectedBoardCardId(null);
-        setInspectedBoardInstanceId(null);
-        pinnedByUserRef.current = false;
-        setPinnedByUser(false);
-        clearRetainedInspect();
-      }
-      setSelectedCardUid(nextSelected);
+      enterCardSelection(cardUid);
     },
     [
       isAnimating,
       briefingOpen,
       state.hand,
+      state.playerOngoing,
+      state.enemyOngoing,
       discarding,
       canDiscard,
-      selectedCardUid,
+      shredder,
       validations,
       triggerLockedCardFeedback,
       executePlayCardNow,
-      clearRetainedInspect,
+      enterCardSelection,
     ],
   );
+
+  // Derived targeting context (B8 dual-target, swap-line, multi-project, multi-regime & ally camera/aura cues)
+  const targetingContext = useMemo(() => {
+    const empty = {
+      active: false,
+      modalMode: null as AllyTargetModalMode | null,
+      cardDef: null as (typeof CARD_CATALOG)[keyof typeof CARD_CATALOG] | null,
+      validEnemyTargetIds: [] as string[],
+      canTargetBoss: false,
+      validShieldTargetIds: [] as string[],
+      validProjectTargetIds: [] as string[],
+      validEnemyOngoingTargetIds: [] as string[],
+      canChooseForwardUnitQuota: true,
+      sceneEnemyTargetIds: [] as string[],
+      sceneCanTargetBoss: false,
+      sceneShieldTargetIds: [] as string[],
+      sceneProjectTargetIds: [] as string[],
+      sceneEnemyOngoingTargetIds: [] as string[],
+      lockedTargetId: null as string | null,
+      lockedTargetPos: null as [number, number, number] | null,
+      targetingAllyPhase: false,
+    };
+
+    if (!selectedCardUid || briefingOpen || undoSelecting || isAnimating) return empty;
+    const inst = state.hand.find((c) => c.uid === selectedCardUid);
+    const val = validations[selectedCardUid];
+    if (!inst || !val) return empty;
+    const def = CARD_CATALOG[inst.cardId];
+    if (!def) return empty;
+
+    const validEnemyTargetIds = val.validEnemyTargetIds ?? [];
+    const canTargetBoss = Boolean(val.canTargetBoss);
+    const validShieldTargetIds = val.validShieldTargetIds ?? [];
+    const validProjectTargetIds =
+      val.validProjectTargetIds ??
+      state.playerOngoing
+        .filter((o) => Boolean(o.projectTarget && !o.projectCompleted && !o.projectStalled))
+        .map((o) => o.instanceId);
+    const validEnemyOngoingTargetIds =
+      val.validEnemyOngoingTargetIds ?? state.enemyOngoing.map((o) => o.instanceId);
+    const canChooseForwardUnitQuota =
+      val.canChooseForwardUnitQuota ??
+      !state.playerOngoing.some((o) => Boolean(o.setsMinionQuotaZero));
+
+    let modalMode: AllyTargetModalMode | null = null;
+    if (def.id === 'gl_forward_guidance') {
+      modalMode = 'forward_guidance';
+    } else if (def.id === 'intl_swiss_swap_line' && validShieldTargetIds.length >= 1) {
+      modalMode = 'swap_line';
+    } else if (def.id === 'intl_germany_kfw' && validProjectTargetIds.length >= 2) {
+      modalMode = 'project_select';
+    } else if (
+      (def.id === 'ar1_rodrigazo_adjust' || def.id === 'intl_germany_dm_reform') &&
+      validEnemyOngoingTargetIds.length >= 2
+    ) {
+      modalMode = 'enemy_regime_select';
+    } else if (
+      def.targetMode === 'enemy_or_boss_and_shield' ||
+      def.targetMode === 'enemy_minion_and_shield'
+    ) {
+      modalMode = 'dual_enemy_and_shield';
+    } else if (def.targetMode === 'player_shield' && validShieldTargetIds.length >= 2) {
+      modalMode = 'ally_shield_select';
+    }
+
+    let sceneEnemyTargetIds = validEnemyTargetIds;
+    let sceneCanTargetBoss = canTargetBoss;
+    let sceneShieldTargetIds = validShieldTargetIds;
+    let sceneProjectTargetIds: string[] = [];
+    let sceneEnemyOngoingTargetIds: string[] = [];
+    let lockedTargetId: string | null = null;
+    let lockedTargetPos: [number, number, number] | null = null;
+    let targetingAllyPhase = false;
+
+    if (modalMode === 'dual_enemy_and_shield') {
+      const hasEnemyLocked = Boolean(targetDraft.enemyTargetId || targetDraft.targetBoss);
+      const hasShieldLocked = Boolean(targetDraft.shieldTargetId);
+      sceneEnemyTargetIds = hasEnemyLocked ? [] : validEnemyTargetIds;
+      sceneCanTargetBoss = hasEnemyLocked ? false : canTargetBoss;
+      sceneShieldTargetIds = hasShieldLocked ? [] : validShieldTargetIds;
+      targetingAllyPhase = hasEnemyLocked && !hasShieldLocked;
+
+      if (targetDraft.enemyTargetId) {
+        lockedTargetId = targetDraft.enemyTargetId;
+        const m = state.enemyMinions.find((e) => e.instanceId === targetDraft.enemyTargetId);
+        if (m) lockedTargetPos = getEnemySlotPos(m.slotIndex, 0.22);
+      } else if (targetDraft.targetBoss) {
+        lockedTargetPos = ANCHOR_POSITIONS.enemyHqBeam;
+      } else if (targetDraft.shieldTargetId) {
+        lockedTargetId = targetDraft.shieldTargetId;
+        const sh = state.playerMinions.find((p) => p.instanceId === targetDraft.shieldTargetId);
+        if (sh) lockedTargetPos = getPlayerSlotPos(sh.slotIndex, 0.22);
+      }
+    } else if (modalMode === 'swap_line') {
+      targetingAllyPhase = true;
+      sceneEnemyTargetIds = [];
+      sceneCanTargetBoss = false;
+      sceneShieldTargetIds = validShieldTargetIds;
+      const activeSwapShieldId =
+        targetDraft.shieldTargetId ??
+        (validShieldTargetIds.length === 1 ? validShieldTargetIds[0] : null);
+      if (activeSwapShieldId) {
+        lockedTargetId = activeSwapShieldId;
+        const sh = state.playerMinions.find((p) => p.instanceId === activeSwapShieldId);
+        if (sh) lockedTargetPos = getPlayerSlotPos(sh.slotIndex, 0.22);
+      }
+    } else if (modalMode === 'forward_guidance' || modalMode === 'project_select') {
+      targetingAllyPhase = true;
+      sceneEnemyTargetIds = [];
+      sceneCanTargetBoss = false;
+      sceneShieldTargetIds = [];
+      sceneProjectTargetIds = validProjectTargetIds;
+    } else if (modalMode === 'ally_shield_select') {
+      targetingAllyPhase = true;
+      sceneEnemyTargetIds = [];
+      sceneCanTargetBoss = false;
+      sceneShieldTargetIds = validShieldTargetIds;
+    } else if (modalMode === 'enemy_regime_select') {
+      targetingAllyPhase = false;
+      sceneEnemyTargetIds = [];
+      sceneCanTargetBoss = false;
+      sceneShieldTargetIds = [];
+      sceneEnemyOngoingTargetIds = validEnemyOngoingTargetIds;
+    }
+
+    return {
+      active: true,
+      modalMode,
+      cardDef: def,
+      validEnemyTargetIds,
+      canTargetBoss,
+      validShieldTargetIds,
+      validProjectTargetIds,
+      validEnemyOngoingTargetIds,
+      canChooseForwardUnitQuota,
+      sceneEnemyTargetIds,
+      sceneCanTargetBoss,
+      sceneShieldTargetIds,
+      sceneProjectTargetIds,
+      sceneEnemyOngoingTargetIds,
+      lockedTargetId,
+      lockedTargetPos,
+      targetingAllyPhase,
+    };
+  }, [
+    selectedCardUid,
+    briefingOpen,
+    undoSelecting,
+    isAnimating,
+    state.hand,
+    state.playerOngoing,
+    state.enemyOngoing,
+    state.enemyMinions,
+    state.playerMinions,
+    validations,
+    targetDraft,
+  ]);
 
   const handleTargetEnemy = useCallback(
     (enemyTargetId: string) => {
       if (!selectedCardUid || isAnimating) return;
+      const inst = state.hand.find((c) => c.uid === selectedCardUid);
+      const def = inst ? CARD_CATALOG[inst.cardId] : null;
       const val = validations[selectedCardUid];
-      executePlayCardNow(selectedCardUid, {
-        enemyTargetId,
-        shieldTargetId: val?.validShieldTargetIds[0],
-      });
+      if (!def || !val) return;
+
+      const isDual =
+        def.targetMode === 'enemy_or_boss_and_shield' ||
+        def.targetMode === 'enemy_minion_and_shield';
+      if (isDual) {
+        const resolvedShieldId =
+          targetDraft.shieldTargetId ??
+          (val.validShieldTargetIds.length <= 1 ? val.validShieldTargetIds[0] : undefined);
+        if (resolvedShieldId !== undefined || val.validShieldTargetIds.length === 0) {
+          executePlayCardNow(selectedCardUid, {
+            enemyTargetId,
+            shieldTargetId: resolvedShieldId,
+          });
+        } else {
+          audioDirector.playTargetLock();
+          setTargetDraft((prev) => ({
+            ...prev,
+            enemyTargetId,
+            targetBoss: false,
+          }));
+        }
+        return;
+      }
+
+      executePlayCardNow(selectedCardUid, { enemyTargetId });
     },
-    [selectedCardUid, isAnimating, validations, executePlayCardNow],
+    [selectedCardUid, isAnimating, state.hand, validations, targetDraft, executePlayCardNow],
   );
 
   const handleTargetBoss = useCallback(() => {
     if (!selectedCardUid || isAnimating) return;
+    const inst = state.hand.find((c) => c.uid === selectedCardUid);
+    const def = inst ? CARD_CATALOG[inst.cardId] : null;
     const val = validations[selectedCardUid];
-    executePlayCardNow(selectedCardUid, {
-      targetBoss: true,
-      shieldTargetId: val?.validShieldTargetIds[0],
-    });
-  }, [selectedCardUid, isAnimating, validations, executePlayCardNow]);
+    if (!def || !val) return;
+
+    const isDual = def.targetMode === 'enemy_or_boss_and_shield';
+    if (isDual) {
+      const resolvedShieldId =
+        targetDraft.shieldTargetId ??
+        (val.validShieldTargetIds.length <= 1 ? val.validShieldTargetIds[0] : undefined);
+      if (resolvedShieldId !== undefined || val.validShieldTargetIds.length === 0) {
+        executePlayCardNow(selectedCardUid, {
+          targetBoss: true,
+          shieldTargetId: resolvedShieldId,
+        });
+      } else {
+        audioDirector.playTargetLock();
+        setTargetDraft((prev) => ({
+          ...prev,
+          targetBoss: true,
+          enemyTargetId: undefined,
+        }));
+      }
+      return;
+    }
+
+    executePlayCardNow(selectedCardUid, { targetBoss: true });
+  }, [selectedCardUid, isAnimating, state.hand, validations, targetDraft, executePlayCardNow]);
 
   const handleTargetShield = useCallback(
     (shieldTargetId: string) => {
       if (!selectedCardUid || isAnimating) return;
+      const inst = state.hand.find((c) => c.uid === selectedCardUid);
+      const def = inst ? CARD_CATALOG[inst.cardId] : null;
       const val = validations[selectedCardUid];
-      const def =
-        CARD_CATALOG[
-          state.hand.find((c) => c.uid === selectedCardUid)?.cardId ?? 'gl_ela_window'
-        ];
+      if (!def || !val) return;
+
+      // Swiss FX Swap Line: clicking a 3D desk shield locks it and opens stat conversion choices (NEVER skips!)
+      if (def.id === 'intl_swiss_swap_line') {
+        audioDirector.playTargetLock();
+        setTargetDraft({ shieldTargetId });
+        return;
+      }
+
       if (def.targetMode === 'player_shield') {
-        if (def.id === 'intl_swiss_swap_line') {
-          const lowestStat = (['CT', 'FS', 'RO'] as const).reduce((minK, k) =>
-            state.stats[k] < state.stats[minK] ? k : minK,
-          'CT');
-          executePlayCardNow(selectedCardUid, { shieldTargetId, swapToStat: lowestStat });
-        } else {
-          executePlayCardNow(selectedCardUid, { shieldTargetId });
-        }
-      } else {
+        executePlayCardNow(selectedCardUid, { shieldTargetId });
+        return;
+      }
+
+      // Two-step dual-target mode: either complete with locked/unique enemy target, or lock shield first
+      const totalEnemyOpts = val.validEnemyTargetIds.length + (val.canTargetBoss ? 1 : 0);
+      if (targetDraft.enemyTargetId || targetDraft.targetBoss) {
         executePlayCardNow(selectedCardUid, {
           shieldTargetId,
-          enemyTargetId: val?.validEnemyTargetIds[0],
-          targetBoss: val?.validEnemyTargetIds.length === 0 && val?.canTargetBoss,
+          ...(targetDraft.targetBoss
+            ? { targetBoss: true }
+            : { enemyTargetId: targetDraft.enemyTargetId }),
         });
+      } else if (totalEnemyOpts <= 1) {
+        executePlayCardNow(selectedCardUid, {
+          shieldTargetId,
+          ...(val.canTargetBoss
+            ? { targetBoss: true }
+            : { enemyTargetId: val.validEnemyTargetIds[0] }),
+        });
+      } else {
+        audioDirector.playTargetLock();
+        setTargetDraft((prev) => ({ ...prev, shieldTargetId }));
       }
     },
-    [selectedCardUid, isAnimating, validations, state.hand, state.stats, executePlayCardNow],
+    [selectedCardUid, isAnimating, state.hand, validations, targetDraft, executePlayCardNow],
   );
+
+  const handleTargetProject = useCallback(
+    (projectInstanceId: string) => {
+      if (!selectedCardUid || isAnimating) return;
+      const inst = state.hand.find((c) => c.uid === selectedCardUid);
+      const def = inst ? CARD_CATALOG[inst.cardId] : null;
+      if (!def) return;
+      if (def.id === 'gl_forward_guidance') {
+        executePlayCardNow(selectedCardUid, {
+          forwardChoice: 'advance_project',
+          projectInstanceId,
+        });
+      } else {
+        executePlayCardNow(selectedCardUid, { projectInstanceId });
+      }
+    },
+    [selectedCardUid, isAnimating, state.hand, executePlayCardNow],
+  );
+
+  const handleTargetEnemyOngoing = useCallback(
+    (enemyOngoingInstanceId: string) => {
+      if (!selectedCardUid || isAnimating) return;
+      executePlayCardNow(selectedCardUid, { enemyOngoingInstanceId });
+    },
+    [selectedCardUid, isAnimating, executePlayCardNow],
+  );
+
+  const handleClearDraftStep = useCallback((which: 'enemy' | 'shield') => {
+    audioDirector.playFlipClick();
+    setTargetDraft((prev) =>
+      which === 'enemy'
+        ? { ...prev, enemyTargetId: undefined, targetBoss: undefined }
+        : { ...prev, shieldTargetId: undefined },
+    );
+  }, []);
 
   const handleSelectForwardChoice = useCallback(
     (choice: 'unit_quota' | 'advance_project', projectInstanceId?: string) => {
@@ -1771,6 +2252,7 @@ export const App: React.FC = () => {
     navigateToView('battle', () => {
       setSceneReady(false);
       setStageInitNonce((n) => n + 1);
+      if (isRandomMode(mode)) rerollRandomBgmTrack();
       dispatch({
         type: 'INIT_STAGE',
         stage,
@@ -1790,18 +2272,21 @@ export const App: React.FC = () => {
   const handleResetStage = useCallback(() => {
     audioDirector.unlock();
     setStageInitNonce((n) => n + 1);
+    if (isRandomMode(state.mode)) rerollRandomBgmTrack();
     dispatch({
       type: 'INIT_STAGE',
       stage: state.stage,
       mode: state.mode,
       country: state.country,
       seed: isRandomMode(state.mode) ? nextFreshRandomSeed() : undefined,
+      randomCampaign:
+        isRandomMode(state.mode) && state.stage > 1 ? state.randomCampaign : undefined,
     });
     clearInteraction();
-  }, [state.stage, state.mode, state.country, clearInteraction]);
+  }, [state.stage, state.mode, state.country, state.randomCampaign, clearInteraction, rerollRandomBgmTrack]);
 
   const handleEndTurn = useCallback(() => {
-    if (isAnimating || briefingOpen) return;
+    if (isAnimating || shredder.shredding || briefingOpen) return;
     audioDirector.unlock();
     setUndoSelecting(false);
     setSelectedCardUid(null);
@@ -1814,18 +2299,18 @@ export const App: React.FC = () => {
     setUndoCascadeNotice(null);
     setSettleKey(briefingKey);
     dispatch({ type: 'END_TURN' });
-  }, [isAnimating, briefingOpen, briefingKey, clearRetainedInspect]);
+  }, [isAnimating, shredder.shredding, briefingOpen, briefingKey, clearRetainedInspect]);
 
   const handleConfirmTransition = useCallback(
     (choice: TransitionChoice) => {
       audioDirector.unlock();
-      const nextStage = Math.min(4, state.stage + 1) as StageNumber;
+      setFilm(null);
       setStageInitNonce((n) => n + 1);
+      if (isRandomMode(state.mode)) rerollRandomBgmTrack();
       dispatch({ type: 'TRANSITION_TO_NEXT_STAGE', choice });
       clearInteraction();
-      startFilm(state.country, nextStage, isRandomMode(state.mode) ? 'random' : 'historical');
     },
-    [clearInteraction, startFilm, state.country, state.mode, state.stage],
+    [clearInteraction, rerollRandomBgmTrack, state.mode],
   );
 
   const handleTryRouteB = useCallback(() => {
@@ -1843,10 +2328,24 @@ export const App: React.FC = () => {
 
   /** Esc and the right mouse button take back the last thing that was opened. False when there is nothing left to close. */
   const handleStepBack = useCallback((): boolean => {
-    if (discarding) setDiscarding(false);
+    if (shredder.shredding) return true;
+    if (discarding) shredder.cancelDiscard();
     else if (undoSelecting) handleCancelUndo();
-    else if (selectedCardUid) setSelectedCardUid(null);
-    else if (effectiveClipboardOpen) handleCloseClipboard();
+    else if (selectedCardUid) {
+      const canRollBackDraft =
+        (targetingContext.modalMode === 'dual_enemy_and_shield' &&
+          Boolean(targetDraft.enemyTargetId || targetDraft.targetBoss || targetDraft.shieldTargetId)) ||
+        (targetingContext.modalMode === 'swap_line' &&
+          Boolean(targetDraft.shieldTargetId) &&
+          targetingContext.validShieldTargetIds.length > 1);
+      if (canRollBackDraft) {
+        audioDirector.playFlipClick();
+        setTargetDraft({});
+      } else {
+        setSelectedCardUid(null);
+        setTargetDraft({});
+      }
+    } else if (effectiveClipboardOpen) handleCloseClipboard();
     else if (pendingReplace) setPendingReplace(null);
     else if (cameraMode !== 'overview' && !isAnimating) handleCameraModeChange('overview');
     else return false;
@@ -1856,11 +2355,15 @@ export const App: React.FC = () => {
     undoSelecting,
     handleCancelUndo,
     selectedCardUid,
+    targetingContext.modalMode,
+    targetingContext.validShieldTargetIds.length,
+    targetDraft,
     effectiveClipboardOpen,
     handleCloseClipboard,
     pendingReplace,
     cameraMode,
     isAnimating,
+    shredder,
     handleCameraModeChange,
   ]);
 
@@ -1886,18 +2389,25 @@ export const App: React.FC = () => {
 
       if (view !== 'battle') return;
 
-      if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'd' && canDiscard) {
+      if (e.code === 'Space' && (isAnimating || shredder.shredding)) {
         e.preventDefault();
-        toggleDiscard();
+        sequencer.skipAll();
+        shredder.skipShredSequence();
+        return;
+      }
+
+      if (!e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'd' && !shredder.shredding && (canDiscard || discarding)) {
+        e.preventDefault();
+        shredder.toggleDiscard(false);
+        return;
+      }
+
+      if (discarding && e.key === 'Enter' && shredder.markedUids.length > 0 && !e.repeat) {
+        e.preventDefault();
+        shredder.confirmMarkedShred();
         return;
       }
       if (discarding && !/^[0-9]$/.test(e.key)) return;
-
-      if (e.code === 'Space' && isAnimating) {
-        e.preventDefault();
-        sequencer.skipAll();
-        return;
-      }
 
       if (
         (e.key === 'z' || e.key === 'Z') &&
@@ -1936,10 +2446,11 @@ export const App: React.FC = () => {
 
       if (
         !isAnimating &&
+        !shredder.shredding &&
         !undoSelecting &&
         !pendingReplace &&
         !showTransitionModal &&
-        !e.shiftKey &&
+        (!e.shiftKey || discarding) &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey
@@ -1947,7 +2458,7 @@ export const App: React.FC = () => {
         if (e.repeat) return;
         const idx = '1234567890'.indexOf(e.key);
         if (idx >= 0 && state.hand[idx]) {
-          handleClickHandCard(state.hand[idx].uid);
+          handleClickHandCard(state.hand[idx].uid, { shiftKey: e.shiftKey });
         }
       }
     };
@@ -1980,20 +2491,32 @@ export const App: React.FC = () => {
     handleResetStage,
     discarding,
     canDiscard,
-    toggleDiscard,
+    shredder,
     handleClickHandCard,
   ]);
 
   const carryOverPreview = useMemo(() => {
     if (
-      !hasNextStage(presentedState.country, presentedState.stage, presentedState.mode) ||
+      !hasNextStage(
+        presentedState.country,
+        presentedState.stage,
+        presentedState.mode,
+        presentedState.randomCampaign,
+      ) ||
       presentedState.outcome === 'ongoing' ||
       presentedState.outcome === 'defeat'
     ) {
       return null;
     }
     return computeCarryOverPreview(state);
-  }, [presentedState.country, presentedState.mode, presentedState.stage, presentedState.outcome, state]);
+  }, [
+    presentedState.country,
+    presentedState.mode,
+    presentedState.randomCampaign,
+    presentedState.stage,
+    presentedState.outcome,
+    state,
+  ]);
 
   const pendingReplaceCardDef = useMemo(() => {
     if (!pendingReplace) return null;
@@ -2005,6 +2528,7 @@ export const App: React.FC = () => {
     presentedState.stage,
     presentedState.country,
     presentedState.mode,
+    presentedState.randomCampaign,
   ).historicalInflationRef;
   const toggleLang = useCallback(
     () => setLang((l) => (l === 'bilingual' ? 'en' : 'bilingual')),
@@ -2050,11 +2574,14 @@ export const App: React.FC = () => {
     >
       {/* The room of the cover and the main menu stays while its pages come and go */}
       {onSite && (
-        <SiteBackdrop
-          lit={view !== 'start' || viewTransition.phase === 'leaving'}
-          striking={viewTransition.kind === 'start_to_home' && viewTransition.phase !== 'idle'}
-          className={view === 'home' && viewTransition.kind !== 'start_to_home' ? viewTransitionClass : ''}
-        />
+        <>
+          <SiteBackdrop
+            lit={view !== 'start' || viewTransition.phase === 'leaving'}
+            striking={viewTransition.kind === 'start_to_home' && viewTransition.phase !== 'idle'}
+            className={view === 'home' && viewTransition.kind !== 'start_to_home' ? viewTransitionClass : ''}
+          />
+          <Grain fine={view === 'country_select'} />
+        </>
       )}
 
       {view === 'start' && (
@@ -2167,11 +2694,24 @@ export const App: React.FC = () => {
             onSelectUndoPolicy={handleSelectUndoPolicy}
             onHoverCard={handleHoverCard}
             onClickCard={handleClickHandCard}
+            onSweepMarkCard={shredder.sweepMarkCard}
+            onUnmarkDiscardCard={shredder.unmarkCard}
             onClickLockedCard={triggerLockedCardFeedback}
             onPrepareCardOrigin={sequencer.recordHandOrigin}
             onTargetEnemy={handleTargetEnemy}
             onTargetBoss={handleTargetBoss}
             onTargetShield={handleTargetShield}
+            activeEnemyTargetIds={targetingContext.active ? targetingContext.sceneEnemyTargetIds : undefined}
+            activeShieldTargetIds={targetingContext.active ? targetingContext.sceneShieldTargetIds : undefined}
+            activeCanTargetBoss={targetingContext.active ? targetingContext.sceneCanTargetBoss : undefined}
+            activeProjectTargetIds={targetingContext.active ? targetingContext.sceneProjectTargetIds : undefined}
+            activeEnemyOngoingTargetIds={targetingContext.active ? targetingContext.sceneEnemyOngoingTargetIds : undefined}
+            lockedTargetId={targetingContext.lockedTargetId}
+            lockedTargetPos={targetingContext.lockedTargetPos}
+            targetingAllyPhase={targetingContext.targetingAllyPhase}
+            onTargetProject={handleTargetProject}
+            onTargetEnemyOngoing={handleTargetEnemyOngoing}
+            allyBuffFx={allyBuffFx}
             onInspectBoardCard={handleInspectBoardCard}
             onStampImpact={sequencer.handleStampImpact}
             lethal={lethal}
@@ -2183,6 +2723,9 @@ export const App: React.FC = () => {
             canDiscard={canDiscard}
             onToggleDiscard={canDiscard || discarding ? toggleDiscard : undefined}
             discarding={discarding}
+            discardMarkedOrderMap={shredder.markedOrderMap}
+            discardMarkedCount={shredder.markedUids.length}
+            shredSequence={shredder.activeSequence}
             onFlat={setFlat}
           />
 
@@ -2192,9 +2735,9 @@ export const App: React.FC = () => {
             state={presentedState}
             lang={lang}
             cameraMode={cameraMode}
-            isAnimating={isAnimating}
-            hoveredCardUid={briefingOpen || suppressInspectAndAp ? null : effectiveHoveredUid}
-            inspectedBoardCardId={effectiveBoardCardId}
+            isAnimating={sceneAnimating}
+            hoveredCardUid={briefingOpen || suppressInspectAndAp || discarding ? null : effectiveHoveredUid}
+            inspectedBoardCardId={discarding ? null : effectiveBoardCardId}
             inspectedBoardInstanceId={effectiveBoardInstanceId}
             apClipboardOpen={effectiveClipboardOpen}
             paused={isBackgroundPaused || menuOpen}
@@ -2202,13 +2745,27 @@ export const App: React.FC = () => {
             onInspectorPointerEnter={handlePaperPointerEnter}
             onInspectorPointerLeave={handlePaperPointerLeave}
             selectedCardUid={briefingOpen || undoSelecting ? null : selectedCardUid}
+            suppressTargetingBanner={targetingContext.active && targetingContext.modalMode !== null}
             validations={validations}
             lethal={lethal}
             enemySpotlight={sequencer.choreography.enemySpotlight}
             lockedRejectFeedback={lockedRejectFeedback}
             discarding={discarding}
-            onToggleDiscard={canDiscard ? toggleDiscard : undefined}
-            notice={discarding ? (isEn ? 'Choose a hand card to shred (irreversible) · Esc to cancel' : '选择要送入碎纸机粉碎的手牌（不可撤回）· Esc 取消') : notice}
+            discardMarkedCount={shredder.markedUids.length}
+            onToggleDiscard={canDiscard || discarding ? () => shredder.toggleDiscard(false) : undefined}
+            onConfirmDiscard={shredder.confirmMarkedShred}
+            onCancelDiscard={shredder.cancelDiscard}
+            notice={
+              discarding
+                ? shredder.markedUids.length > 0
+                  ? isEn
+                    ? `${shredder.markedUids.length} card(s) marked [✕] · Click a marked card again, click the shredder, or press Enter to shred (Shift/click for multi-select)`
+                    : `已标记 ${shredder.markedUids.length} 张待粉碎手牌 · 再点一次打叉手牌 / 点击碎纸机 / 按 Enter 统一特写粉碎（按住 Shift 或连点可多选）`
+                  : isEn
+                    ? 'Hover cards to aim [✕], click to mark (multi-click, drag-sweep, or Shift+click), click again to shred · Esc to cancel'
+                    : '移至手牌出现打叉 [✕]，点击标记（可连点、点住横扫或按住 Shift 多选），再点一次统一特写粉碎 · Esc 取消'
+                : notice
+            }
             undoSelecting={undoSelecting}
             undoableCount={undoableCards.length}
             undoableCards={undoableCards}
@@ -2221,15 +2778,49 @@ export const App: React.FC = () => {
             onOpenBriefing={openBriefing}
             onToggleCharts={handleToggleClipboard}
             onSelectCameraMode={handleCameraModeChange}
-            onSkipAnimation={sequencer.skipAll}
+            onSkipAnimation={() => {
+              sequencer.skipAll();
+              shredder.skipShredSequence();
+            }}
             onDismissSpotlight={sequencer.dismissSpotlight}
             onEndTurn={handleEndTurn}
-            onCancelSelection={() => setSelectedCardUid(null)}
+            onCancelSelection={() => {
+              setSelectedCardUid(null);
+              setTargetDraft({});
+            }}
             onTargetEnemy={handleTargetEnemy}
             onTargetBoss={handleTargetBoss}
             onTargetShield={handleTargetShield}
+          />
+
+          <AllyTargetModal
+            open={targetingContext.active && targetingContext.modalMode !== null}
+            mode={targetingContext.modalMode}
+            cardDef={targetingContext.cardDef}
+            state={state}
+            lang={lang}
+            draft={targetDraft}
+            validEnemyTargetIds={targetingContext.validEnemyTargetIds}
+            canTargetBoss={targetingContext.canTargetBoss}
+            validShieldTargetIds={targetingContext.validShieldTargetIds}
+            validProjectTargetIds={targetingContext.validProjectTargetIds}
+            validEnemyOngoingTargetIds={targetingContext.validEnemyOngoingTargetIds}
+            canChooseForwardUnitQuota={targetingContext.canChooseForwardUnitQuota}
+            onSelectEnemy={handleTargetEnemy}
+            onSelectBoss={handleTargetBoss}
+            onSelectShield={handleTargetShield}
+            onSelectSwapConfirm={handleSelectSwapTarget}
             onSelectForwardChoice={handleSelectForwardChoice}
-            onSelectSwapTarget={handleSelectSwapTarget}
+            onSelectProject={handleTargetProject}
+            onSelectEnemyOngoing={handleTargetEnemyOngoing}
+            onClearDraftStep={handleClearDraftStep}
+            onStepBack={() => {
+              handleStepBack();
+            }}
+            onCancel={() => {
+              setSelectedCardUid(null);
+              setTargetDraft({});
+            }}
           />
 
           {captionDue && (
@@ -2285,8 +2876,8 @@ export const App: React.FC = () => {
               lang={lang}
               drawn={tableDrawn}
               paused={isBackgroundPaused || settingsOpen}
-              audioMode={audioMode}
               reducedMotion={reducedMotion}
+              visualStyle={graphicsSettings.visualStyle}
               flat={flat}
               telegram={telegramText}
               onAct={handleFilmAct}
@@ -2336,6 +2927,7 @@ export const App: React.FC = () => {
             country={state.country}
             currentStage={state.stage}
             mode={state.mode}
+            randomCampaign={state.randomCampaign}
             preview={carryOverPreview}
             lang={lang}
             onConfirm={handleConfirmTransition}
@@ -2374,6 +2966,7 @@ export const App: React.FC = () => {
         onClose={handleCloseSettings}
         onChangeQuality={handleChangeQuality}
         onChangeFpsCap={handleChangeFpsCap}
+        onChangeVisualStyle={handleChangeVisualStyle}
         onChangeAudioMode={handleChangeAudioMode}
         onChangeLang={setLang}
         onChangeReducedMotion={setReducedMotion}

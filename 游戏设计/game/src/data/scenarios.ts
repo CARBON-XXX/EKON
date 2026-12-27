@@ -329,8 +329,8 @@ export const ARGENTINA_SCENARIO: CountryScenarioDossier = {
       ],
       bannedCardReasons: STAGE4_BANNED_REASONS,
       lockNote: {
-        en: 'Stage 4 runs a high-intensity 3-turn disinflation sprint anchored on hard budget balance and BCRA liability cleanup.',
-        zh: '第四阶段为高强度 3 回合去通胀冲刺，以零赤字硬预算与清理央行付息负债为核心锚点。',
+        en: 'Stage 4 runs a high-intensity 2-turn disinflation sprint anchored on hard budget balance and BCRA liability cleanup.',
+        zh: '第四阶段为高强度 2 回合去通胀冲刺，以零赤字硬预算与清理央行付息负债为核心锚点。',
       },
     },
   ],
@@ -358,9 +358,9 @@ function comparisonStage(
 
 function comparisonDossier(
   id: 'germany' | 'zimbabwe', code: string, name: BilingualText, regionLabel: BilingualText,
-  superEvent: SuperEventMeta, stages: [StageDossierMeta, StageDossierMeta],
+  superEvent: SuperEventMeta, stages: StageDossierMeta[],
 ): CountryScenarioDossier {
-  const eraRange = `${stages[0].period.split('–')[0]}–${stages[1].period.split('–')[1]}`;
+  const eraRange = `${stages[0].period.split('–')[0]}–${stages[stages.length - 1].period.split('–')[1]}`;
   return {
     id, code, name, eraRange, regionLabel, status: 'playable', superEvent, stages,
     duration: allTurns(id),
@@ -368,15 +368,15 @@ function comparisonDossier(
     startingStats: stages[0].startingStats,
     signatureCardIds: [...new Set(stages.flatMap(s => s.signatureCardIds))],
     bannedOrLockedCardIds: stages[0].bannedOrLockedCardIds,
-    bannedCardReasons: stages[0].bannedCardReasons,
+    bannedCardReasons: Object.assign({}, ...stages.map(s => s.bannedCardReasons)),
   };
 }
 
 export const GERMANY_SCENARIO = comparisonDossier(
   'germany', 'DE', { zh: '德国', en: 'Germany' }, { zh: '欧洲 · 德国货币档案', en: 'Europe · German monetary archive' },
   {
-    title: { zh: '德国 1914–1948', en: 'Germany 1914–1948' },
-    subtitle: { zh: '两次货币改革', en: 'Two Currency Reforms' },
+    title: { zh: '德国 1914–2026', en: 'Germany 1914–2026' },
+    subtitle: { zh: '两轮币改、联邦银行与欧元区', en: 'Currency Reforms, Bundesbank & Eurozone' },
     quote: {
       zh: '“要颠覆现有的社会基础，再没有比败坏货币更隐秘、更稳妥的办法了。”',
       en: '“There is no subtler, no surer means of overturning the existing basis of society than to debauch the currency.”',
@@ -387,21 +387,29 @@ export const GERMANY_SCENARIO = comparisonDossier(
   },
   [
     comparisonStage('germany', 1,
-      ['gl_deficit_print', 'gl_tax_bureau', 'gl_fiscal_austerity', 'intl_germany_rentenmark'],
-      ['ar2_currency_board', 'ar2_corralito'],
-      { zh: '本阶段聚焦战债与纸马克，阿根廷的货币局与限提措施不进入德国牌库。', en: 'This stage covers war debt and the paper mark. Argentine peg and withdrawal rules are excluded.' }),
+      ['gl_deficit_print', 'gl_tax_bureau', 'gl_debt_restructure', 'intl_germany_rentenmark'],
+      ['ar2_currency_board', 'ar2_corralito', 'gl_zero_deficit_anchor'],
+      { zh: '本阶段聚焦战债、赔款与纸马克，阿根廷货币局、限提措施与现代零赤字法案不进入德国第一阶段牌库。', en: 'This stage covers war debt, reparations, and the paper mark. Argentine peg/freeze rules and modern zero-deficit anchors are excluded.' }),
     comparisonStage('germany', 2,
       ['gl_price_control', 'gl_fx_intervene', 'intl_germany_kfw', 'intl_germany_dm_reform'],
-      ['intl_germany_rentenmark', 'ar1_plan_bonex'],
-      { zh: '1948 年西部推行德国马克改革并成立复兴信贷银行。本阶段不再发放地租马克，也不使用阿根廷的定存换债。', en: 'The western zones introduced the Deutsche Mark and founded KfW. The Rentenmark and Argentina’s Bonex plan are outside this deck.' }),
+      ['intl_germany_rentenmark', 'ar1_plan_bonex', 'ar2_currency_board'],
+      { zh: '1948 年西部推行德国马克改革并成立复兴信贷银行；本阶段不再发放 1923 年地租马克，也不使用阿根廷体制卡。', en: 'The western zones introduced the Deutsche Mark and founded KfW in 1948. The 1923 Rentenmark and Argentine regime tools are outside this deck.' }),
+    comparisonStage('germany', 3,
+      ['gl_policy_committee', 'intl_chile_float', 'gl_forward_guidance', 'gl_rate_hike'],
+      ['gl_deficit_print', 'gl_price_control', 'intl_germany_rentenmark'],
+      { zh: '1957 年《德意志联邦银行法》确立央行独立并严限财政透支，本阶段禁用「赤字印钞」「物价管制」与旧时期「地租马克」。', en: 'The 1957 Bundesbank Act enshrined central-bank independence and capped public credit, excluding Deficit Print, Price Control, and the legacy Rentenmark.' }),
+    comparisonStage('germany', 4,
+      ['gl_clearing_house', 'intl_swiss_ela', 'gl_zero_deficit_anchor', 'gl_emergency_decree'],
+      ['intl_chile_float', 'ar2_currency_board', 'gl_price_control'],
+      { zh: '加入欧元区后德国永久锁定马克汇率并让渡本国利率主权，无法单独启用本币自由浮动、货币局或全面行政限价。', en: 'Inside the Eurozone, Germany irrevocably locked the mark and surrendered national rate autonomy, excluding standalone float, currency board, and price freezes.' }),
   ],
 );
 
 export const ZIMBABWE_SCENARIO = comparisonDossier(
   'zimbabwe', 'ZW', { zh: '津巴布韦', en: 'Zimbabwe' }, { zh: '非洲 · 津巴布韦货币档案', en: 'Africa · Zimbabwe monetary archive' },
   {
-    title: { zh: '津巴布韦 2000–2019', en: 'Zimbabwe 2000–2019' },
-    subtitle: { zh: '恶性通胀与多币制', en: 'Hyperinflation & Multicurrency' },
+    title: { zh: '津巴布韦 2000–2026', en: 'Zimbabwe 2000–2026' },
+    subtitle: { zh: '超级通胀、多币制与金锚重启', en: 'Hyperinflation, Multicurrency & ZiG Anchor' },
     quote: {
       zh: '“取回自己的钱，何须别人许可。”',
       en: '“You don’t need permission to claim your own money.”',
@@ -413,12 +421,16 @@ export const ZIMBABWE_SCENARIO = comparisonDossier(
   [
     comparisonStage('zimbabwe', 1,
       ['gl_deficit_print', 'gl_tax_bureau', 'intl_brazil_urv', 'intl_germany_rentenmark'],
-      ['ar2_currency_board', 'ar2_corralito'],
-      { zh: '这两张牌对应阿根廷的货币局和限提政策。本阶段使用财政、汇率与货币改革工具应对高通胀。', en: 'Argentina’s peg and withdrawal policies are excluded. This stage focuses on fiscal and monetary responses to hyperinflation.' }),
+      ['ar2_currency_board', 'ar2_corralito', 'gl_zero_deficit_anchor'],
+      { zh: '本阶段使用财政、汇率与换币工具应对超级通胀，阿根廷的货币局、限提政策与后期零赤字法案不进入第一阶段牌库。', en: 'This stage focuses on fiscal, FX, and currency-reform responses to hyperinflation; Argentine peg/freeze cards and later zero-deficit anchors are excluded.' }),
     comparisonStage('zimbabwe', 2,
       ['gl_reserve_pool', 'gl_fx_intervene', 'intl_swiss_ela', 'gl_rate_hike'],
-      ['gl_deficit_print', 'gl_ela_window'],
-      { zh: '多币制下央行不能自行增发美元。为体现外币现金约束，本阶段禁用赤字印钞与贴现窗口。', en: 'The central bank cannot issue US dollars. Both domestic issuance tools are excluded to reflect the foreign-cash constraint.' }),
+      ['gl_deficit_print', 'gl_ela_window', 'ar2_currency_board'],
+      { zh: '多币制下储备银行不能自行增发美元现钞；为体现刚性外币现金约束，本阶段禁用「赤字印钞」与「贴现窗口」。', en: 'Under multicurrency dollarization the RBZ cannot print US dollars, excluding Deficit Print and the Discount Window to reflect the foreign-cash constraint.' }),
+    comparisonStage('zimbabwe', 3,
+      ['gl_rate_hike', 'gl_zero_deficit_anchor', 'intl_brazil_urv', 'gl_forward_guidance'],
+      ['gl_deficit_print', 'gl_price_control', 'ar2_currency_board'],
+      { zh: '本阶段聚焦重启本币与黄金背书 ZiG 锚的财政纪律考验，排除直接「赤字印钞」「物价管制」与阿根廷货币局。', en: 'This stage tests fiscal restraint and the gold-backed ZiG anchor after local-currency return, excluding Deficit Print, Price Control, and Argentina’s currency board.' }),
   ],
 );
 
@@ -456,17 +468,22 @@ export function getStageBannedCardTooltips(stage: StageNumber, country: CountryI
 
 export function getScenarioOutcome(state: GameState): BilingualText {
   if (state.outcome === 'defeat' && state.defeatDetail) return state.defeatDetail;
-  const first = state.stage === 1;
   if (isRandomMode(state.mode)) {
-    const base: BilingualText = first
-      ? {
-          zh: '你在 Ekon Land 的随机宏观冲击中稳住了物价与信用预期，成功遏制了财政赤字向全面通胀失控的传导。',
-          en: 'You stabilized prices and inflation expectations across Ekon Land’s randomized shocks, preventing fiscal pressure from becoming runaway inflation.',
-        }
-      : {
-          zh: '你凭借随机组合的制度与流动政策工具守住了银行准备金防线，化解了 Ekon Land 的系统性挤兑与外债冲击。',
-          en: 'You defended bank reserves with your shuffled policy toolkit, containing Ekon Land’s systemic bank run and external debt shock.',
-        };
+    const base: BilingualText =
+      state.stage === 1
+        ? {
+            zh: '你在 Ekon Land 的随机宏观冲击中稳住了物价与信用预期，成功遏制了财政赤字向全面通胀失控的传导。',
+            en: 'You stabilized prices and inflation expectations across Ekon Land’s randomized shocks, preventing fiscal pressure from becoming runaway inflation.',
+          }
+        : state.stage === 2
+          ? {
+              zh: '你凭借随机组合的制度与流动政策工具守住了银行准备金防线，化解了 Ekon Land 的系统性挤兑与外债冲击。',
+              en: 'You defended bank reserves with your shuffled policy toolkit, containing Ekon Land’s systemic bank run and external debt shock.',
+            }
+          : {
+              zh: '你在供给瓶颈与债务挤出的滞胀夹击中守住了实体产出与物价锚点，完成了 Ekon Land 随机战役的终局考验。',
+              en: 'You held real output and price anchors through supply bottlenecks and debt crowding, clearing Ekon Land’s final stagflation trial.',
+            };
     return state.outcome === 'pyrrhic_victory'
       ? {
           zh: `${base.zh} 终局危机压力仍略高于化解阈值，但三项核心指标均已保住。`,
@@ -476,13 +493,44 @@ export function getScenarioOutcome(state: GameState): BilingualText {
   }
   let summary: BilingualText;
   if (state.country === 'germany') {
-    summary = first
-      ? { zh: '纸马克危机暂告一段落。要长期稳住币值，财政须摆脱对央行发钞的依赖。', en: 'The paper-mark crisis has passed. Lasting price stability requires a budget that no longer depends on money creation.' }
-      : { zh: '你保住了实体产出。行政限价会掩盖商品短缺，供应能否恢复才是货币恢复购买力的关键。', en: 'Output survived. Price controls hide shortages; restoring supply determines whether money regains purchasing power.' };
+    if (state.stage === 1) {
+      summary = {
+        zh: '纸马克危机暂告一段落。地租马克与道威斯计划止住了贬值，但长期币值稳定仍须财政彻底摆脱对央行发钞的依赖。',
+        en: 'The paper-mark crisis has passed. The Rentenmark and Dawes Plan halted collapse, yet lasting price stability requires budgets free of money creation.',
+      };
+    } else if (state.stage === 2) {
+      summary = {
+        zh: '你保住了实体产出并迎来德国马克改革。行政限价只会掩盖商品短缺，核销过剩货币并恢复真实供给才是购买力重生的关键。',
+        en: 'Output survived through the 1948 Deutsche Mark reform. Price controls merely hide shortages; retiring excess money and restoring supply rebuild purchasing power.',
+      };
+    } else if (state.stage === 3) {
+      summary = {
+        zh: '你依托独立的德意志联邦银行守住了德国马克信用。汇率浮动、货币增长目标与强硬加息证明，法定独立性与物价纪律能锚定长期预期。',
+        en: 'With an independent Bundesbank, you defended the Deutsche Mark’s anchor. Free float, monetary targets, and firm rate hikes proved institutional discipline holds expectations.',
+      };
+    } else {
+      summary = {
+        zh: '你在让渡本国独立利率的欧元区框架下稳住了产出与物价预期。单一货币虽消除了区内汇率摩擦，但应对周期错配与能源通胀仍须财政韧性与联手兜底。',
+        en: 'You steadied output and inflation expectations inside the Eurozone without national rate autonomy. Shared currency removes FX friction, yet cycle divergence and energy shocks still demand fiscal resilience and joint backstops.',
+      };
+    }
   } else if (state.country === 'zimbabwe') {
-    summary = first
-      ? { zh: '你渡过了本币信用危机。下一阶段改用多种货币流通，但商业银行无法依靠本国央行随时补充美元现钞。', en: 'You passed the local-currency crisis. Multiple currencies follow next, where banks cannot rely on the domestic central bank to print US dollars.' }
-      : { zh: '你守住了银行的现金兑付防线。恢复本币发行权后，财政纪律与市场信心将共同决定汇率与物价。', en: 'Banks met the cash shock. Once domestic issuance returns, fiscal discipline and market confidence shape prices and the exchange rate.' };
+    if (state.stage === 1) {
+      summary = {
+        zh: '你渡过了本币信用危机。下一阶段改用多种货币流通，但商业银行无法依靠本国央行随时补充美元现钞。',
+        en: 'You passed the local-currency crisis. Multiple currencies follow next, where banks cannot rely on the domestic central bank to print US dollars.',
+      };
+    } else if (state.stage === 2) {
+      summary = {
+        zh: '你守住了多币制下的银行现金兑付防线。下一阶段本币恢复唯一法偿地位，财政纪律与外汇供给将直接决定汇率与物价。',
+        en: 'Banks met the multicurrency cash crunch. Once domestic legal tender returns next stage, fiscal discipline and FX supply will decide prices and the exchange rate.',
+      };
+    } else {
+      summary = {
+        zh: '你堵住了准财政漏水与双轨汇差失血，推动津巴布韦金（ZiG）通胀回落至个位数。唯有真实储备背书与硬预算纪律并行，去美元化与本币重锚才能站稳脚跟。',
+        en: 'You curbed quasi-fiscal leaks and dual-FX spreads, guiding gold-backed ZiG inflation into single digits. Only reserve backing paired with hard fiscal restraint can sustain dedollarization.',
+      };
+    }
   } else {
     if (state.stage === 1) {
       return state.outcome === 'clean_victory'

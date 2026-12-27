@@ -52,84 +52,85 @@ class Nodes(room.Nodes):
         return super().surface(color, rough, metal, normal, spec)
 
 
-def painted(name, paint, wear=0.55, rust=0.5, gloss=0.42, grime=0.6, radius=0.05, stripes=None):
-    """Paint over steel, chipped along its edges down to primer and rust. `stripes` is a second colour in diagonal bands."""
+def painted(name, paint, wear=0.28, rust=0.16, gloss=0.38, grime=0.30, radius=0.05, stripes=None):
+    """Lightly-used industrial enamel over steel: crisp micro-stipple, restrained edge wear, clean crevices."""
     n = Nodes(name)
-    broad, mid, fine = n.noise(0.8, 5, 0.6), n.noise(2.6, 8, 0.65), n.noise(19.0, 6, 0.68)
-    grit = n.noise(60.0, 3, 0.6)
-    steel = n.mix(n.step(mid, 0.3, 0.72), (0.110, 0.104, 0.094), (0.260, 0.248, 0.222))
+    broad, mid, fine = n.noise(0.9, 5, 0.56), n.noise(3.4, 7, 0.60), n.noise(24.0, 6, 0.62)
+    stipple = n.noise(56.0, 4, 0.58)
+    steel = n.mix(n.step(mid, 0.28, 0.72), (0.140, 0.135, 0.126), (0.310, 0.298, 0.275))
     rusty = n.mix(n.step(fine, 0.34, 0.68), RUST_DARK, RUST_MID)
-    rusty = n.mix(n.mul(n.step(mid, 0.54, 0.72), 0.7), rusty, RUST_HOT)
-    rust_at = n.step(n.add(mid, n.mul(fine, 0.25)), 0.82 - 0.30 * rust, 0.90 - 0.30 * rust)
+    rusty = n.mix(n.mul(n.step(mid, 0.58, 0.74), 0.45), rusty, RUST_HOT)
+    rust_at = n.step(n.add(mid, n.mul(fine, 0.20)), 0.91 - 0.14 * rust, 0.96 - 0.14 * rust)
     bare = n.mix(rust_at, steel, rusty)
-    edge = n.step(n.edges(radius * 2.0), 0.10, 0.42)
-    chip = n.mul(edge, n.step(n.noise(5.0, 6, 0.7), 0.64 - 0.30 * wear, 0.70 - 0.30 * wear))
-    chip = n.top(chip, n.step(n.add(n.mul(mid, 0.8), n.mul(fine, 0.3)), 0.86 - 0.24 * wear, 0.872 - 0.24 * wear))
-    cut = n.top(n.noise(1.0, 2, 0.5, n.scaled(1.1, 1.1, 30.0)), n.noise(1.0, 2, 0.5, n.scaled(26.0, 26.0, 1.6)))
-    cut = n.mul(n.step(cut, 0.715, 0.735), n.step(n.noise(0.9, 4), 0.48, 0.60))
-    chip = n.top(chip, n.mul(cut, 0.85 * wear))
-    # A rim of dark primer shows around every chip
-    near = n.top(n.mul(edge, n.step(n.noise(5.0, 6, 0.7), 0.56 - 0.30 * wear, 0.64 - 0.30 * wear)),
-                 n.step(n.add(n.mul(mid, 0.8), n.mul(fine, 0.3)), 0.838 - 0.24 * wear, 0.86 - 0.24 * wear))
+    edge = n.step(n.edges(radius * 2.0), 0.14, 0.46)
+    chip = n.mul(edge, n.step(n.noise(6.0, 6, 0.66), 0.72 - 0.22 * wear, 0.78 - 0.22 * wear))
+    chip = n.top(chip, n.mul(n.step(n.add(n.mul(mid, 0.75), n.mul(fine, 0.25)), 0.92 - 0.12 * wear, 0.945 - 0.12 * wear), 0.55))
+    cut = n.top(n.noise(1.0, 2, 0.5, n.scaled(1.1, 1.1, 34.0)), n.noise(1.0, 2, 0.5, n.scaled(30.0, 30.0, 1.6)))
+    cut = n.mul(n.step(cut, 0.735, 0.755), n.step(n.noise(1.1, 4), 0.54, 0.66))
+    chip = n.top(chip, n.mul(cut, 0.45 * wear))
+    # Thin dark primer halo along crisp edge chips
+    near = n.mul(edge, n.step(n.noise(6.0, 6, 0.66), 0.66 - 0.22 * wear, 0.73 - 0.22 * wear))
     light = tuple(min(1.0, c * 1.12) for c in paint)
-    dark = tuple(c * 0.56 for c in paint)
-    coat = n.mix(n.step(broad, 0.28, 0.72), dark, light)
+    dark = tuple(c * 0.74 for c in paint)
+    coat = n.mix(n.step(broad, 0.26, 0.74), dark, light)
     if stripes:
         lane = n.math('FRACT', n.mul(n.add(n.axis('x'), n.axis('z')), stripes[1]))
         coat = n.mix(n.step(lane, 0.49, 0.51), coat, stripes[0])
-    coat = n.mix(n.mul(n.step(grit, 0.42, 0.72), 0.13), coat, SOOT)
-    color = n.mix(n.mul(near, 0.8), coat, (0.022, 0.015, 0.011))
+    coat = n.mix(n.mul(n.step(stipple, 0.46, 0.76), 0.06), coat, SOOT)
+    color = n.mix(n.mul(near, 0.45), coat, (0.036, 0.028, 0.024))
     color = n.mix(chip, color, bare)
-    drip = n.step(n.noise(1.2, 6, 0.62, n.scaled(4.6, 4.6, 0.24)), 0.56, 0.72)
-    color = n.mix(n.mul(drip, 0.34 * rust), color, RUST_MID)
-    metallic = n.mul(chip, n.lerp(rust_at, 0.85, 0.05))
-    rough = n.lerp(chip, n.add(gloss, n.mul(n.math('SUBTRACT', mid, 0.5), 0.5)), n.lerp(rust_at, 0.40, 0.92))
-    dirt = n.add(n.mul(n.crevice(0.62), 0.92 * grime), n.mul(n.step(broad, 0.45, 0.75), 0.22 * grime))
-    dirt = n.math('MINIMUM', dirt, 0.94)
+    drip = n.step(n.noise(1.3, 5, 0.58, n.scaled(5.2, 5.2, 0.28)), 0.64, 0.78)
+    color = n.mix(n.mul(drip, 0.07 * rust), color, RUST_MID)
+    metallic = n.mul(chip, n.lerp(rust_at, 0.88, 0.12))
+    rough = n.lerp(chip, n.add(gloss, n.mul(n.math('SUBTRACT', stipple, 0.5), 0.22)), n.lerp(rust_at, 0.34, 0.80))
+    dirt = n.add(n.mul(n.crevice(0.45), 0.42 * grime), n.mul(n.step(broad, 0.52, 0.80), 0.08 * grime))
+    dirt = n.math('MINIMUM', dirt, 0.32)
     color = n.mix(dirt, color, SOOT)
-    rough = n.lerp(n.mul(dirt, 0.75), rough, 0.90)
-    metallic = n.mul(metallic, n.math('SUBTRACT', 1.0, dirt))
-    height = n.add(n.add(n.mul(chip, -0.9), n.mul(fine, 0.10)), n.mul(n.noise(1.0, 2, 0.4), 3.2 * wear))
-    return n.surface(color, rough, metallic, n.bump(height, 0.7, 0.026, n.rounded(radius)), 0.45)
+    rough = n.lerp(n.mul(dirt, 0.45), rough, 0.82)
+    metallic = n.mul(metallic, n.math('SUBTRACT', 1.0, n.mul(dirt, 0.6)))
+    height = n.add(n.add(n.mul(chip, -0.55), n.mul(stipple, 0.18)), n.mul(fine, 0.10))
+    return n.surface(color, rough, metallic, n.bump(height, 0.45, 0.018, n.rounded(radius)), 0.52)
 
 
-def bare(name, dark, light, rust=0.4, rough=0.42, metal=0.9, grime=0.7, radius=0.03, pits=0.4, grain=None):
-    """Metal that never had paint, or lost all of it."""
+def bare(name, dark, light, rust=0.14, rough=0.36, metal=0.92, grime=0.32, radius=0.03, pits=0.25, grain=None):
+    """Brushed or machined bare metal with crisp bevel highlights and restrained patina."""
     n = Nodes(name)
-    vec = n.scaled(*grain) if grain else None
-    mid, fine = n.noise(2.6, 8, 0.65), n.noise(17.0, 6, 0.68, vec)
-    base = n.mix(n.step(n.add(n.mul(mid, 0.6), n.mul(fine, 0.4)), 0.30, 0.70), dark, light)
-    base = n.mix(n.mul(n.edges(radius * 2.0), 0.55), base, tuple(min(1.0, c * 1.7) for c in light))
+    vec = n.scaled(*grain) if grain else n.scaled(1.2, 11.0, 11.0)
+    mid, fine = n.noise(2.8, 7, 0.60), n.noise(22.0, 6, 0.64, vec)
+    brush = n.noise(44.0, 4, 0.58, vec)
+    base = n.mix(n.step(n.add(n.mul(mid, 0.48), n.mul(fine, 0.52)), 0.28, 0.72), dark, light)
+    base = n.mix(n.mul(n.step(brush, 0.44, 0.72), 0.22), base, tuple(min(1.0, c * 1.24) for c in light))
+    base = n.mix(n.mul(n.edges(radius * 2.0), 0.62), base, tuple(min(1.0, c * 1.65) for c in light))
     rusty = n.mix(n.step(fine, 0.34, 0.68), RUST_DARK, RUST_MID)
-    rusty = n.mix(n.mul(n.step(mid, 0.54, 0.72), 0.75), rusty, RUST_HOT)
-    drip = n.mul(n.step(n.noise(1.2, 6, 0.62, n.scaled(4.6, 4.6, 0.24)), 0.54, 0.72), 0.48 * rust)
-    at = n.top(n.step(n.add(mid, n.mul(fine, 0.25)), 0.84 - 0.32 * rust, 0.94 - 0.32 * rust), drip)
+    rusty = n.mix(n.mul(n.step(mid, 0.58, 0.74), 0.50), rusty, RUST_HOT)
+    drip = n.mul(n.step(n.noise(1.3, 5, 0.58, n.scaled(5.2, 5.2, 0.28)), 0.62, 0.78), 0.10 * rust)
+    at = n.top(n.step(n.add(mid, n.mul(fine, 0.20)), 0.92 - 0.18 * rust, 0.97 - 0.18 * rust), drip)
     color = n.mix(at, base, rusty)
-    dirt = n.math('MINIMUM', n.add(n.mul(n.crevice(0.55), 0.96 * grime), n.mul(n.step(n.noise(0.8, 5), 0.45, 0.75), 0.21 * grime)), 0.94)
+    dirt = n.math('MINIMUM', n.add(n.mul(n.crevice(0.42), 0.48 * grime), n.mul(n.step(n.noise(0.9, 4), 0.52, 0.80), 0.08 * grime)), 0.36)
     color = n.mix(dirt, color, SOOT)
-    r = n.lerp(at, n.add(rough, n.mul(n.math('SUBTRACT', fine, 0.5), 0.35)), 0.92)
-    r = n.lerp(n.mul(dirt, 0.8), r, 0.9)
-    m = n.mul(n.lerp(at, metal, 0.05), n.math('SUBTRACT', 1.0, n.mul(dirt, 0.8)))
-    height = n.add(n.mul(at, 0.5), n.mul(fine, pits))
-    return n.surface(color, r, m, n.bump(height, 0.7, 0.022, n.rounded(radius)), 0.45)
+    r = n.lerp(at, n.add(rough, n.mul(n.math('SUBTRACT', brush, 0.5), 0.22)), 0.80)
+    r = n.lerp(n.mul(dirt, 0.50), r, 0.78)
+    m = n.mul(n.lerp(at, metal, 0.14), n.math('SUBTRACT', 1.0, n.mul(dirt, 0.45)))
+    height = n.add(n.add(n.mul(at, 0.28), n.mul(fine, pits * 0.65)), n.mul(brush, 0.22))
+    return n.surface(color, r, m, n.bump(height, 0.45, 0.014, n.rounded(radius)), 0.55)
 
 
-def plain(name, dark, light, rough=0.8, scale=3.0, spec=0.35, grime=0.7, grain=None, relief=0.5, radius=0.04, spots=None):
-    """Wood, rubber, cloth, wax: anything that is not metal."""
+def plain(name, dark, light, rough=0.76, scale=3.0, spec=0.38, grime=0.30, grain=None, relief=0.45, radius=0.04, spots=None):
+    """Wood, rubber, cloth, wax, porcelain: clean tactile surface with subtle practical wear."""
     n = Nodes(name)
     vec = n.scaled(*grain) if grain else None
-    tex, fine = n.noise(scale, 8, 0.62, vec), n.noise(scale * 8, 5, 0.65, vec)
-    color = n.mix(n.step(n.add(n.mul(tex, 0.72), n.mul(fine, 0.28)), 0.30, 0.70), dark, light)
+    tex, fine = n.noise(scale, 7, 0.58, vec), n.noise(scale * 9, 5, 0.62, vec)
+    color = n.mix(n.step(n.add(n.mul(tex, 0.68), n.mul(fine, 0.32)), 0.28, 0.72), dark, light)
     if spots:
-        color = n.mix(n.mul(n.step(n.noise(1.7, 6, 0.6), 0.56, 0.64), 0.52), color, spots)
-    dirt = n.top(n.math('MINIMUM', n.mul(n.crevice(0.6), 0.92 * grime), 0.93), n.mul(n.step(n.noise(0.9, 5), 0.48, 0.75), 0.29 * grime))
+        color = n.mix(n.mul(n.step(n.noise(2.0, 5, 0.58), 0.60, 0.70), 0.18), color, spots)
+    dirt = n.top(n.math('MINIMUM', n.mul(n.crevice(0.42), 0.46 * grime), 0.30), n.mul(n.step(n.noise(1.0, 4), 0.54, 0.80), 0.08 * grime))
     color = n.mix(dirt, color, SOOT)
-    r = n.add(rough, n.mul(n.math('SUBTRACT', fine, 0.5), 0.3))
-    return n.surface(color, r, 0.0, n.bump(n.add(tex, n.mul(fine, 0.5)), relief, 0.03, n.rounded(radius)), spec)
+    r = n.add(rough, n.mul(n.math('SUBTRACT', fine, 0.5), 0.20))
+    return n.surface(color, r, 0.0, n.bump(n.add(tex, n.mul(fine, 0.55)), relief, 0.020, n.rounded(radius)), spec)
 
 
 def brick(name='brick'):
-    """Model bricks, a few times too big for the building, as model makers do."""
+    """Crisp miniature industrial brickwork with clean mortar lines and mild soot weathering."""
     n = Nodes(name)
     v = n.t.nodes.new('ShaderNodeCombineXYZ')
     n.link(n.add(n.axis('x'), n.axis('y')), v.inputs[0])
@@ -140,30 +141,33 @@ def brick(name='brick'):
         t.inputs[key].default_value = value
     t.inputs['Color1'].default_value = (0, 0, 0, 1)
     t.inputs['Color2'].default_value = (1, 1, 1, 1)
-    gap, mid, fine = t.outputs['Fac'], n.noise(1.6, 7, 0.65), n.noise(24, 5, 0.7)
-    col = n.mix(t.outputs['Color'], (0.066, 0.026, 0.017), (0.205, 0.078, 0.046))
-    col = n.mix(n.step(fine, 0.45, 0.8, 0.0, 0.6), col, (0.030, 0.018, 0.014))
-    col = n.mix(gap, col, (0.092, 0.078, 0.064))
-    runs = n.mul(n.step(n.noise(1.0, 7, 0.62, n.scaled(3.0, 3.0, 0.24)), 0.48, 0.66), 0.48)
-    col = n.mix(runs, col, (0.016, 0.011, 0.009))
-    dirt = n.math('MINIMUM', n.add(n.mul(n.crevice(0.55), 0.78), n.mul(n.step(mid, 0.45, 0.72), 0.26)), 0.93)
+    gap, mid, fine = t.outputs['Fac'], n.noise(1.8, 6, 0.60), n.noise(28, 5, 0.66)
+    col = n.mix(t.outputs['Color'], (0.095, 0.038, 0.024), (0.235, 0.092, 0.054))
+    col = n.mix(n.step(fine, 0.48, 0.82, 0.0, 0.30), col, (0.052, 0.032, 0.024))
+    col = n.mix(gap, col, (0.145, 0.130, 0.112))
+    runs = n.mul(n.step(n.noise(1.0, 6, 0.60, n.scaled(3.2, 3.2, 0.28)), 0.58, 0.74), 0.14)
+    col = n.mix(runs, col, (0.030, 0.022, 0.018))
+    dirt = n.math('MINIMUM', n.add(n.mul(n.crevice(0.42), 0.42), n.mul(n.step(mid, 0.52, 0.78), 0.10)), 0.36)
     col = n.mix(dirt, col, SOOT)
-    height = n.add(n.mul(gap, -1.0), n.add(n.mul(mid, 0.3), n.mul(fine, 0.35)))
-    return n.surface(col, n.lerp(runs, 0.92, 0.55), 0.0, n.bump(height, 0.9, 0.05))
+    height = n.add(n.mul(gap, -1.0), n.add(n.mul(mid, 0.24), n.mul(fine, 0.38)))
+    return n.surface(col, n.lerp(runs, 0.88, 0.62), 0.0, n.bump(height, 0.72, 0.036))
 
 
 def paper(name, light, dark, rows=0.0, hanging=False):
+    """Clean archival paper stock: tactile pulp fibres, subtle warm ageing, zero muddy mould blots."""
     n = Nodes(name)
-    stain = n.noise(1.5, 7, 0.65)
-    color = n.mix(n.step(stain, 0.35, 0.68, 0.0, 0.65), light, dark)
+    tone = n.noise(1.6, 5, 0.56)
+    fibre = n.noise(26.0, 5, 0.64)
+    color = n.mix(n.step(tone, 0.34, 0.72, 0.0, 0.28), light, dark)
+    color = n.mix(n.step(fibre, 0.42, 0.76, 0.0, 0.16), color, dark)
     if rows:
         # Unreadable lines of typing, running along x; on paper that hangs they follow the drop as well
         along = n.add(n.axis('y'), n.axis('z')) if hanging else n.axis('y')
         line = n.step(n.math('FRACT', n.mul(along, rows)), 0.52, 0.60)
         ink = n.mul(line, n.step(n.noise(1.0, 3, 0.7, n.scaled(9.0, rows, rows if hanging else 9.0)), 0.46, 0.52))
-        color = n.mix(n.mul(ink, 0.7), color, (0.022, 0.018, 0.014))
-    color = n.mix(n.math('MINIMUM', n.mul(n.crevice(0.35), 0.66), 0.9), color, SOOT)
-    return n.surface(color, 0.92, 0.0, n.bump(n.noise(2.4, 6, 0.6), 0.7, 0.05), 0.2)
+        color = n.mix(n.mul(ink, 0.72), color, (0.022, 0.018, 0.015))
+    color = n.mix(n.math('MINIMUM', n.mul(n.crevice(0.30), 0.28), 0.28), color, SOOT)
+    return n.surface(color, 0.88, 0.0, n.bump(n.add(n.mul(fibre, 0.65), n.mul(n.noise(3.2, 5, 0.58), 0.35)), 0.42, 0.022), 0.22)
 
 
 def glow(name, color, strength=1.0):
@@ -172,46 +176,46 @@ def glow(name, color, strength=1.0):
 
 def make_materials():
     return {
-        'olive': painted('olive', (0.108, 0.112, 0.070), wear=0.62, rust=0.55),
-        'grey': painted('grey', (0.150, 0.150, 0.134), wear=0.60, rust=0.60, gloss=0.46),
-        'black': painted('black', (0.021, 0.020, 0.019), wear=0.46, rust=0.30, gloss=0.50),
-        'red': painted('red', (0.270, 0.030, 0.018), wear=0.56, rust=0.45, gloss=0.36),
-        'cream': painted('cream', (0.420, 0.370, 0.250), wear=0.52, rust=0.50, gloss=0.34),
-        'hazard': painted('hazard', (0.420, 0.250, 0.030), wear=0.66, rust=0.45, gloss=0.45, stripes=((0.018, 0.016, 0.014), 0.98)),
-        'green': painted('green', (0.016, 0.082, 0.040), wear=0.46, rust=0.45, gloss=0.17, grime=0.45, radius=0.03),
-        'white': painted('white', (0.560, 0.510, 0.400), wear=0.44, rust=0.50, gloss=0.18, grime=0.55, radius=0.03),
-        'steel': bare('steel', (0.150, 0.142, 0.128), (0.360, 0.345, 0.310), rust=0.42),
-        'bright': bare('bright', (0.300, 0.290, 0.265), (0.560, 0.545, 0.500), rust=0.22, rough=0.30, grime=0.5),
-        'iron': bare('iron', (0.040, 0.037, 0.034), (0.105, 0.098, 0.088), rust=0.45, rough=0.62, metal=0.55, pits=1.2),
-        'rust': bare('rust', (0.085, 0.060, 0.044), (0.200, 0.150, 0.110), rust=0.95, rough=0.66, metal=0.5, pits=0.9),
-        'tin': bare('tin', (0.120, 0.116, 0.108), (0.300, 0.290, 0.268), rust=0.62, rough=0.50, metal=0.6),
-        'brass': bare('brass', (0.150, 0.086, 0.026), (0.430, 0.270, 0.090), rust=0.16, rough=0.38, grime=0.85),
-        'wood': plain('wood', (0.042, 0.027, 0.016), (0.158, 0.106, 0.064), 0.78, 1.5, 0.3, grain=(0.35, 3.2, 3.2), relief=0.8),
-        'handle': plain('handle', (0.036, 0.016, 0.008), (0.115, 0.052, 0.024), 0.42, 1.8, 0.5, grain=(3.2, 3.2, 0.4)),
-        'rubber': plain('rubber', (0.010, 0.010, 0.010), (0.026, 0.025, 0.023), 0.66, 5.0, 0.4, grime=0.4),
-        'mat': plain('mat', (0.024, 0.025, 0.020), (0.043, 0.044, 0.035), 0.78, 0.55, 0.3, grime=0.35, relief=0.3),
-        'concrete': plain('concrete', (0.060, 0.056, 0.049), (0.170, 0.160, 0.140), 0.90, 2.4, 0.25, relief=0.7),
+        'olive': painted('olive', (0.122, 0.128, 0.082), wear=0.28, rust=0.16, gloss=0.38, grime=0.30),
+        'grey': painted('grey', (0.175, 0.176, 0.162), wear=0.26, rust=0.15, gloss=0.40, grime=0.28),
+        'black': painted('black', (0.032, 0.031, 0.030), wear=0.24, rust=0.10, gloss=0.42, grime=0.26),
+        'red': painted('red', (0.310, 0.038, 0.024), wear=0.26, rust=0.14, gloss=0.34, grime=0.28),
+        'cream': painted('cream', (0.490, 0.440, 0.320), wear=0.22, rust=0.12, gloss=0.30, grime=0.24),
+        'hazard': painted('hazard', (0.480, 0.300, 0.040), wear=0.30, rust=0.15, gloss=0.38, grime=0.28, stripes=((0.024, 0.022, 0.020), 0.98)),
+        'green': painted('green', (0.020, 0.102, 0.052), wear=0.22, rust=0.12, gloss=0.16, grime=0.24, radius=0.03),
+        'white': painted('white', (0.640, 0.600, 0.500), wear=0.20, rust=0.10, gloss=0.18, grime=0.22, radius=0.03),
+        'steel': bare('steel', (0.185, 0.180, 0.168), (0.420, 0.408, 0.380), rust=0.14, rough=0.34, grime=0.30),
+        'bright': bare('bright', (0.360, 0.352, 0.330), (0.640, 0.628, 0.592), rust=0.05, rough=0.24, grime=0.22),
+        'iron': bare('iron', (0.056, 0.053, 0.050), (0.138, 0.132, 0.122), rust=0.18, rough=0.52, metal=0.68, grime=0.34, pits=0.55),
+        'rust': bare('rust', (0.100, 0.068, 0.048), (0.215, 0.155, 0.112), rust=0.55, rough=0.60, metal=0.55, grime=0.36, pits=0.55),
+        'tin': bare('tin', (0.165, 0.160, 0.152), (0.365, 0.355, 0.335), rust=0.18, rough=0.40, metal=0.72, grime=0.28),
+        'brass': bare('brass', (0.210, 0.128, 0.042), (0.520, 0.345, 0.125), rust=0.06, rough=0.30, grime=0.34),
+        'wood': plain('wood', (0.062, 0.038, 0.022), (0.185, 0.125, 0.074), 0.70, 1.8, 0.35, grime=0.28, grain=(0.35, 3.6, 3.6), relief=0.65),
+        'handle': plain('handle', (0.048, 0.022, 0.011), (0.140, 0.066, 0.032), 0.36, 2.0, 0.55, grime=0.24, grain=(3.4, 3.4, 0.4)),
+        'rubber': plain('rubber', (0.015, 0.015, 0.016), (0.036, 0.035, 0.034), 0.62, 5.5, 0.40, grime=0.24),
+        'mat': plain('mat', (0.028, 0.034, 0.026), (0.052, 0.058, 0.046), 0.78, 0.70, 0.28, grime=0.22, relief=0.28),
+        'concrete': plain('concrete', (0.082, 0.080, 0.074), (0.195, 0.188, 0.172), 0.86, 2.8, 0.26, grime=0.28, relief=0.58),
         'brick': brick(),
-        'coal': plain('coal', (0.006, 0.006, 0.006), (0.020, 0.019, 0.018), 0.55, 9.0, 0.5, relief=1.0),
-        'wax': plain('wax', (0.315, 0.012, 0.016), (0.635, 0.044, 0.032), 0.40, 0.9, 0.5, grime=0.55, relief=0.10, spots=(0.245, 0.009, 0.012)),
-        'ash': plain('ash', (0.090, 0.085, 0.080), (0.300, 0.290, 0.270), 0.95, 8.0, 0.1, relief=0.9),
-        'cigar': plain('cigar', (0.032, 0.015, 0.007), (0.100, 0.052, 0.025), 0.85, 4.0, 0.2, grain=(0.6, 3.0, 3.0)),
-        'coffee': plain('coffee', (0.006, 0.003, 0.002), (0.012, 0.006, 0.003), 0.10, 2.0, 0.6, grime=0.0, relief=0.0),
-        'string': plain('string', (0.100, 0.070, 0.038), (0.260, 0.195, 0.115), 0.95, 9.0, 0.1),
-        'tape': plain('tape', (0.028, 0.026, 0.022), (0.072, 0.067, 0.056), 0.72, 2.0, 0.3, relief=0.6),
-        'dymo': plain('dymo', (0.130, 0.012, 0.009), (0.215, 0.020, 0.014), 0.34, 2.0, 0.5, grime=0.5, relief=0.1),
-        'marking': plain('marking', (0.150, 0.092, 0.012), (0.390, 0.260, 0.045), 0.78, 2.2, 0.25, grime=0.9, relief=0.5, spots=(0.060, 0.046, 0.022)),
-        'ink': plain('ink', (0.090, 0.006, 0.005), (0.210, 0.014, 0.010), 0.36, 2.6, 0.5, grime=0.7, relief=0.3),
-        'ivory': plain('ivory', (0.400, 0.330, 0.205), (0.600, 0.530, 0.380), 0.40, 2.0, 0.5, grime=0.9, relief=0.1),
-        'bakelite': plain('bakelite', (0.012, 0.010, 0.009), (0.034, 0.028, 0.024), 0.34, 2.0, 0.5, grime=0.6, relief=0.1),
-        'letters': plain('letters', (0.420, 0.385, 0.310), (0.620, 0.580, 0.480), 0.60, 4.0, 0.3, grime=0.4, relief=0.1),
-        'paper': paper('paper', (0.420, 0.350, 0.215), (0.190, 0.130, 0.062)),
-        'typed': paper('typed', (0.460, 0.390, 0.250), (0.240, 0.175, 0.090), 6.0),
-        'till': paper('till', (0.500, 0.440, 0.300), (0.330, 0.260, 0.150), 3.4, hanging=True),
-        'folder': paper('folder', (0.215, 0.140, 0.066), (0.090, 0.050, 0.021)),
-        'blueprint': paper('blueprint', (0.040, 0.064, 0.100), (0.016, 0.024, 0.038)),
-        'notes': paper('notes', (0.150, 0.180, 0.112), (0.078, 0.092, 0.050)),
-        'engraving': plain('engraving', (0.024, 0.040, 0.020), (0.050, 0.074, 0.038), 0.85, 6.0, 0.2, grime=0.3, relief=0.1),
+        'coal': plain('coal', (0.009, 0.009, 0.010), (0.026, 0.025, 0.024), 0.52, 9.0, 0.5, grime=0.25, relief=0.8),
+        'wax': plain('wax', (0.365, 0.018, 0.022), (0.680, 0.058, 0.042), 0.36, 1.0, 0.55, grime=0.24, relief=0.10, spots=(0.290, 0.014, 0.018)),
+        'ash': plain('ash', (0.110, 0.106, 0.100), (0.320, 0.310, 0.290), 0.94, 8.0, 0.1, grime=0.25, relief=0.75),
+        'cigar': plain('cigar', (0.042, 0.020, 0.010), (0.118, 0.062, 0.030), 0.82, 4.2, 0.22, grime=0.24, grain=(0.6, 3.0, 3.0)),
+        'coffee': plain('coffee', (0.007, 0.0035, 0.002), (0.014, 0.007, 0.0035), 0.08, 2.0, 0.65, grime=0.0, relief=0.0),
+        'string': plain('string', (0.135, 0.098, 0.056), (0.300, 0.230, 0.142), 0.92, 9.5, 0.12, grime=0.25),
+        'tape': plain('tape', (0.034, 0.032, 0.028), (0.082, 0.076, 0.066), 0.70, 2.2, 0.32, grime=0.26, relief=0.45),
+        'dymo': plain('dymo', (0.155, 0.016, 0.012), (0.255, 0.026, 0.018), 0.32, 2.2, 0.52, grime=0.22, relief=0.08),
+        'marking': plain('marking', (0.210, 0.138, 0.022), (0.460, 0.320, 0.064), 0.72, 2.4, 0.28, grime=0.30, relief=0.35, spots=(0.120, 0.082, 0.028)),
+        'ink': plain('ink', (0.125, 0.010, 0.008), (0.260, 0.020, 0.015), 0.34, 2.8, 0.50, grime=0.26, relief=0.25),
+        'ivory': plain('ivory', (0.500, 0.435, 0.305), (0.680, 0.620, 0.475), 0.36, 2.2, 0.52, grime=0.24, relief=0.08),
+        'bakelite': plain('bakelite', (0.018, 0.015, 0.014), (0.044, 0.038, 0.034), 0.30, 2.2, 0.55, grime=0.24, relief=0.08),
+        'letters': plain('letters', (0.500, 0.465, 0.390), (0.690, 0.655, 0.560), 0.54, 4.2, 0.34, grime=0.18, relief=0.08),
+        'paper': paper('paper', (0.520, 0.455, 0.325), (0.345, 0.280, 0.175)),
+        'typed': paper('typed', (0.550, 0.490, 0.360), (0.380, 0.315, 0.205), 6.0),
+        'till': paper('till', (0.580, 0.525, 0.395), (0.430, 0.365, 0.245), 3.4, hanging=True),
+        'folder': paper('folder', (0.310, 0.220, 0.115), (0.195, 0.130, 0.062)),
+        'blueprint': paper('blueprint', (0.050, 0.082, 0.130), (0.028, 0.046, 0.074)),
+        'notes': paper('notes', (0.195, 0.232, 0.152), (0.125, 0.152, 0.092)),
+        'engraving': plain('engraving', (0.030, 0.050, 0.026), (0.062, 0.090, 0.048), 0.82, 6.0, 0.22, grime=0.18, relief=0.08),
         # Lit or animated by the game, never baked
         'live': glow('live', (0.62, 0.55, 0.38), 0.25),
         'live_red': glow('live_red', (1.0, 0.10, 0.04), 1.6),
@@ -561,7 +565,7 @@ def bake(scene, obj, live, parts, name, out_dir, size=2048):
         else:
             t.links.new(color, base.inputs[0])
         ao = t.nodes.new('ShaderNodeAmbientOcclusion')
-        ao.samples = 16
+        ao.samples = 8
         ao.inputs['Distance'].default_value = 0.30
         pack = t.nodes.new('ShaderNodeCombineColor')
         t.links.new(ao.outputs['AO'], pack.inputs[0])

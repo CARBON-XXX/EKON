@@ -273,6 +273,18 @@ function upsertMinionFromTruth(
       : undefined);
 
   if (found) {
+    // Guard against two 3D cards ever overlapping the same slot: evict any stale
+    // dead/removed minion still occupying `found.slotIndex` that no longer exists in truth.
+    for (let i = dstList.length - 1; i >= 0; i--) {
+      const existing = dstList[i];
+      if (
+        existing.instanceId !== found.instanceId &&
+        existing.slotIndex === found.slotIndex &&
+        !srcList.some((s) => s.instanceId === existing.instanceId)
+      ) {
+        dstList.splice(i, 1);
+      }
+    }
     const existingIdx = dstList.findIndex((m) => m.instanceId === found.instanceId);
     if (existingIdx >= 0) {
       dstList[existingIdx] = { ...found };
@@ -459,8 +471,9 @@ function getTurnEndGroupPriority(
   ) {
     return 25;
   }
-  // 3. 敌方政策 (enemy ongoing effects)
+  // 3. 敌方政策 (enemy ongoing effects ticking at turn end — never hijack turn_start regime spawns!)
   if (
+    !group.some((e) => e.type === 'TURN_STARTED' || e.phase === 'turn_start') &&
     group.some(
       (e) =>
         e.source?.kind === 'enemy_ongoing' ||
@@ -507,6 +520,7 @@ const UNCOMPRESSED_KINDS = new Set<ChoreographyBeatKind>([
   'PROJECT_VANISH',
   'ENEMY_HQ_FLAP_SETTLE',
   'ENEMY_HQ_NIXIE_ADVANCE',
+  'CURSE_EXILE',
   'CURSE_DROP',
 ]);
 
@@ -693,10 +707,18 @@ export function compileChoreographyBeats(
     curseEntries.set(ev, { uid: inst.uid, order: curseEntries.size });
   }
   const curseUidsInOrder = [...claimedCurseUids];
-  /** Truth hand as the player may see it once the first `revealed` curse entries have finished. */
+  // Cards drawn for the NEXT turn (`truth.turnDeal.uids`) have not been dealt from the machine yet
+  // while turn-end settlement & curse-entry close-ups play — keep them hidden until dealing begins.
+  const undealtNextTurnUids = new Set<string>(
+    hasTurnStarted ? (truthState.turnDeal?.uids ?? []) : [],
+  );
+  /** Truth hand as the player may see it before next-turn dealing, once the first `revealed` curse entries have finished. */
   const visibleTruthHand = (truth: GameState, revealed = 0): GameState['hand'] => {
     const hidden = curseUidsInOrder.slice(revealed);
-    return hidden.length === 0 ? [...truth.hand] : truth.hand.filter((c) => !hidden.includes(c.uid));
+    if (hidden.length === 0 && undealtNextTurnUids.size === 0) return [...truth.hand];
+    return truth.hand.filter(
+      (c) => !undealtNextTurnUids.has(c.uid) && !hidden.includes(c.uid),
+    );
   };
 
   // Non-numerical tabletop statue contact feedback: conduits arrive -> statue vibrates + 3D prop reacts!
@@ -1458,8 +1480,10 @@ export function compileChoreographyBeats(
                   })),
               ];
               if (hits.length > 0) {
-                audioDirector.playHitImpact(hits[0][1].pos[0]);
-                ctx.triggerShake(hits.some(([, h]) => h.lethal) ? 0.1 : 0.065, 110, 0.5);
+                const hasLethal = hits.some(([, h]) => h.lethal);
+                if (hasLethal) audioDirector.playIncapacitateImpact(hits[0][1].pos[0]);
+                else audioDirector.playHitImpact(hits[0][1].pos[0]);
+                ctx.triggerShake(hasLethal ? 0.1 : 0.065, 110, 0.5);
               }
               if (shielded.length > 0) audioDirector.playShieldBlock(false, shielded[0][0]);
               for (const e of statEntries) audioDirector.playStatueTouch(e.stat, e.delta < 0);
@@ -1497,15 +1521,23 @@ export function compileChoreographyBeats(
     const i = hand.indexOf(playedEv.cardId);
     if (i >= 0) hand.splice(i,1);
   }
+  const retainedSlotsUsed = new Set<number>();
   function showCurse(
     cardId: CardId,
     action: CurseExit['action'],
     events: GameEvent[],
     chainIndex = 0,
   ) {
-    const slot = hand.indexOf(cardId);
+    let slot =
+      action === 'retain'
+        ? hand.findIndex((id, idx) => id === cardId && !retainedSlotsUsed.has(idx))
+        : hand.indexOf(cardId);
+    if (slot < 0) slot = hand.indexOf(cardId);
     const visibleHand = hand.slice();
-    if (slot >= 0 && action !== 'retain') hand.splice(slot, 1);
+    if (slot >= 0) {
+      if (action === 'retain') retainedSlotsUsed.add(slot);
+      else hand.splice(slot, 1);
+    }
     const changes = events.flatMap((event) => {
       if (event.type === 'STAT_CHANGE' && event.stat && event.amount)
         return [`${event.stat} −${Math.abs(event.amount)}`];
@@ -1514,12 +1546,12 @@ export function compileChoreographyBeats(
     });
     const cost = action === 'cleanse' ? '' : changes.join(' · ');
     const nonce = allocTriggerNonce();
-    // Crisp Inscryption incineration / ash-strip burn (<=400ms burn window across all modes)
+    // Crisp Inscryption incineration / ash-strip burn (<=400ms burn window) and in-hand detonation for retained curses
     const durationMs =
       action === 'retain'
         ? reducedMotion
-          ? 560
-          : 760
+          ? 640
+          : 940
         : action === 'cleanse'
           ? reducedMotion
             ? 340
@@ -1532,8 +1564,8 @@ export function compileChoreographyBeats(
     const burnStartRatio =
       action === 'retain'
         ? reducedMotion
-          ? 0.34
-          : 0.44
+          ? 0.3
+          : 0.34
         : reducedMotion
           ? 0.16
           : 0.22;
@@ -1567,7 +1599,7 @@ export function compileChoreographyBeats(
           chainIndex,
           somber: action === 'retain',
         });
-        ctx.triggerShake(action === 'retain' ? 0.065 : 0.042, action === 'retain' ? 95 : 72);
+        ctx.triggerShake(action === 'retain' ? 0.115 : 0.042, action === 'retain' ? 145 : 72);
       },
       applyToPresented: (prev, truth) =>
         action === 'cleanse' ? { ...prev, hand: visibleTruthHand(truth) } : prev,
@@ -2650,18 +2682,27 @@ export function compileChoreographyBeats(
       const damagedEnemies = group.filter(
         (e) => e.type === 'MINION_DAMAGED' && e.target?.kind === 'enemy_minion',
       );
-      const incapacitatedSet = new Set(
-        group.filter((e) => e.type === 'MINION_INCAPACITATED').map((e) => e.targetId ?? ''),
-      );
+      const incapacitatedByTarget = new Map<string, GameEvent>();
+      for (const e of group) {
+        if (e.type === 'MINION_INCAPACITATED' && e.targetId) {
+          incapacitatedByTarget.set(e.targetId, e);
+        }
+      }
       const lethalIncapHits = new Map(
         damagedEnemies
-          .filter((e) => e.targetId && incapacitatedSet.has(e.targetId))
+          .filter((e) => e.targetId && incapacitatedByTarget.has(e.targetId))
           .map((e) => [e.targetId, e]),
       );
       for (const dmgEv of damagedEnemies) {
         const targetPos = resolvePos(dmgEv.target);
         const amt = dmgEv.amount ?? 0;
         const isIncap = lethalIncapHits.get(dmgEv.targetId) === dmgEv;
+        const incapEv = dmgEv.targetId ? incapacitatedByTarget.get(dmgEv.targetId) : undefined;
+        const isOverkillIncap =
+          isIncap &&
+          Boolean(
+            (incapEv?.overkillDamage ?? 0) > 0 || incapEv?.killVariant === 'overkill',
+          );
 
         beats.push({
           id: nextId(isIncap ? 'incapacitate_enemy' : 'clash_enemy'),
@@ -2671,7 +2712,7 @@ export function compileChoreographyBeats(
           tightBufferMs: 14,
           cameraHint: 'action_demo',
           onImpact: (ctx) => {
-            if (isIncap) audioDirector.playIncapacitateImpact(targetPos[0]);
+            if (isIncap) audioDirector.playIncapacitateImpact(targetPos[0], isOverkillIncap);
             else audioDirector.playHitImpact(targetPos[0]);
             const nonce = allocTriggerNonce();
             ctx.updateChoreography((p) => ({
@@ -2860,6 +2901,143 @@ export function compileChoreographyBeats(
       );
       const enemyBossUps = group.filter((e) => e.type === 'BOSS_POWER_UP');
       const handledRetalKills = new Set<string>();
+      const handledRetalIndices = new Set<number>();
+
+      const emitShieldRetaliationBeat = (
+        ret: GameEvent,
+        fallbackShieldId: string | undefined,
+        fallbackShieldPos: [number, number, number],
+        fallbackBroken: boolean,
+      ) => {
+        const retSrcId = ret.source?.instanceId ?? fallbackShieldId;
+        const retSrcPos = ret.source ? resolvePos(ret.source) : fallbackShieldPos;
+        const retSrcBroken = retSrcId ? killedShieldIds.has(retSrcId) : fallbackBroken;
+        const retAmt = ret.amount ?? 0;
+        const retTargetId = ret.targetId ?? ret.target?.instanceId ?? minionAtk?.targetId;
+        const retTargetPos = ret.target ? resolvePos(ret.target) : attackerPos;
+        const retKilled = Boolean(retTargetId && retalKilledIds.has(retTargetId));
+        const retIncap = Boolean(retTargetId && retalIncaps.has(retTargetId));
+        const linkedBossDmg = retalShieldBossDmgs.find(
+          (bd) => !bd.source?.instanceId || bd.source.instanceId === retSrcId,
+        );
+        beats.push({
+          id: nextId('shield_retaliate'),
+          kind: 'INSTITUTION_RETALIATE',
+          durationMs: reducedMotion ? 170 : 240,
+          impactRatio: 0.42,
+          hitstopMs: 26,
+          tightBufferMs: 22,
+          cameraHint: 'action_demo',
+          affectedZones: getSettlementZonesAt(
+            [retSrcPos, retTargetPos],
+            linkedBossDmg ? ['enemy_hq'] : [],
+          ),
+          onStart: (ctx) => {
+            if (retSrcId && !retSrcBroken) {
+              ctx.updateChoreography((p) => ({
+                ...p,
+                minionLunge: {
+                  nonce: allocTriggerNonce(),
+                  instanceId: retSrcId,
+                  side: 'player',
+                  targetPos: retTargetPos,
+                },
+              }));
+              fireCardActivation(ctx, {
+                zone: 'player_minion',
+                targetId: retSrcId,
+                pos: [retSrcPos[0], 0.045, retSrcPos[2]],
+                tone: 'gold',
+                intensity: 1.15,
+                durationMs: reducedMotion ? 240 : 520,
+              });
+            }
+            ctx.emitConduit(
+              retSrcPos,
+              retTargetPos,
+              CONDUIT_GOLD[0],
+              CONDUIT_GOLD[1],
+              180,
+              'golden_surge',
+            );
+            if (linkedBossDmg && (linkedBossDmg.amount ?? 0) > 0) {
+              ctx.emitConduit(
+                retSrcPos,
+                ANCHOR_POSITIONS.enemyHqBeam,
+                CONDUIT_GOLD[0],
+                CONDUIT_GOLD[1],
+                200,
+                'golden_surge',
+              );
+            }
+          },
+          onImpact: (ctx) => {
+            ctx.triggerHitstop(26);
+            ctx.triggerShake(0.072, 90, 0.5);
+            audioDirector.playInstitutionStrike(true, retTargetPos[0]);
+            if (retIncap) audioDirector.playIncapacitateImpact(retTargetPos[0]);
+            ctx.updateChoreography((p) => ({
+              ...p,
+              minionHit:
+                !retIncap && retTargetId
+                  ? { nonce: allocTriggerNonce(), instanceId: retTargetId, damage: retAmt }
+                  : p.minionHit,
+              minionIncapacitate:
+                retIncap && retTargetId
+                  ? { nonce: allocTriggerNonce(), instanceId: retTargetId }
+                  : p.minionIncapacitate,
+              dustBurst: {
+                nonce: allocTriggerNonce(),
+                pos: retTargetPos,
+                mode: retIncap || retKilled ? 'ash' : 'paper_dust',
+                dark: retIncap || retKilled,
+              },
+            }));
+            ctx.emitFloatingNumber(
+              [retTargetPos[0], retTargetPos[1] + 0.9, retTargetPos[2]],
+              retKilled
+                ? lang === 'en'
+                  ? 'Counter Kill'
+                  : '反击肃清'
+                : retIncap
+                  ? lang === 'en'
+                    ? 'Counter KO'
+                    : '反击失能'
+                  : lang === 'en'
+                    ? `Counter −${retAmt}`
+                    : `反击 −${retAmt}`,
+              'shield',
+            );
+            accrueHqDamage(ctx, linkedBossDmg?.amount ?? 0);
+          },
+          applyToPresented: (prev) => {
+            let next = retIncap
+              ? incapacitateMinion(prev, retTargetId)
+              : patchMinionHp(prev, 'enemy', retTargetId, -retAmt);
+            for (const incapId of retalIncaps) {
+              if (incapId) next = incapacitateMinion(next, incapId);
+            }
+            if (linkedBossDmg && (linkedBossDmg.amount ?? 0) > 0) {
+              next = applyBossPowerForBeat(next, -(linkedBossDmg.amount ?? 0));
+            }
+            return next;
+          },
+        });
+
+        if (retKilled && retTargetId && !handledRetalKills.has(retTargetId)) {
+          handledRetalKills.add(retTargetId);
+          const myKills = retalKilledEnemies.filter(
+            (k) =>
+              k.targetId === retTargetId ||
+              k.detail === 'mother_collapse' ||
+              k.detail === 'retaliation_mother_collapse',
+          );
+          for (const mk of myKills) {
+            if (mk.targetId) handledRetalKills.add(mk.targetId);
+          }
+          emitEnemyDeathCloseUpBeats(myKills);
+        }
+      };
 
       if (shieldBlocks.length > 0) {
         for (let i = 0; i < shieldBlocks.length; i++) {
@@ -2945,138 +3123,103 @@ export function compileChoreographyBeats(
           });
 
           // Crisp KARDS-style shield counter-attack (`gl_reserve_pool` / `ar1_price_commission`, <=240ms)
-          const myRetals = retaliations.filter(
-            (r) =>
-              (r.source?.instanceId && r.source.instanceId === sb.targetId) ||
-              (retaliations.length === 1 && i === 0),
-          );
-          for (const ret of myRetals) {
-            const retAmt = ret.amount ?? 0;
-            const retTargetId = ret.targetId ?? ret.target?.instanceId ?? minionAtk?.targetId;
-            const retTargetPos = ret.target ? resolvePos(ret.target) : attackerPos;
-            const retKilled = Boolean(retTargetId && retalKilledIds.has(retTargetId));
-            const retIncap = Boolean(retTargetId && retalIncaps.has(retTargetId));
-            const linkedBossDmg = retalShieldBossDmgs.find(
-              (bd) => !bd.source?.instanceId || bd.source.instanceId === sb.targetId,
-            );
-            beats.push({
-              id: nextId('shield_retaliate'),
-              kind: 'INSTITUTION_RETALIATE',
-              durationMs: reducedMotion ? 170 : 240,
-              impactRatio: 0.42,
-              hitstopMs: 26,
-              tightBufferMs: 22,
-              cameraHint: 'action_demo',
-              affectedZones: getSettlementZonesAt(
-                [shieldPos, retTargetPos],
-                linkedBossDmg ? ['enemy_hq'] : [],
-              ),
-              onStart: (ctx) => {
-                if (sb.targetId && !isBroken) {
-                  ctx.updateChoreography((p) => ({
-                    ...p,
-                    minionLunge: {
-                      nonce: allocTriggerNonce(),
-                      instanceId: sb.targetId!,
-                      side: 'player',
-                      targetPos: retTargetPos,
-                    },
-                  }));
-                  fireCardActivation(ctx, {
-                    zone: 'player_minion',
-                    targetId: sb.targetId,
-                    pos: [shieldPos[0], 0.045, shieldPos[2]],
-                    tone: 'gold',
-                    intensity: 1.15,
-                    durationMs: reducedMotion ? 240 : 520,
-                  });
-                }
-                ctx.emitConduit(
-                  shieldPos,
-                  retTargetPos,
-                  CONDUIT_GOLD[0],
-                  CONDUIT_GOLD[1],
-                  180,
-                  'golden_surge',
-                );
-                if (linkedBossDmg && (linkedBossDmg.amount ?? 0) > 0) {
-                  ctx.emitConduit(
-                    shieldPos,
-                    ANCHOR_POSITIONS.enemyHqBeam,
-                    CONDUIT_GOLD[0],
-                    CONDUIT_GOLD[1],
-                    200,
-                    'golden_surge',
-                  );
-                }
-              },
-              onImpact: (ctx) => {
-                ctx.triggerHitstop(26);
-                ctx.triggerShake(0.072, 90, 0.5);
-                audioDirector.playInstitutionStrike(true, retTargetPos[0]);
-                if (retIncap) audioDirector.playIncapacitateImpact(retTargetPos[0]);
-                ctx.updateChoreography((p) => ({
-                  ...p,
-                  minionHit:
-                    !retIncap && retTargetId
-                      ? { nonce: allocTriggerNonce(), instanceId: retTargetId, damage: retAmt }
-                      : p.minionHit,
-                  minionIncapacitate:
-                    retIncap && retTargetId
-                      ? { nonce: allocTriggerNonce(), instanceId: retTargetId }
-                      : p.minionIncapacitate,
-                  dustBurst: {
-                    nonce: allocTriggerNonce(),
-                    pos: retTargetPos,
-                    mode: retIncap || retKilled ? 'ash' : 'paper_dust',
-                    dark: retIncap || retKilled,
-                  },
-                }));
-                ctx.emitFloatingNumber(
-                  [retTargetPos[0], retTargetPos[1] + 0.9, retTargetPos[2]],
-                  retKilled
-                    ? lang === 'en'
-                      ? 'Counter Kill'
-                      : '反击肃清'
-                    : retIncap
-                      ? lang === 'en'
-                        ? 'Counter KO'
-                        : '反击失能'
-                      : lang === 'en'
-                        ? `Counter −${retAmt}`
-                        : `反击 −${retAmt}`,
-                  'shield',
-                );
-                accrueHqDamage(ctx, linkedBossDmg?.amount ?? 0);
-              },
-              applyToPresented: (prev) => {
-                let next = retIncap
-                  ? incapacitateMinion(prev, retTargetId)
-                  : patchMinionHp(prev, 'enemy', retTargetId, -retAmt);
-                for (const incapId of retalIncaps) {
-                  if (incapId) next = incapacitateMinion(next, incapId);
-                }
-                if (linkedBossDmg && (linkedBossDmg.amount ?? 0) > 0) {
-                  next = applyBossPowerForBeat(next, -(linkedBossDmg.amount ?? 0));
-                }
-                return next;
-              },
-            });
+          retaliations.forEach((ret, retIdx) => {
+            if (handledRetalIndices.has(retIdx)) return;
+            const matchesThisShield =
+              (ret.source?.instanceId && ret.source.instanceId === sb.targetId) ||
+              (retaliations.length === 1 && i === 0);
+            if (!matchesThisShield) return;
+            handledRetalIndices.add(retIdx);
+            emitShieldRetaliationBeat(ret, sb.targetId, shieldPos, isBroken);
+          });
+        }
+        // Any remaining allied counter-attacks triggered from another slot (e.g. `gl_clearing_house` synergy!)
+        retaliations.forEach((ret, retIdx) => {
+          if (handledRetalIndices.has(retIdx)) return;
+          handledRetalIndices.add(retIdx);
+          const retPos = ret.source ? resolvePos(ret.source) : attackerPos;
+          emitShieldRetaliationBeat(ret, ret.source?.instanceId, retPos, false);
+        });
 
-            if (retKilled && retTargetId && !handledRetalKills.has(retTargetId)) {
-              handledRetalKills.add(retTargetId);
-              const myKills = retalKilledEnemies.filter(
-                (k) =>
-                  k.targetId === retTargetId ||
-                  k.detail === 'mother_collapse' ||
-                  k.detail === 'retaliation_mother_collapse',
-              );
-              for (const mk of myKills) {
-                if (mk.targetId) handledRetalKills.add(mk.targetId);
+        // If a retaliation advanced/completed a 2-step project (e.g. `gl_clearing_house` -> `intl_germany_rentenmark` 2/2),
+        // reflect the completed project detonation & removal immediately in presentedState so cards never linger!
+        const retalProjCompleted = group.find((e) => e.type === 'PROJECT_COMPLETED');
+        const retalProjAdvanced = group.find((e) => e.type === 'PROJECT_ADVANCED');
+        const retalRemovedProjects = group.filter(
+          (e) => e.type === 'REGIME_REMOVED' && e.detail === 'project_completed' && e.targetId,
+        );
+        if (retalProjCompleted || retalProjAdvanced || retalRemovedProjects.length > 0) {
+          const projEv = retalProjCompleted ?? retalProjAdvanced ?? retalRemovedProjects[0];
+          const projPos = resolvePos(projEv.source ?? projEv.target);
+          const projIsIntl = isIntlCardId(projEv.cardId);
+          const projTone = projIsIntl ? CONDUIT_PRUSSIAN : CONDUIT_GOLD;
+          const projEnemyDamages = group.filter(
+            (e) =>
+              e.type === 'MINION_DAMAGED' &&
+              e.target?.kind === 'enemy_minion' &&
+              e.source?.kind === 'player_ongoing',
+          );
+          beats.push({
+            id: nextId(retalProjCompleted ? 'retal_project_detonate' : 'retal_project_advance'),
+            kind: retalProjCompleted ? 'PROJECT_DETONATE' : 'ONGOING_PULSE',
+            durationMs: reducedMotion ? 260 : retalProjCompleted ? 520 : 340,
+            impactRatio: 0.4,
+            hitstopMs: retalProjCompleted ? 48 : undefined,
+            tightBufferMs: 24,
+            cameraHint: 'action_demo',
+            affectedZones: getSettlementZonesAt([
+              projPos,
+              ...projEnemyDamages.map((e) => resolvePos(e.target)),
+            ]),
+            onStart: (ctx) => {
+              if (projEv.targetId) {
+                fireCardActivation(ctx, {
+                  zone: 'player_ongoing',
+                  targetId: projEv.targetId,
+                  pos: [projPos[0], 0.045, projPos[2]],
+                  tone: projIsIntl ? 'prussian' : 'gold',
+                  intensity: retalProjCompleted ? 1.32 : 1.08,
+                  durationMs: reducedMotion ? 240 : 540,
+                });
               }
-              emitEnemyDeathCloseUpBeats(myKills);
-            }
-          }
+              for (const dmgEv of projEnemyDamages) {
+                ctx.emitConduit(projPos, resolvePos(dmgEv.target), projTone[0], projTone[1], 240, 'golden_surge');
+              }
+            },
+            onImpact: (ctx) => {
+              if (retalProjCompleted) {
+                ctx.triggerHitstop(48);
+                ctx.triggerShake(0.12, 160, 1.1);
+                audioDirector.playProjectComplete();
+              } else {
+                audioDirector.playComboChime('gold');
+              }
+              for (const dmgEv of projEnemyDamages) {
+                if (dmgEv.targetId && retalIncaps.has(dmgEv.targetId)) {
+                  audioDirector.playIncapacitateImpact(resolvePos(dmgEv.target)[0]);
+                }
+              }
+            },
+            applyToPresented: (prev, truth) => {
+              let next = shallowCloneState(prev);
+              if (retalProjAdvanced?.targetId) {
+                next = syncOngoingFromTruth(next, truth, retalProjAdvanced.targetId);
+              }
+              for (const dmgEv of projEnemyDamages) {
+                next =
+                  dmgEv.targetId && retalIncaps.has(dmgEv.targetId)
+                    ? incapacitateMinion(next, dmgEv.targetId)
+                    : patchMinionHp(next, 'enemy', dmgEv.targetId, -(dmgEv.amount ?? 0));
+              }
+              for (const incapId of retalIncaps) {
+                if (incapId) next = incapacitateMinion(next, incapId);
+              }
+              for (const rem of retalRemovedProjects) {
+                next = removePersistent(next, rem.targetId);
+              }
+              return next;
+            },
+          });
         }
         // Any remaining retaliation kills (fallback if emitted directly), kill-bonus Boss P drain, and overkill splashes
         const unrenderedRetalKills = retalKilledEnemies.filter(
@@ -4006,6 +4149,7 @@ export function compileChoreographyBeats(
           base.turnHeadline = truth.turnHeadline;
           base.enemyNextAction = truth.enemyNextAction;
           base.nextEnemyWavePreview = truth.nextEnemyWavePreview;
+          base.enemyOngoing = truth.enemyOngoing.map((o) => ({ ...o }));
           base.hand = visibleTruthHand(truth);
           base.stagedPolicyCards = [];
           base.turnPlayedActions = [];
@@ -4016,8 +4160,12 @@ export function compileChoreographyBeats(
         };
 
         // One beat for the whole wave: the machine deals the cards in order, his hands follow it
+        const dropWaveId = nextId('enemy_drop_wave');
+        if (isNextTurnTransition) {
+          phaseByBeatId.set(dropWaveId, PHASE.NEW_ENEMIES);
+        }
         beats.push({
-          id: nextId('enemy_drop_wave'),
+          id: dropWaveId,
           kind: 'ENEMY_CARD_DROP_IN',
           durationMs: waveTotalMs,
           impactRatio: Math.min(0.92, Math.max(0.1, waveEntries[0].openMs / waveTotalMs)),

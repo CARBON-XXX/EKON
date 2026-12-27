@@ -19,13 +19,15 @@ from PIL import Image
 SRC, OUT = sys.argv[1], sys.argv[2]
 LOOK = sys.argv[sys.argv.index('--look') + 1] if '--look' in sys.argv else None
 
-# How much of each light is in each picture of the room
+# How much of each light is in each picture of the room (two-stage underground-vault lighting)
 ROOM = {
-    # Before entering: dealer beacon + faintest ambient spill across the desk & dark concrete wall
-    'dark': {'small': 0.65, 'main': 0.024, 'red': 0.04},
-    'lit': {'small': 0.78, 'main': 1.15, 'red': 0.14},
+    # Before entering: solemn top spotlight illuminates ONLY the high-wall carved gold inscription + dealer red beacon;
+    # desktop & room periphery stay steeped in deep underground-vault shadow.
+    'dark': {'plaque': 1.00, 'small': 0.90, 'main': 0.030, 'red': 0.04},
+    # After entering: plaque light stays on while 3 directional industrial spots illuminate the 3 desktop items & enamel plates.
+    'lit': {'plaque': 1.06, 'small': 0.88, 'main': 1.05, 'red': 0.12},
 }
-SPOT = 2.0
+SPOT = 1.35
 # A thread of tungsten that is only just warm glows red
 EMBER = np.array((1.30, 0.62, 0.24), np.float32)
 
@@ -85,58 +87,56 @@ def resized(a, w, h):
     return np.stack([np.asarray(p, np.float32) for p in planes], -1)
 
 
-def bloom(hot):
-    """Light creeping round the bright things, as on old film"""
+def beacon_glow(hot):
+    """Restrained halo strictly for self-emissive point beacons (threshold > 2.2), never hazing surfaces or type."""
+    if float(hot.max()) <= 1e-4:
+        return np.zeros_like(hot)
     h, w = hot.shape[:2]
     small = resized(hot, w // 4, h // 4)
     unit = h / 4 / 100
-    glow = 0.20 * smear(small, 0.55 * unit) + 0.14 * smear(small, 2.0 * unit) + 0.085 * smear(small, 6.5 * unit)
+    glow = 0.055 * smear(small, 0.6 * unit) + 0.030 * smear(small, 2.2 * unit)
     return resized(glow, w, h)
 
 
 def grade(lin):
     h, w = lin.shape[:2]
-    lin = np.clip(lin + bloom(np.clip(lin - 0.55, 0, 12)), 0, None)
+    # Remove full-image haze bloom: keep paper, text, and carved gold razor-sharp; only emissive beacons get tiny halo
+    lin = np.clip(lin + beacon_glow(np.clip(lin - 2.2, 0, 12)), 0, None)
     lum = (lin * (0.30, 0.56, 0.14)).sum(-1, keepdims=True)
     top = lin.max(-1, keepdims=True) + 1e-5
     red = np.clip((lin[..., :1] - 1.9 * lin[..., 1:2]) / top, 0, 1)
-    lin = lum + (lin - lum) * (0.68 + 0.42 * red)
+    # Slightly richer natural saturation for antique gold & crimson linen while keeping moody archival restraint
+    lin = lum + (lin - lum) * (0.82 + 0.28 * red)
     t = np.clip(lum / 0.55, 0, 1)
-    lin = lin * ((1 - t) * np.array((0.94, 0.97, 1.03), np.float32) + t * np.array((1.03, 0.99, 0.92), np.float32))
+    lin = lin * ((1 - t) * np.array((0.95, 0.98, 1.03), np.float32) + t * np.array((1.03, 0.99, 0.93), np.float32))
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     radius = np.sqrt(((xx / w - 0.5) * 1.10) ** 2 + (yy / h - 0.5) ** 2) * 2
-    lin = lin * (1 - 0.36 * np.clip(radius - 0.46, 0, 1) ** 1.7)[..., None]
-    x = lin * 0.88
-    # Film toe: deep shadows darken smoothly without muddy red tint
-    x = x * x / (x + 0.009)
+    lin = lin * (1 - 0.34 * np.clip(radius - 0.48, 0, 1) ** 1.7)[..., None]
+    x = lin * 0.92
+    # Film toe: deep underground shadows darken cleanly without muddy red tint
+    x = x * x / (x + 0.008)
     x = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)
     x = np.clip(x, 0, 1) ** (1 / 2.2)
-    return x + (np.array((0.008, 0.010, 0.013), np.float32) * (1 - x))
+    return x + (np.array((0.007, 0.009, 0.012), np.float32) * (1 - x))
 
 
-def save(a, path, quality=82, alpha=None):
+def save(a, path, quality=92, alpha=None):
     rgb = np.clip(a * 255 + 0.5, 0, 255).astype(np.uint8)
     if alpha is not None:
         rgb = np.dstack([rgb, np.clip(alpha * 255 + 0.5, 0, 255).astype(np.uint8)])
-    Image.fromarray(rgb).save(path, 'WEBP', quality=quality, method=6, alpha_quality=80)
+    Image.fromarray(rgb).save(path, 'WEBP', quality=quality, method=6, alpha_quality=95)
     print(os.path.basename(path), rgb.shape[1], 'x', rgb.shape[0], round(os.path.getsize(path) / 1024), 'KB')
 
 
 def room(name='room'):
     lights = {}
-    for light in ('sign', 'small', 'main', 'red', 'manual', 'dossiers', 'dealer'):
+    for light in ('plaque', 'sign', 'small', 'main', 'red', 'manual', 'dossiers', 'dealer'):
         path = os.path.join(SRC, f'{name}_{light}.exr')
         if os.path.exists(path):
             lights[light] = read(path)
-    if 'sign' in lights:
-        # There is smoke in the room: the sign has an air of its own
-        h, w = lights['sign'].shape[:2]
-        small = resized(np.clip(lights['sign'], 0, 3), w // 8, h // 8)
-        unit = h / 8 / 100
-        lights['sign'] = lights['sign'] + resized(0.16 * smear(small, 3.2 * unit) + 0.13 * smear(small, 10 * unit), w, h).clip(0)
     made = {}
     for picture, mix in ROOM.items():
-        made[picture] = grade(sum(lights[k] * v * (EMBER if (picture, k) == ('dark', 'sign') else 1.0) for k, v in mix.items() if k in lights))
+        made[picture] = grade(sum(lights[k] * v for k, v in mix.items() if k in lights))
     base = sum(lights[k] * v for k, v in ROOM['lit'].items() if k in lights)
     for thing in ('manual', 'dossiers', 'dealer'):
         if thing in lights:
@@ -149,18 +149,35 @@ def ramp(v, lo, hi):
     return t * t * (3 - 2 * t)
 
 
-def lit_part(spot, lit):
-    """What a spotlight changes in the picture, as a cut-out with soft edges: colours, alpha and the window"""
+# Soft horizontal isolation ranges (in fraction of full image width) so adjacent hero objects never catch stray spill on hover
+ISOLATE_X = {
+    'manual':   (None, (0.386, 0.408)),
+    'dossiers': ((0.365, 0.388), (0.612, 0.635)),
+    'dealer':   ((0.592, 0.614), None),
+}
+
+
+def lit_part(spot, lit, thing=None):
+    """What a spotlight changes in the picture, as a sharp cut-out with clean soft edges (half-res mask, full-res RGB)."""
     h, w = lit.shape[:2]
     unit = h / 100
-    change = smear(resized(np.abs(spot - lit).max(-1, keepdims=True), w // 4, h // 4), 0.8 * unit / 4)
+    diff = np.abs(spot - lit).max(-1, keepdims=True)
+    half = resized(diff, w // 2, h // 2)
+    change = smear(half, 0.55 * unit / 2)
     alpha = resized(ramp(change, 0.012, 0.055), w, h)[..., 0].clip(0, 1)
+    if thing in ISOLATE_X:
+        left_cut, right_cut = ISOLATE_X[thing]
+        xn = (np.arange(w, dtype=np.float32) + 0.5) / w
+        if left_cut is not None:
+            alpha = alpha * ramp(xn, left_cut[0], left_cut[1])[None, :]
+        if right_cut is not None:
+            alpha = alpha * (1.0 - ramp(xn, right_cut[0], right_cut[1]))[None, :]
     rows, columns = np.where(alpha.max(1) > 0.01)[0], np.where(alpha.max(0) > 0.01)[0]
     x0, x1, y0, y1 = columns[0], columns[-1] + 1, rows[0], rows[-1] + 1
     yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
     edge = np.minimum(np.where(x0 > 0, xx - x0, 1e9), np.where(x1 < w, x1 - 1 - xx, 1e9))
     edge = np.minimum(edge, np.minimum(np.where(y0 > 0, yy - y0, 1e9), np.where(y1 < h, y1 - 1 - yy, 1e9)))
-    return spot[y0:y1, x0:x1], alpha[y0:y1, x0:x1] * ramp(edge, 0, 3 * unit), (int(x0), int(y0), int(x1 - x0), int(y1 - y0))
+    return spot[y0:y1, x0:x1], alpha[y0:y1, x0:x1] * ramp(edge, 0, 2.2 * unit), (int(x0), int(y0), int(x1 - x0), int(y1 - y0))
 
 
 def in_units(window, size):
@@ -195,11 +212,11 @@ if __name__ == '__main__':
     if LOOK:
         contact_sheet(pictures, LOOK)
     else:
-        save(pictures['dark'], os.path.join(OUT, 'room_dark.webp'), 84)
-        save(pictures['lit'], os.path.join(OUT, 'room_lit.webp'), 80)
+        save(pictures['dark'], os.path.join(OUT, 'room_dark.webp'), 92)
+        save(pictures['lit'], os.path.join(OUT, 'room_lit.webp'), 92)
         size, places = pictures['lit'].shape[1::-1], {}
         for thing in ('manual', 'dossiers', 'dealer'):
-            rgb, alpha, window = lit_part(pictures[thing], pictures['lit'])
-            save(rgb, os.path.join(OUT, f'room_{thing}.webp'), 78, alpha)
+            rgb, alpha, window = lit_part(pictures[thing], pictures['lit'], thing)
+            save(rgb, os.path.join(OUT, f'room_{thing}.webp'), 92, alpha)
             places[f'room_{thing}'] = {'window': in_units(window, size)}
         write_places(places)

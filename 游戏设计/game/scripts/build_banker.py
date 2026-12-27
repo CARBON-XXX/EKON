@@ -30,7 +30,7 @@ from build_back_room import P, Nodes, arg  # noqa: E402
 SOURCE = os.path.join(HERE, '..', 'public', 'assets', 'models', 'enemy_black_mist_hat.glb')
 HEAD_POS, HEAD_SCALE = (0.0, 1.24, 0.0), 1.38
 COAT_POS, COAT_SCALE = (0.0, 0.85, 0.0), 1.42
-FACE_TRIS, HAT_TRIS, BAND_TRIS, COAT_TRIS = 11000, 4200, 700, 9000
+FACE_TRIS, HAT_TRIS, BAND_TRIS, COAT_TRIS = 11000, 4200, 700, 10800
 REST = arms.rest_pose()
 LAMP = (0.26, 1.88, 2.00)
 ATLAS = int(arg('--atlas', 2048))
@@ -342,11 +342,19 @@ def upper_arm(side):
 
 def coat_field():
     """The body of the coat with a short cape over the shoulders. The sleeves that hang out from under it are build_arms.py's."""
-    f = Field((-0.80, 0.350, -0.330), (0.80, 1.262, 0.300), 0.0060)
+    f = Field((-0.80, -0.040, -0.330), (0.80, 1.262, 0.300), 0.0062)
     x, y, z, s = f.x, f.y, f.z, f.both()
     m = s.x
     front = ramp(z, -0.03, 0.05)
     d = f.ball((0, 0.545, -0.035), (0.385, 0.430, 0.195))
+    # Extended lower trenchcoat skirt descending cleanly beneath the tabletop (world Y ~ -1.80) so no angle reveals a floating hem
+    skirt_t = np.clip((0.545 - y) / 0.545, 0.0, 1.0)
+    skirt_rx = 0.385 + 0.055 * skirt_t
+    skirt_rz = 0.195 + 0.030 * skirt_t
+    skirt_rad = (np.sqrt((x / skirt_rx) ** 2 + ((z + 0.035) / skirt_rz) ** 2) - 1.0) * 0.24
+    skirt = smax(skirt_rad, np.maximum(y - 0.560, 0.005 - y), 0.035)
+    skirt = skirt - 0.0065 * np.sin(x * 22.0 + 0.8 * np.sin(y * 9.0)) * skirt_t * front
+    d = smin(d, skirt, 0.045)
     d = smin(d, s.rod((0.050, 0.888, -0.050), (0.405, 0.806, -0.035), 0.090, 0.104), 0.090)
     # Pulled out of the armpits and off the shoulders
     ax, ay = m - 0.330, y - 0.640
@@ -358,7 +366,7 @@ def coat_field():
 
     # Open at the front, and hollow
     vee = m - 0.140 * np.clip((y - 0.530) / 0.390, 0, 1.2)
-    hollow = np.maximum(vee, 0.010 - z)
+    hollow = np.maximum(np.maximum(vee, 0.010 - z), 0.525 - y)
     d = smax(d, -hollow, 0.006)
     lapel = np.maximum(d - 0.0190 - 0.010 * bump(m - 0.10, 0.06), np.maximum(inside(m, y, LAPEL), -z))
     d = smin(d, lapel, 0.0035)
@@ -423,7 +431,7 @@ def coat_masks(co):
     # The shoulder stays, the hem goes all the way with the arm; the body under it does not move at all
     follow = ramp(t, -0.120, 0.120) * (1 - ramp(r, 0.185, 0.235)) * ramp(x, 0.30, 0.40)
     return {'void': np.maximum(np.maximum((1 - ramp(vee, -0.012, -0.002)) * (1 - ramp(z, 0.012, 0.030)) * ramp(y, 0.5, 0.54), neck), sleeve),
-            'fade': 1 - ramp(y, 0.44, 0.60), '_follow': np.where(p[:, 0] < 0, -follow, follow)}
+            'fade': 1 - ramp(y, 0.06, 0.28), '_follow': np.where(p[:, 0] < 0, -follow, follow)}
 
 
 # --------------------------------------------------------------------------------------------------- materials

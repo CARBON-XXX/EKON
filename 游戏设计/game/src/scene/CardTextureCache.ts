@@ -12,6 +12,7 @@ import type {
 } from '../engine/types';
 import { CARD_CATALOG, CORRALITO_GATE_TOKEN, getEnemyRoleShortLabel } from '../engine/cards';
 import { getCardArtPath } from '../data/artManifest';
+import { getActiveVisualStyle, type VisualStyle } from '../settings/graphicsSettings';
 
 export interface CardTextureRequest {
   practiceFace?: CardDef;
@@ -47,7 +48,11 @@ const V3_CARD_H = 960;
 // Render GPU textures at 512×768 (-36% VRAM) while preserving 640×960 layout coordinates via ctx.scale
 const TEX_CARD_W = 512;
 const TEX_CARD_H = 768;
-const MAX_TEXTURE_CACHE_ENTRIES = 64;
+// Idle LRU cap: active (retained) textures are NEVER evicted while mounted on screen,
+// and 96 idle entries comfortably spans multi-turn hands/boards/previews without churn.
+const MAX_TEXTURE_CACHE_ENTRIES = 96;
+// Cover all 63 distinct card artworks without thrashing decoded WebP bitmaps mid-match.
+const MAX_IMAGE_CACHE_ENTRIES = 72;
 const CARD_TEX_ANISOTROPY = 4;
 
 // Dignified Chinese archival serif & KaiTi + Times New Roman typography (Req #1)
@@ -60,13 +65,126 @@ const FONT_TIMES = '"Times New Roman", Georgia, serif';
 const imageCache = new Map<string, HTMLImageElement>();
 const pendingLoads = new Map<string, Promise<HTMLImageElement | null>>();
 const textureCache = new Map<string, THREE.CanvasTexture>();
+const textureToKey = new Map<THREE.CanvasTexture, string>();
+const textureRefCounts = new Map<THREE.CanvasTexture, number>();
+const pendingDisposeTextures = new Set<THREE.CanvasTexture>();
 
 let cachedParchmentTile: HTMLCanvasElement | null = null;
 let cachedCurseParchmentTile: HTMLCanvasElement | null = null;
+let cachedParchmentStyle: VisualStyle | null = null;
+
+function disposeCanvasTexture(tex: THREE.CanvasTexture | undefined): void {
+  if (!tex) return;
+  textureToKey.delete(tex);
+  textureRefCounts.delete(tex);
+  pendingDisposeTextures.delete(tex);
+  const img = tex.image as HTMLCanvasElement | null | undefined;
+  tex.dispose();
+  if (img && typeof img.width === 'number' && typeof img.height === 'number') {
+    img.width = 0;
+    img.height = 0;
+  }
+}
+
+function evictIdleTextures(): void {
+  if (textureCache.size <= MAX_TEXTURE_CACHE_ENTRIES) return;
+  for (const [key, tex] of textureCache) {
+    if (textureCache.size <= MAX_TEXTURE_CACHE_ENTRIES) break;
+    if ((textureRefCounts.get(tex) ?? 0) > 0) continue;
+    textureCache.delete(key);
+    disposeCanvasTexture(tex);
+  }
+}
+
+/**
+ * Pins a cached card CanvasTexture while it is actively bound to a mounted 3D mesh or shader material.
+ * Retained textures are guaranteed never to be evicted or zeroed out by LRU pressure or cache purges.
+ */
+export function retainCardTexture(tex: THREE.CanvasTexture | null | undefined): void {
+  if (!tex) return;
+  textureRefCounts.set(tex, (textureRefCounts.get(tex) ?? 0) + 1);
+  pendingDisposeTextures.delete(tex);
+  const key = textureToKey.get(tex);
+  if (key !== undefined && textureCache.get(key) === tex) {
+    textureCache.delete(key);
+    textureCache.set(key, tex);
+  }
+}
+
+/**
+ * Releases one active reference to a cached card CanvasTexture.
+ * If the texture was queued for deferred disposal or idle cache entries exceed the LRU budget,
+ * idle textures are disposed immediately without affecting any still-visible cards.
+ */
+export function releaseCardTexture(tex: THREE.CanvasTexture | null | undefined): void {
+  if (!tex) return;
+  const current = textureRefCounts.get(tex) ?? 0;
+  if (current <= 1) {
+    textureRefCounts.delete(tex);
+    if (pendingDisposeTextures.has(tex)) {
+      pendingDisposeTextures.delete(tex);
+      disposeCanvasTexture(tex);
+    } else {
+      evictIdleTextures();
+    }
+  } else {
+    textureRefCounts.set(tex, current - 1);
+  }
+}
+
+/** Read-only diagnostic snapshot of cache occupancy & active retention counts. */
+export function getCardTextureCacheStats(): {
+  cachedCount: number;
+  retainedCount: number;
+  pendingDisposeCount: number;
+} {
+  return {
+    cachedCount: textureCache.size,
+    retainedCount: textureRefCounts.size,
+    pendingDisposeCount: pendingDisposeTextures.size,
+  };
+}
+
+/** Releases all idle cached card CanvasTextures, backing canvases, parchment tiles, and decoded source images. */
+export function purgeCardTextureCache(): void {
+  const entries = Array.from(textureCache.entries());
+  textureCache.clear();
+  for (const [, tex] of entries) {
+    textureToKey.delete(tex);
+    if ((textureRefCounts.get(tex) ?? 0) > 0) {
+      pendingDisposeTextures.add(tex);
+    } else {
+      disposeCanvasTexture(tex);
+    }
+  }
+  imageCache.clear();
+  if (cachedParchmentTile) {
+    cachedParchmentTile.width = 0;
+    cachedParchmentTile.height = 0;
+    cachedParchmentTile = null;
+  }
+  if (cachedCurseParchmentTile) {
+    cachedCurseParchmentTile.width = 0;
+    cachedCurseParchmentTile.height = 0;
+    cachedCurseParchmentTile = null;
+  }
+  cachedParchmentStyle = null;
+}
+
+function touchImageCache(src: string, img: HTMLImageElement): void {
+  imageCache.delete(src);
+  imageCache.set(src, img);
+  while (imageCache.size > MAX_IMAGE_CACHE_ENTRIES) {
+    const oldest = imageCache.keys().next().value;
+    if (oldest === undefined) break;
+    imageCache.delete(oldest);
+  }
+}
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   const existing = imageCache.get(src);
   if (existing && existing.complete && existing.naturalWidth > 0) {
+    touchImageCache(src, existing);
     return Promise.resolve(existing);
   }
   const pending = pendingLoads.get(src);
@@ -80,7 +198,7 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      imageCache.set(src, img);
+      touchImageCache(src, img);
       pendingLoads.delete(src);
       resolve(img);
     };
@@ -230,6 +348,20 @@ function resolveCardMeta(cardId: CardId, practiceFace?: CardDef): ResolvedCardMe
  * with muted bronze guilloché watermark, weathered vellum patina, and feathered paper edge.
  */
 function getParchmentLayer(isCurse: boolean): HTMLCanvasElement {
+  const style = getActiveVisualStyle();
+  if (cachedParchmentStyle !== style) {
+    if (cachedParchmentTile) {
+      cachedParchmentTile.width = 0;
+      cachedParchmentTile.height = 0;
+      cachedParchmentTile = null;
+    }
+    if (cachedCurseParchmentTile) {
+      cachedCurseParchmentTile.width = 0;
+      cachedCurseParchmentTile.height = 0;
+      cachedCurseParchmentTile = null;
+    }
+    cachedParchmentStyle = style;
+  }
   if (!isCurse && cachedParchmentTile) return cachedParchmentTile;
   if (isCurse && cachedCurseParchmentTile) return cachedCurseParchmentTile;
 
@@ -276,11 +408,21 @@ function getParchmentLayer(isCurse: boolean): HTMLCanvasElement {
     const by = startY + rand() * (H - startY);
     const br = 24 + rand() * 72;
     const blotch = ctx.createRadialGradient(bx, by, 2, bx, by, br);
+    const gritty = style === 'gritty';
     if (isCurse) {
-      blotch.addColorStop(0, 'rgba(116, 26, 22, 0.065)');
+      blotch.addColorStop(0, gritty ? 'rgba(116, 26, 22, 0.11)' : 'rgba(116, 26, 22, 0.065)');
       blotch.addColorStop(1, 'rgba(116, 26, 22, 0)');
     } else {
-      blotch.addColorStop(0, i % 3 === 0 ? 'rgba(104, 78, 48, 0.055)' : 'rgba(248, 243, 232, 0.05)');
+      blotch.addColorStop(
+        0,
+        i % 3 === 0
+          ? gritty
+            ? 'rgba(104, 78, 48, 0.09)'
+            : 'rgba(104, 78, 48, 0.055)'
+          : gritty
+            ? 'rgba(248, 243, 232, 0.08)'
+            : 'rgba(248, 243, 232, 0.05)',
+      );
       blotch.addColorStop(1, 'rgba(104, 78, 48, 0)');
     }
     ctx.fillStyle = blotch;
@@ -387,37 +529,52 @@ function drawCoverImage(
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 
-function wrapTextLines(
+function wrapParagraphLines(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
-  maxLines: number,
 ): string[] {
-  const isCJK = /[\u4e00-\u9fff]/.test(text);
-  const tokens = isCJK ? Array.from(text) : text.split(/\s+/);
+  const paragraphs = text.split(/\r?\n/);
   const lines: string[] = [];
-  let current = '';
+  const trailingPunct = /^[，。、；：！？”’》」』】%),.!?;:)\]]$/;
 
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    const sep = isCJK || current.length === 0 ? '' : ' ';
-    const candidate = current + sep + tok;
-    if (ctx.measureText(candidate).width <= maxWidth) {
-      current = candidate;
-    } else {
-      if (current) lines.push(current);
-      current = tok;
-      if (lines.length >= maxLines) break;
+  for (const para of paragraphs) {
+    const trimmed = para.trim();
+    if (!trimmed) continue;
+    const isCJK = /[\u4e00-\u9fff]/.test(trimmed);
+    const tokens = isCJK
+      ? (trimmed.match(/[A-Za-z0-9.,%+\-–—/]+|./g) ?? [])
+      : trimmed.split(/\s+/);
+    let current = '';
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const sep = isCJK || current.length === 0 ? '' : ' ';
+      const candidate = current + sep + tok;
+      if (
+        current.length > 0 &&
+        ctx.measureText(candidate).width > maxWidth &&
+        !trailingPunct.test(tok)
+      ) {
+        lines.push(current);
+        current = tok;
+      } else if (current.length === 0 && ctx.measureText(tok).width > maxWidth) {
+        // Break an extra-long single token cleanly without overflowing
+        let chunk = '';
+        for (const ch of Array.from(tok)) {
+          if (chunk && ctx.measureText(chunk + ch).width > maxWidth) {
+            lines.push(chunk);
+            chunk = ch;
+          } else {
+            chunk += ch;
+          }
+        }
+        current = chunk;
+      } else {
+        current = candidate;
+      }
     }
-  }
-  if (current && lines.length < maxLines) {
-    lines.push(current);
-  }
-  if (lines.length === maxLines && tokens.length > 0) {
-    const last = lines[maxLines - 1];
-    if (ctx.measureText(last).width > maxWidth - 6) {
-      lines[maxLines - 1] = last.slice(0, Math.max(1, last.length - 1)) + '…';
-    }
+    if (current) lines.push(current);
   }
   return lines;
 }
@@ -434,7 +591,7 @@ function fitSingleLine(
   let fz = baseSize;
   ctx.font = `${weight} ${fz}px ${fontFamily}`;
   while (fz > minSize && ctx.measureText(text).width > maxWidth) {
-    fz -= 1;
+    fz -= 0.5;
     ctx.font = `${weight} ${fz}px ${fontFamily}`;
   }
   return fz;
@@ -635,21 +792,25 @@ function drawArtDecoOctagonSeal(
   ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
   ctx.shadowBlur = 4;
 
-  const valSize = topText.length >= 5
+  const topIsCjk = /[\u4e00-\u9fff]/.test(topText);
+  const topFont = topIsCjk ? FONT_SONGTI : FONT_TIMES;
+  const baseValSize = topText.length >= 5
     ? Math.round(radius * 0.44)
     : topText.length >= 4
       ? Math.round(radius * 0.54)
-      : /[\u4e00-\u9fff]/.test(topText) && topText.length >= 2
+      : topIsCjk && topText.length >= 2
         ? Math.round(radius * 0.66)
         : Math.round(radius * 0.76);
+  fitSingleLine(ctx, topText, innerR * 1.65, baseValSize, Math.round(radius * 0.26), topFont, 'bold');
   ctx.fillStyle = options.valueColor ?? '#F5EFE2';
-  ctx.font = `bold ${valSize}px ${/[\u4e00-\u9fff]/.test(topText) ? FONT_SONGTI : FONT_TIMES}`;
   ctx.fillText(topText, cx, bottomText ? cy - radius * 0.16 : cy + 2);
 
   if (bottomText) {
-    const subSize = bottomText.length > 3 ? Math.round(radius * 0.28) : Math.round(radius * 0.36);
+    const subIsCjk = /[\u4e00-\u9fff]/.test(bottomText);
+    const subFont = subIsCjk ? FONT_SONGTI : FONT_TIMES;
+    const baseSubSize = bottomText.length > 3 ? Math.round(radius * 0.28) : Math.round(radius * 0.36);
+    fitSingleLine(ctx, bottomText, innerR * 1.48, baseSubSize, Math.round(radius * 0.18), subFont, 'bold');
     ctx.fillStyle = options.subColor ?? '#D8C8AB';
-    ctx.font = `bold ${subSize}px ${FONT_TIMES}`;
     ctx.fillText(bottomText, cx, cy + radius * 0.42);
   }
   ctx.restore();
@@ -784,12 +945,12 @@ export function renderV3CardToCanvas(
 
   if (isEn) {
     const titleUpper = meta.nameEn.toUpperCase();
-    fitSingleLine(ctx, titleUpper, headerMaxW, 44, 24, FONT_TIMES);
+    fitSingleLine(ctx, titleUpper, headerMaxW, 44, 18, FONT_TIMES);
     ctx.fillStyle = '#F2EBDC';
     ctx.fillText(titleUpper, headerCenterX, 72);
 
     const subText = (meta.def?.subtitle.en ?? meta.typeLabelEn).toUpperCase();
-    fitSingleLine(ctx, subText, headerMaxW - 54, 18, 12, FONT_TIMES, '600');
+    fitSingleLine(ctx, subText, headerMaxW - 54, 18, 11, FONT_TIMES, '600');
     const subW = ctx.measureText(subText).width;
     ctx.fillStyle = '#C9BC9F';
     ctx.fillText(subText, headerCenterX, 122);
@@ -808,13 +969,13 @@ export function renderV3CardToCanvas(
   } else {
     const zhLen = Array.from(meta.nameZh).length;
     const baseZhSize = zhLen >= 7 ? 42 : zhLen === 6 ? 48 : zhLen === 5 ? 54 : 60;
-    fitSingleLine(ctx, meta.nameZh, headerMaxW, baseZhSize, 32, FONT_SONGTI);
+    fitSingleLine(ctx, meta.nameZh, headerMaxW, baseZhSize, 24, FONT_SONGTI);
     const zhW = ctx.measureText(meta.nameZh).width;
     ctx.fillStyle = '#F2EBDC';
     ctx.fillText(meta.nameZh, headerCenterX, 74);
 
     const enUpper = meta.nameEn.toUpperCase();
-    fitSingleLine(ctx, enUpper, Math.max(zhW + 30, 320), 22, 14, FONT_TIMES, '600');
+    fitSingleLine(ctx, enUpper, Math.min(headerMaxW - 24, Math.max(zhW + 30, 320)), 22, 12, FONT_TIMES, '600');
     const enW = ctx.measureText(enUpper).width;
     ctx.fillStyle = '#CBBFA5';
     ctx.fillText(enUpper, headerCenterX, 126);
@@ -982,9 +1143,10 @@ export function renderV3CardToCanvas(
   if (centerStatusTags.length > 0) {
     const pillText = centerStatusTags.join(' · ');
     ctx.save();
-    ctx.font = `bold ${isEn ? 21 : 23}px ${isEn ? FONT_TIMES : FONT_SONGTI}`;
-    const pillW = Math.min(276, ctx.measureText(pillText).width + 30);
-    const pillH = 38;
+    const pillFont = isEn ? FONT_TIMES : FONT_SONGTI;
+    const pillFz = fitSingleLine(ctx, pillText, 252, isEn ? 20 : 22, 13, pillFont, 'bold');
+    const pillW = Math.min(276, ctx.measureText(pillText).width + 28);
+    const pillH = 36;
     const px = V3_CARD_W * 0.5 - pillW * 0.5;
     const py = waistY - pillH * 0.5;
     ctx.fillStyle = isEnemy ? 'rgba(62, 16, 15, 0.92)' : 'rgba(18, 36, 48, 0.92)';
@@ -993,83 +1155,138 @@ export function renderV3CardToCanvas(
     ctx.lineWidth = 2.4;
     ctx.strokeRect(px, py, pillW, pillH);
     ctx.fillStyle = '#F7ECD2';
+    ctx.font = `bold ${pillFz}px ${pillFont}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(pillText, V3_CARD_W * 0.5, waistY + 1, pillW - 14);
+    ctx.fillText(pillText, V3_CARD_W * 0.5, waistY + 1);
     ctx.restore();
   }
 
   // =========================================================================
-  // LAYER 6: Structured One-Effect-Per-Line Details (Req #9: 中文名称（缩写）)
+  // LAYER 6: Left-Aligned Multi-Line Effects + Smaller Historical Note (Req #1 & #2)
   // =========================================================================
-  const rawLines = isEn ? meta.effectLinesEn : meta.effectLinesZh;
-  const historyText = isEn ? meta.historyEn : meta.historyZh;
-  const textMaxW = V3_CARD_W - 74;
+  const rawLines = (isEn ? meta.effectLinesEn : meta.effectLinesZh).filter((s) => s.trim().length > 0);
+  const historyText = (isEn ? meta.historyEn : meta.historyZh).trim();
+  const textLeftX = 46;
+  const textMaxW = V3_CARD_W - textLeftX * 2; // 548px inside card borders
+  const zoneTop = 640;
+  const zoneBot = 930; // clear of bottom antique-gold trim & filigree ticks
+  const zoneMaxH = zoneBot - zoneTop;
+
+  const effectFont = isEn ? FONT_TIMES : FONT_SONGTI;
+  const historyFont = isEn ? FONT_TIMES : FONT_KAITI;
+
+  let effectFz = rawLines.length >= 3 ? (isEn ? 19 : 22) : (isEn ? 20.5 : 23.5);
+  const minEffectFz = isEn ? 14 : 16;
+  let histFz = isEn ? 15 : 17;
+  const minHistFz = isEn ? 11.5 : 12.5;
+
+  const measureBodyLayout = (eFz: number, hFz: number) => {
+    const bulletIndent = Math.round(eFz * 0.95);
+    const eLineH = Math.round(eFz * 1.32);
+    const itemGap = Math.round(eFz * 0.24);
+    ctx.font = `bold ${eFz}px ${effectFont}`;
+    const wrappedEffects = rawLines.map((item) =>
+      wrapParagraphLines(ctx, item, textMaxW - bulletIndent),
+    );
+    const effectLineCount = wrappedEffects.reduce((acc, lines) => acc + lines.length, 0);
+    const effectH =
+      effectLineCount * eLineH + Math.max(0, wrappedEffects.length - 1) * itemGap;
+
+    const divTopGap = 11;
+    const divBotGap = 11;
+    const hLineH = Math.round(hFz * 1.3);
+    ctx.font = `600 ${hFz}px ${historyFont}`;
+    const wrappedHist = historyText ? wrapParagraphLines(ctx, historyText, textMaxW) : [];
+    const histH = wrappedHist.length * hLineH;
+    const totalH = effectH + (wrappedHist.length > 0 ? divTopGap + divBotGap + histH : 0);
+    return {
+      bulletIndent,
+      eLineH,
+      itemGap,
+      wrappedEffects,
+      effectH,
+      divTopGap,
+      divBotGap,
+      hLineH,
+      wrappedHist,
+      totalH,
+    };
+  };
+
+  let layout = measureBodyLayout(effectFz, histFz);
+  while (layout.totalH > zoneMaxH && (effectFz > minEffectFz || histFz > minHistFz)) {
+    if (histFz > minHistFz) {
+      histFz = Math.max(minHistFz, histFz - 0.5);
+    }
+    if (layout.totalH > zoneMaxH && effectFz > minEffectFz) {
+      effectFz = Math.max(minEffectFz, effectFz - 0.5);
+      // Keep description noticeably smaller than effect text
+      histFz = Math.min(histFz, Math.max(minHistFz, Number((effectFz * 0.74).toFixed(1))));
+    }
+    layout = measureBodyLayout(effectFz, histFz);
+  }
+
+  // Last-resort clamp so no card ever bleeds past zoneBot even on unexpectedly huge text
+  while (layout.totalH > zoneMaxH && (effectFz > 11 || histFz > 9.5)) {
+    if (histFz > 9.5) histFz -= 0.5;
+    if (effectFz > 11) effectFz -= 0.5;
+    layout = measureBodyLayout(effectFz, histFz);
+  }
+
+  const spareY = Math.max(0, zoneMaxH - layout.totalH);
+  const startY = zoneTop + Math.min(14, Math.round(spareY * 0.25));
 
   ctx.save();
-  ctx.textAlign = 'center';
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.fillStyle = isCurse ? '#EFE6D8' : '#19130E';
+  ctx.font = `bold ${effectFz}px ${effectFont}`;
 
-  // Pick a crisp uniform font size across all lines so every effect sits cleanly on its own line!
-  const baseLineSize = rawLines.length >= 4 ? (isEn ? 21 : 25) : rawLines.length === 3 ? (isEn ? 23 : 28) : isEn ? 26 : 31;
-  let uniformFz = baseLineSize;
-  for (const line of rawLines) {
-    const fitted = fitSingleLine(ctx, line, textMaxW, uniformFz, isEn ? 17 : 20, FONT_KAITI, 'bold');
-    uniformFz = Math.min(uniformFz, fitted);
+  let curY = startY;
+  const bulletHalf = Math.max(2.6, effectFz * 0.16);
+  layout.wrappedEffects.forEach((lines, itemIdx) => {
+    if (itemIdx > 0) curY += layout.itemGap;
+    lines.forEach((line, lineIdx) => {
+      if (lineIdx === 0) {
+        const bx = textLeftX + bulletHalf + 1;
+        const by = curY + Math.round(effectFz * 0.58);
+        ctx.save();
+        ctx.fillStyle = isCurse ? '#D96A5C' : '#8E1B16';
+        ctx.beginPath();
+        ctx.moveTo(bx, by - bulletHalf);
+        ctx.lineTo(bx + bulletHalf, by);
+        ctx.lineTo(bx, by + bulletHalf);
+        ctx.lineTo(bx - bulletHalf, by);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillText(line, textLeftX + layout.bulletIndent, curY);
+      curY += layout.eLineH;
+    });
+  });
+
+  if (layout.wrappedHist.length > 0) {
+    const divY = curY + layout.divTopGap;
+    const divGrad = ctx.createLinearGradient(textLeftX, divY, V3_CARD_W - textLeftX, divY);
+    divGrad.addColorStop(0, isCurse ? 'rgba(196, 166, 118, 0.78)' : 'rgba(124, 98, 62, 0.85)');
+    divGrad.addColorStop(0.65, isCurse ? 'rgba(176, 146, 102, 0.45)' : 'rgba(124, 98, 62, 0.55)');
+    divGrad.addColorStop(1, 'rgba(138, 111, 70, 0)');
+    ctx.strokeStyle = divGrad;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(textLeftX, divY);
+    ctx.lineTo(V3_CARD_W - textLeftX, divY);
+    ctx.stroke();
+
+    const histStartY = divY + layout.divBotGap;
+    ctx.font = `600 ${histFz}px ${historyFont}`;
+    ctx.fillStyle = isCurse ? '#B3A496' : '#4E3F31';
+    layout.wrappedHist.forEach((line, idx) => {
+      ctx.fillText(line, textLeftX, histStartY + idx * layout.hLineH);
+    });
   }
-  ctx.font = `bold ${uniformFz}px ${FONT_KAITI}`;
-
-  const lineH = Math.round(uniformFz * 1.42);
-  const blockH = rawLines.length * lineH;
-  const effectZoneTop = 642;
-  const effectZoneBot = 824;
-  const effectStartY = Math.max(
-    effectZoneTop,
-    Math.round((effectZoneTop + effectZoneBot - blockH) * 0.5),
-  );
-
-  rawLines.forEach((line, idx) => {
-    ctx.fillText(line, V3_CARD_W * 0.5, effectStartY + idx * lineH, textMaxW);
-  });
-
-  // Tapered patinated-bronze divider with center lozenge diamond
-  const divY = Math.min(846, Math.max(826, effectStartY + blockH + 10));
-  const divGrad = ctx.createLinearGradient(88, divY, V3_CARD_W - 88, divY);
-  divGrad.addColorStop(0, 'rgba(138, 111, 70, 0)');
-  divGrad.addColorStop(0.2, isCurse ? 'rgba(176, 146, 102, 0.65)' : 'rgba(124, 98, 62, 0.78)');
-  divGrad.addColorStop(0.5, isCurse ? 'rgba(196, 166, 118, 0.85)' : 'rgba(140, 110, 68, 0.9)');
-  divGrad.addColorStop(0.8, isCurse ? 'rgba(176, 146, 102, 0.65)' : 'rgba(124, 98, 62, 0.78)');
-  divGrad.addColorStop(1, 'rgba(138, 111, 70, 0)');
-  ctx.strokeStyle = divGrad;
-  ctx.lineWidth = 2.0;
-  ctx.beginPath();
-  ctx.moveTo(88, divY);
-  ctx.lineTo(V3_CARD_W * 0.5 - 12, divY);
-  ctx.moveTo(V3_CARD_W * 0.5 + 12, divY);
-  ctx.lineTo(V3_CARD_W - 88, divY);
-  ctx.stroke();
-
-  ctx.strokeStyle = isCurse ? '#B89A68' : '#856940';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.moveTo(V3_CARD_W * 0.5, divY - 6);
-  ctx.lineTo(V3_CARD_W * 0.5 + 8, divY);
-  ctx.lineTo(V3_CARD_W * 0.5, divY + 6);
-  ctx.lineTo(V3_CARD_W * 0.5 - 8, divY);
-  ctx.closePath();
-  ctx.stroke();
-
-  // Muted sepia-slate historical note
-  const histFz = isEn ? 18 : 21;
-  ctx.font = `600 ${histFz}px ${FONT_KAITI}`;
-  ctx.fillStyle = isCurse ? '#B3A496' : '#4E3F31';
-  const histLines = wrapTextLines(ctx, historyText, textMaxW - 8, 2);
-  const histLineH = Math.round(histFz * 1.3);
-  const histStartY = divY + 14;
-  histLines.forEach((line, idx) => {
-    ctx.fillText(line, V3_CARD_W * 0.5, histStartY + idx * histLineH);
-  });
   ctx.restore();
 
   // Subtle physical cardstock edge sheen
@@ -1261,18 +1478,18 @@ function touchCachedTexture(key: string): THREE.CanvasTexture | undefined {
 function setCachedTexture(key: string, tex: THREE.CanvasTexture): void {
   const prev = textureCache.get(key);
   if (prev && prev !== tex) {
-    prev.dispose();
+    textureToKey.delete(prev);
+    if ((textureRefCounts.get(prev) ?? 0) > 0) {
+      pendingDisposeTextures.add(prev);
+    } else {
+      disposeCanvasTexture(prev);
+    }
   }
   textureCache.delete(key);
   textureCache.set(key, tex);
+  textureToKey.set(tex, key);
 
-  while (textureCache.size > MAX_TEXTURE_CACHE_ENTRIES) {
-    const oldestKey = textureCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    const oldestTex = textureCache.get(oldestKey);
-    textureCache.delete(oldestKey);
-    oldestTex?.dispose();
-  }
+  evictIdleTextures();
 }
 
 /**
@@ -1282,6 +1499,7 @@ function setCachedTexture(key: string, tex: THREE.CanvasTexture): void {
 export function getOrCreateCardTexture(req: CardTextureRequest): THREE.CanvasTexture {
   const meta = resolveCardMeta(req.cardId, req.practiceFace);
   const key = [
+    getActiveVisualStyle(),
     req.practiceFace?.effectSummary.zh ?? 'v34',
     req.cardId,
     req.lang,
@@ -1318,7 +1536,9 @@ export function getOrCreateCardTexture(req: CardTextureRequest): THREE.CanvasTex
 
   if (!imageCache.has(meta.artPath)) {
     void loadImage(meta.artPath).then(() => {
-      if (textureCache.get(key) !== tex) return;
+      const img = tex.image as HTMLCanvasElement | null | undefined;
+      if (!img || img.width === 0 || img.height === 0) return;
+      if (textureCache.get(key) !== tex && (textureRefCounts.get(tex) ?? 0) === 0) return;
       renderV3CardToCanvas(canvas, req);
       tex.needsUpdate = true;
     });
@@ -1422,35 +1642,48 @@ export function getOrCreateFinalReckoningTexture(
             ? 'Real Output (RO)'
             : '实体产出（RO）';
 
-    ctx.fillStyle = '#EFE6D5';
-    ctx.font = `bold 30px ${FONT_KAITI}`;
-    ctx.fillText(
+    const bodyLeft = 56;
+    const bodyMaxW = W - bodyLeft * 2;
+    const bodyFont = isEn ? FONT_TIMES : FONT_KAITI;
+    const drawReckoningLine = (text: string, color: string, y: number, baseFz: number) => {
+      const fz = fitSingleLine(ctx, text, bodyMaxW, baseFz, 16, bodyFont, 'bold');
+      ctx.fillStyle = color;
+      ctx.font = `bold ${fz}px ${bodyFont}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(text, bodyLeft, y);
+    };
+
+    drawReckoningLine(
       isEn
         ? `Containment: Pressure ≤ ${crisisThreshold.targetP}`
         : `化解阈值：压力 ≤ ${crisisThreshold.targetP}`,
-      W * 0.5,
-      592,
+      '#EFE6D5',
+      574,
+      isEn ? 23 : 26,
     );
 
-    ctx.fillStyle = '#F2867A';
-    ctx.font = `bold 30px ${FONT_KAITI}`;
-    ctx.fillText(
+    drawReckoningLine(
       isEn
         ? `Collapse Limit: Pressure > ${crisisThreshold.maxControlP}`
         : `失控红线：压力 > ${crisisThreshold.maxControlP}`,
-      W * 0.5,
-      652,
+      '#F2867A',
+      628,
+      isEn ? 23 : 26,
     );
 
+    const lossText = isEn
+      ? `Turn-End Loss: -${bossAttack.netStatueDamage} ${statLabel}`
+      : `回合末扣减：${statLabel} -${bossAttack.netStatueDamage}`;
+    const lossFz = isEn ? 21 : 24;
+    ctx.font = `bold ${lossFz}px ${bodyFont}`;
+    const lossLines = wrapParagraphLines(ctx, lossText, bodyMaxW);
     ctx.fillStyle = '#DEC8A4';
-    ctx.font = `bold 27px ${FONT_KAITI}`;
-    ctx.fillText(
-      isEn
-        ? `Turn-End Loss: -${bossAttack.netStatueDamage} ${statLabel}`
-        : `回合末扣减：${statLabel} -${bossAttack.netStatueDamage}`,
-      W * 0.5,
-      740,
-    );
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    lossLines.forEach((line, idx) => {
+      ctx.fillText(line, bodyLeft, 704 + idx * Math.round(lossFz * 1.32));
+    });
 
     const pillLabel =
       crisisThreshold.status === 'contained'
@@ -1464,9 +1697,12 @@ export function getOrCreateFinalReckoningTexture(
           : isEn
             ? 'STATUS: EXCEEDS LIMIT'
             : '当前状态：超过失控红线';
+    const pillFz = fitSingleLine(ctx, pillLabel, bodyMaxW, isEn ? 24 : 28, 17, isEn ? FONT_TIMES : FONT_SONGTI, 'bold');
     ctx.fillStyle = statusColor;
-    ctx.font = `bold 32px ${FONT_SONGTI}`;
-    ctx.fillText(pillLabel, W * 0.5, 842);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = `bold ${pillFz}px ${isEn ? FONT_TIMES : FONT_SONGTI}`;
+    ctx.fillText(pillLabel, bodyLeft, 842);
 
     ctx.restore();
   }
@@ -1631,15 +1867,23 @@ export function getOrCreateUndoCardTexture(
       },
     );
 
-    // Layer 6: Lower Parchment Guidance Copy
+    // Layer 6: Lower Parchment Guidance Copy (left-aligned inside border)
+    const undoLeft = 48;
+    const undoMaxW = W - undoLeft * 2;
+    const undoBodyFont = isEn ? FONT_TIMES : FONT_KAITI;
+    const undoHeadFont = isEn ? FONT_TIMES : FONT_SONGTI;
+
     ctx.save();
-    ctx.textAlign = 'center';
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#1A1510';
-    ctx.font = `bold ${isEn ? 32 : 36}px ${FONT_SONGTI}`;
-    ctx.fillText(isEn ? 'Retract Played Policy' : '撤回已出政策', W * 0.5, 658);
+    const undoHead = isEn ? 'Retract Played Policy' : '撤回已出政策';
+    const undoHeadFz = fitSingleLine(ctx, undoHead, undoMaxW, isEn ? 26 : 30, 18, undoHeadFont, 'bold');
+    ctx.font = `bold ${undoHeadFz}px ${undoHeadFont}`;
+    ctx.fillText(undoHead, undoLeft, 654);
 
-    ctx.font = `bold ${isEn ? 23 : 26}px ${FONT_KAITI}`;
+    const bodyFz = isEn ? 19.5 : 22;
+    ctx.font = `bold ${bodyFz}px ${undoBodyFont}`;
     ctx.fillStyle = '#2C2318';
     const bodyLine = enabled
       ? isEn
@@ -1648,28 +1892,37 @@ export function getOrCreateUndoCardTexture(
       : isEn
         ? 'No policy cards played this turn yet'
         : '本回合尚未打出可撤回的政策牌';
-    ctx.fillText(bodyLine, W * 0.5, 722, W - 84);
+    const bodyLines = wrapParagraphLines(ctx, bodyLine, undoMaxW);
+    const bodyLineH = Math.round(bodyFz * 1.34);
+    let undoY = 704;
+    bodyLines.forEach((line) => {
+      ctx.fillText(line, undoLeft, undoY);
+      undoY += bodyLineH;
+    });
 
     // Subtle divider + archival footer
+    const undoDivY = Math.max(788, undoY + 14);
     ctx.strokeStyle = 'rgba(130, 102, 58, 0.65)';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(104, 804);
-    ctx.lineTo(W - 104, 804);
+    ctx.moveTo(undoLeft, undoDivY);
+    ctx.lineTo(W - undoLeft, undoDivY);
     ctx.stroke();
 
-    ctx.font = `600 ${isEn ? 20 : 22}px ${FONT_KAITI}`;
+    const footFz = isEn ? 15.5 : 17.5;
+    ctx.font = `600 ${footFz}px ${undoBodyFont}`;
     ctx.fillStyle = '#4B3E2E';
-    ctx.fillText(
-      isEn
-        ? `${safeCount} played ${safeCount === 1 ? 'policy' : 'policies'} available`
-        : safeCount > 0
-          ? `当前可撤回 ${safeCount} 张本回合政策牌`
-          : '出牌后可随时撤回并还原指标与敌方牌',
-      W * 0.5,
-      834,
-      W - 84,
-    );
+    const footText = isEn
+      ? `${safeCount} played ${safeCount === 1 ? 'policy' : 'policies'} available`
+      : safeCount > 0
+        ? `当前可撤回 ${safeCount} 张本回合政策牌`
+        : '出牌后可随时撤回并还原指标与敌方牌';
+    const footLines = wrapParagraphLines(ctx, footText, undoMaxW);
+    let footY = undoDivY + 14;
+    footLines.forEach((line) => {
+      ctx.fillText(line, undoLeft, footY);
+      footY += Math.round(footFz * 1.32);
+    });
     ctx.restore();
 
     // Nothing to take back: 40% less saturation plus a thin slate veil. The rest of the dimming is done by

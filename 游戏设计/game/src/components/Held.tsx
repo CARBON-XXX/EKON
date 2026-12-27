@@ -1,6 +1,9 @@
-import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { audioDirector } from '../audio/AudioDirector';
 import plan from '../data/heldPictures.json';
+import { coverIsHere } from '../net/delivery';
+import { getActiveVisualStyle, subscribeVisualStyle } from '../settings/graphicsSettings';
+import { filmGrain } from './filmGrain';
 import { at, type Box } from './SiteBackdrop';
 import './battleHud.css';
 import './site.css';
@@ -126,6 +129,9 @@ export const Held: React.FC<HeldProps> = ({ open, label, picture: name, testId, 
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, covered]);
 
+  const visualStyle = useSyncExternalStore(subscribeVisualStyle, getActiveVisualStyle);
+  const grainBg = useMemo(() => (visualStyle === 'gritty' ? filmGrain(1) : 'none'), [visualStyle]);
+
   if ((!open && !falling) || !last.current) return null;
   const shown = last.current;
   const { body } = PHOTOGRAPHS[shown.name];
@@ -155,11 +161,12 @@ export const Held: React.FC<HeldProps> = ({ open, label, picture: name, testId, 
     >
       <Lying.Provider value={shown.name}>
         <div className="held-table">
-          <img className="held-photo" src={picture(shown.name)} alt="" draggable={false} />
+          <img className="held-photo" src={picture(shown.name)} alt="" draggable={false} decoding="async" />
           <i className="held-body" style={{ clipPath: polygon(body, -100, -50) }} aria-hidden="true" />
           {shown.children}
         </div>
       </Lying.Provider>
+      {visualStyle === 'gritty' && <i className="held-grain" style={{ backgroundImage: grainBg }} aria-hidden="true" />}
     </div>
   );
 };
@@ -232,12 +239,14 @@ export const Print: React.FC<
   }>
 > = ({ on, box, ink = 'press', className = '', style, lean = 0, loose = false, children, ...rest }) => {
   const name = useContext(Lying);
+  const visualStyle = useSyncExternalStore(subscribeVisualStyle, getActiveVisualStyle);
   const surface = PHOTOGRAPHS[name].prints[on];
   const [w, h] = box ? [box[2], box[3]] : surface.size;
   const id = `ink${useId().replace(/\W/g, '')}`;
   const sheet = useRef<HTMLDivElement>(null);
   const [unit, setUnit] = useState(0);
-  const plain = !PRESSES || loose || (ink === 'flat' && !surface.bend);
+  // In 'clean' mode, skip heavy multi-stage SVG feDisplacementMap/feTile/feGaussianBlur filters for razor-sharp typography & huge compositor RAM savings
+  const plain = !PRESSES || loose || visualStyle === 'clean' || (ink === 'flat' && !surface.bend);
   useLayoutEffect(() => {
     if (plain || !sheet.current) return;
     const el = sheet.current;
@@ -247,7 +256,7 @@ export const Print: React.FC<
     watch.observe(el);
     return () => watch.disconnect();
   }, [plain, w]);
-  const [wander, soft, slope, foot] = INK[name === 'file' && ink === 'press' ? 'archive' : ink];
+  const [wander, soft, slope, foot] = INK[visualStyle === 'gritty' ? ink : name === 'file' && ink === 'press' ? 'archive' : ink];
   const px = (v: number) => Math.round(v * unit * 100) / 100;
   return (
     <div ref={sheet} className={`print ${className}`} data-ink={ink} style={{ ...laid(surface, box, lean), ...style }} {...rest}>
@@ -398,9 +407,12 @@ export const PushButton: React.FC<{
 };
 
 /** A sheet that hangs on a cord over the table: a leaf of the manual, a slip, the pause */
-export const Hung: React.FC<React.PropsWithChildren<{ of: 'page' | 'slip'; body?: string } & React.HTMLAttributes<HTMLElement>>> = ({
+export const Hung: React.FC<
+  React.PropsWithChildren<{ of: 'page' | 'slip'; body?: string; loose?: boolean } & React.HTMLAttributes<HTMLElement>>
+> = ({
   of,
   body = '',
+  loose = false,
   className = '',
   children,
   ...rest
@@ -410,7 +422,7 @@ export const Hung: React.FC<React.PropsWithChildren<{ of: 'page' | 'slip'; body?
     <aside className={`hung ${className}`} style={{ '--w': prints.page.size[0], '--h': prints.page.size[1] } as React.CSSProperties} {...rest}>
       <Lying.Provider value={of}>
         <img className="held-part" style={at([box[0], box[1], box[2] - box[0], box[3] - box[1]])} src={picture(of)} alt="" draggable={false} />
-        <Print on="page" className={body}>
+        <Print on="page" className={body} loose={loose}>
           {children}
         </Print>
       </Lying.Provider>
@@ -418,32 +430,15 @@ export const Hung: React.FC<React.PropsWithChildren<{ of: 'page' | 'slip'; body?
   );
 };
 
-const kept: HTMLImageElement[] = [];
-
-const get = (files: string[]) => {
-  for (const file of files) {
-    const image = new Image();
-    image.src = `./assets/site/${file}`;
-    kept.push(image);
-  }
-};
-const filesOf = (name: string): string[] => {
-  const { prints, states } = PHOTOGRAPHS[name];
-  return [
-    `held_${name}.webp`,
-    ...Object.keys(states).map((state) => `held_${name}_${state}.webp`),
-    ...Object.keys(prints).filter((on) => prints[on].bend > 0).map((on) => `bend_${name}_${on}.png`),
-  ];
-};
+let pages: Promise<unknown> | null = null;
 
 /**
- * There before the first of them is put down: the case files at once, for they are behind the first click of the main menu, and the
- * others when there is time. What a filter uses has to stay in memory, or the words would be late.
+ * Memory-safe warming: does NOT retain decoded HTMLImageElement instances in a permanent global array
+ * (previously pinned ~335–446 MB of 2880x1440 bitmaps forever). Instead lets browser HTTP cache warm
+ * only lightweight assets after the cover arrives so dialogs decode on demand and release when closed.
  */
-export function fetchHeldPictures(): void {
-  if (kept.length) return;
-  get(['ink_edge.webp', 'ink_take.webp', ...filesOf('file')]);
-  const others = Object.keys(PHOTOGRAPHS).filter((name) => name !== 'file').flatMap(filesOf);
-  if ('requestIdleCallback' in window) window.requestIdleCallback(() => get(others), { timeout: 4000 });
-  else setTimeout(() => get(others), 1500);
+export function fetchHeldPictures(): Promise<unknown> {
+  if (pages) return pages;
+  pages = coverIsHere.then(() => undefined);
+  return pages;
 }

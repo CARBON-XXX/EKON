@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { vitalColor, VITAL_THRESHOLDS } from '../data/vitalColor';
-import type { StatKey } from '../engine/types';
+import type { LanguageMode, StatKey } from '../engine/types';
+import { getActiveVisualStyle, type VisualStyle } from '../settings/graphicsSettings';
 
 export interface PedestalDisplayParams {
   stat: StatKey;
+  lang?: LanguageMode;
   /** Continuous animated float value [0..100] driving both analog needle & cylindrical drum wheels */
   value: number;
   costPreview: number; // positive number if hovered card costs this stat
@@ -16,8 +18,8 @@ export interface PedestalDisplayParams {
 }
 
 /** Stencil and drum lettering; every system the game runs on has one of these */
-const PLATE_FONT = '"DIN Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
-const LABEL_FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Heiti SC", sans-serif';
+const PLATE_FONT = '"Avenir Next Condensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif';
+const LABEL_FONT = '"Avenir Next Condensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Heiti SC", sans-serif';
 
 function drawMechanicalDrumColumn(
   ctx: CanvasRenderingContext2D,
@@ -127,7 +129,8 @@ function drawMechanicalDrumColumn(
 const W = 512;
 const H = 160;
 const INK = '#17130D';
-const LABEL: Record<StatKey, string> = { CT: '通胀控制', FS: '金融稳定', RO: '实体产出' };
+const LABEL_ZH: Record<StatKey, string> = { CT: '通胀控制', FS: '金融稳定', RO: '实体产出' };
+const LABEL_EN: Record<StatKey, string> = { CT: 'INFLATION', FS: 'STABILITY', RO: 'OUTPUT' };
 /** Where the needle turns */
 const PIVOT = { x: 243, y: 130 };
 const needleAngle = (p: number) => -Math.PI / 2 + (p / 100 - 0.5) * 2.62;
@@ -150,7 +153,8 @@ const layer = (paint: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElemen
 };
 
 /** Specks, smears and scratches, the same on every visit */
-function grime(ctx: CanvasRenderingContext2D, seed: number, x: number, y: number, w: number, h: number, strength: number) {
+function grime(ctx: CanvasRenderingContext2D, seed: number, x: number, y: number, w: number, h: number, strength: number, style: VisualStyle) {
+  const gritty = style === 'gritty';
   let n = seed;
   const next = () => (n = (n * 16807) % 2147483647) / 2147483647;
   ctx.save();
@@ -162,18 +166,18 @@ function grime(ctx: CanvasRenderingContext2D, seed: number, x: number, y: number
     const cy = y + next() * h;
     const r = 6 + next() * 34;
     const spot = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-    spot.addColorStop(0, `rgba(46, 27, 10, ${0.105 * strength * next()})`);
+    spot.addColorStop(0, `rgba(46, 27, 10, ${(gritty ? 0.20 : 0.105) * strength * next()})`);
     spot.addColorStop(1, 'rgba(46, 27, 10, 0)');
     ctx.fillStyle = spot;
     ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
   }
   for (let i = 0; i < 170; i++) {
-    ctx.fillStyle = `rgba(20, 13, 7, ${0.27 * strength * next()})`;
+    ctx.fillStyle = `rgba(20, 13, 7, ${(gritty ? 0.45 : 0.27) * strength * next()})`;
     const size = 0.6 + next() * next() * 2.6;
     ctx.fillRect(x + next() * w, y + next() * h, size, size);
   }
   for (let i = 0; i < 9; i++) {
-    ctx.strokeStyle = `rgba(20, 13, 7, ${0.24 * strength * next()})`;
+    ctx.strokeStyle = `rgba(20, 13, 7, ${(gritty ? 0.30 : 0.24) * strength * next()})`;
     ctx.lineWidth = 0.7;
     const sx = x + next() * w;
     const sy = y + next() * h;
@@ -186,11 +190,11 @@ function grime(ctx: CanvasRenderingContext2D, seed: number, x: number, y: number
 }
 
 /** Everything behind the needle: painted panel, stencilled plate and the paper of the dial */
-function paintPlate(ctx: CanvasRenderingContext2D, stat: StatKey) {
+function paintPlate(ctx: CanvasRenderingContext2D, stat: StatKey, isEn: boolean, style: VisualStyle) {
   const seed = 101 + stat.charCodeAt(0) * 7;
   ctx.fillStyle = '#12110E';
   ctx.fillRect(0, 0, W, H);
-  grime(ctx, seed, 0, 0, W, H, 1.2);
+  grime(ctx, seed, 0, 0, W, H, 1.2, style);
 
   // Name plate: worn cream paint on steel
   ctx.fillStyle = '#A3946C';
@@ -205,9 +209,15 @@ function paintPlate(ctx: CanvasRenderingContext2D, stat: StatKey) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = `bold 66px ${PLATE_FONT}`;
-  ctx.fillText(stat, 64.5, 66, 88);
-  ctx.font = `bold 21px ${LABEL_FONT}`;
-  ctx.fillText(LABEL[stat], 64.5, 119, 94);
+  ctx.fillText(stat, 64.5, 66);
+  const plateLabel = isEn ? LABEL_EN[stat] : LABEL_ZH[stat];
+  let labelPx = isEn ? 20 : 21;
+  ctx.font = `bold ${labelPx}px ${LABEL_FONT}`;
+  while (labelPx > 12 && ctx.measureText(plateLabel).width > 90) {
+    labelPx -= 0.5;
+    ctx.font = `bold ${labelPx}px ${LABEL_FONT}`;
+  }
+  ctx.fillText(plateLabel, 64.5, 119);
   ctx.fillRect(22, 99, 85, 2);
   for (const x of [20, 109]) {
     for (const y of [20, 140]) {
@@ -219,7 +229,7 @@ function paintPlate(ctx: CanvasRenderingContext2D, stat: StatKey) {
       ctx.fillRect(x - 3.4, y - 0.8, 6.8, 1.6);
     }
   }
-  grime(ctx, seed + 5, 11, 11, 107, 138, 1.5);
+  grime(ctx, seed + 5, 11, 11, 107, 138, 1.5, style);
 
   // Dial: paper gone brown, a little lighter where the bulb sits behind it
   ctx.fillStyle = '#C2AD79';
@@ -262,7 +272,7 @@ function paintPlate(ctx: CanvasRenderingContext2D, stat: StatKey) {
     if (p % 50 === 0) ctx.fillText(String(p), 66 * x, 67 * y);
   }
   ctx.restore();
-  grime(ctx, seed + 11, 122, 11, 241, 138, 1.7);
+  grime(ctx, seed + 11, 122, 11, 241, 138, 1.7, style);
 
   // Housing of the drums
   ctx.fillStyle = '#080706';
@@ -302,7 +312,8 @@ function paintGlass(ctx: CanvasRenderingContext2D, stat: StatKey) {
   }
 }
 
-const layers = new Map<StatKey, { plate: HTMLCanvasElement; glass: HTMLCanvasElement }>();
+const layers = new Map<string, { plate: HTMLCanvasElement; glass: HTMLCanvasElement }>();
+let cachedLayerStyle: VisualStyle | null = null;
 
 // One instrument dial per gauge, 512 × 160. The plate and the glass are painted once; needle and drums follow the value.
 export function drawPedestalPanelCanvas(
@@ -312,10 +323,23 @@ export function drawPedestalPanelCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const { stat } = params;
-  let still = layers.get(stat);
+  const isEn = params.lang === 'en';
+  const style = getActiveVisualStyle();
+  if (cachedLayerStyle !== style) {
+    for (const entry of layers.values()) {
+      entry.plate.width = 0;
+      entry.plate.height = 0;
+      entry.glass.width = 0;
+      entry.glass.height = 0;
+    }
+    layers.clear();
+    cachedLayerStyle = style;
+  }
+  const layerKey = `${stat}|${isEn ? 'en' : 'zh'}|${style}`;
+  let still = layers.get(layerKey);
   if (!still) {
-    still = { plate: layer((c) => paintPlate(c, stat)), glass: layer((c) => paintGlass(c, stat)) };
-    layers.set(stat, still);
+    still = { plate: layer((c) => paintPlate(c, stat, isEn, style)), glass: layer((c) => paintGlass(c, stat)) };
+    layers.set(layerKey, still);
   }
   const rawVal = Math.max(0, Math.min(100, params.value));
   const cost = Math.max(0, Math.round(params.costPreview));

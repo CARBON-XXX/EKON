@@ -182,7 +182,7 @@ const FLAP_PALETTE: Record<
 
 /** Fonts that exist everywhere with much the same width; the flap squeezes them anyway */
 const FLAP_FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
-const SIGN_FONT = '"Arial Narrow", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+const SIGN_FONT = '"Avenir Next Condensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
 
 function getSeverityForPower(
   power: number,
@@ -1402,22 +1402,29 @@ function createSignTexture(zh: string, en: string, widthPx: number): THREE.Canva
 
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#5b1a12';
-    ctx.font = `900 58px ${SIGN_FONT}`;
-    const gap = 26;
-    const zhW = ctx.measureText(zh).width;
-    ctx.save();
-    ctx.font = `bold 40px ${SIGN_FONT}`;
-    const enW = ctx.measureText(en).width;
-    ctx.restore();
-    const fit = Math.min(1, (W - 150) / (zhW + gap + enW));
-    ctx.save();
-    ctx.translate(W / 2, H / 2 + 3);
-    ctx.scale(fit, 1);
+    const maxW = W - 144;
+    let zhPx = 54;
+    let enPx = 38;
+    const gap = 24;
+    const measurePair = () => {
+      ctx.font = `900 ${zhPx}px ${SIGN_FONT}`;
+      const zhW = ctx.measureText(zh).width;
+      ctx.font = `bold ${enPx}px ${SIGN_FONT}`;
+      const enW = ctx.measureText(en).width;
+      return { zhW, enW, total: zhW + gap + enW };
+    };
+    let dims = measurePair();
+    while (dims.total > maxW && enPx > 20) {
+      zhPx = Math.max(28, zhPx - 2);
+      enPx = Math.max(20, enPx - 1.5);
+      dims = measurePair();
+    }
+    const startX = (W - dims.total) / 2;
     ctx.textAlign = 'left';
-    ctx.fillText(zh, -(zhW + gap + enW) / 2, 0);
-    ctx.font = `bold 40px ${SIGN_FONT}`;
-    ctx.fillText(en, -(zhW + gap + enW) / 2 + zhW + gap, 2);
-    ctx.restore();
+    ctx.font = `900 ${zhPx}px ${SIGN_FONT}`;
+    ctx.fillText(zh, startX, H / 2 + 2);
+    ctx.font = `bold ${enPx}px ${SIGN_FONT}`;
+    ctx.fillText(en, startX + dims.zhW + gap, H / 2 + 4);
 
     wearEnamel(ctx, rng, W, H, 20);
     for (const x of [32, W - 32]) {
@@ -2784,7 +2791,9 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
   const onesShadowRef = useRef<THREE.Mesh>(null);
 
   // Right Wave Nixie active & afterglow-trail filament mesh refs (stable initial geometry ref so React re-renders never overwrite imperative slot-machine swaps!)
-  const initialWaveDigitGeoRef = useRef<THREE.BufferGeometry>(geos.digits[subturn]);
+  const initialWaveDigitGeoRef = useRef<THREE.BufferGeometry>(
+    geos.digits[Math.max(0, Math.min(9, Math.round(subturn)))],
+  );
   const waveCoreMeshRef = useRef<THREE.Mesh>(null);
   const waveSheathMeshRef = useRef<THREE.Mesh>(null);
   const waveCoronaMeshRef = useRef<THREE.Mesh>(null);
@@ -4327,9 +4336,9 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
         {/* Tube 2 (Right): how many turns the stage has */}
         <group position={[NIXIE_TOTAL_X, 0, NIXIE_Z]}>
           <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.ghostStackWire} material={mats.ghostWire} raycast={NOOP_RAYCAST} />
-          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[turns]} material={mats.staticNixieCore} raycast={NOOP_RAYCAST} />
-          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[turns]} material={mats.staticNixieSheath} renderOrder={2} raycast={NOOP_RAYCAST} />
-          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[turns]} material={mats.staticNixieCorona} renderOrder={2} raycast={NOOP_RAYCAST} />
+          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[Math.max(0, Math.min(9, Math.round(turns)))]} material={mats.staticNixieCore} raycast={NOOP_RAYCAST} />
+          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[Math.max(0, Math.min(9, Math.round(turns)))]} material={mats.staticNixieSheath} renderOrder={2} raycast={NOOP_RAYCAST} />
+          <mesh position={[0, NIXIE_DIGIT_Y, 0]} geometry={geos.digits[Math.max(0, Math.min(9, Math.round(turns)))]} material={mats.staticNixieCorona} renderOrder={2} raycast={NOOP_RAYCAST} />
           <mesh geometry={geos.anodeCageMain} material={mats.anodeMesh} renderOrder={2} raycast={NOOP_RAYCAST} />
           <mesh geometry={geos.glassBulbMain} material={mats.glassBulb} renderOrder={3} raycast={NOOP_RAYCAST} />
           {isShattered && (

@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Stats, StatKey } from '../engine/types';
+import type { LanguageMode, Stats, StatKey } from '../engine/types';
 import { createCandleFlameMaterial } from './shaders';
 import { computeDialRollDurationMs, computeSilentDialRollDurationMs } from './dialRoll';
 import { createPedestalPanelTexture, drawPedestalPanelCanvas } from './PedestalCanvasTexture';
 import { Flywheel, WINDOW_COUNT, createFactoryWindows, createSteam } from './FactoryActivity';
 import { candleLight, litByCandle, preloadDeskProps, useDeskProps } from './deskProps';
+import { useTableVisualStyle } from './tablePictures';
 import { STATUE_LAYOUT } from './spatialAnchors';
 import { VITAL_THRESHOLDS } from '../data/vitalColor';
 import { audioDirector } from '../audio/AudioDirector';
@@ -17,6 +18,7 @@ export type VitalDialMode = 'silent_quick' | 'ceremonial';
 
 export interface VitalPedestalsProps {
   stats: Stats;
+  lang?: LanguageMode;
   visibleStats?: readonly StatKey[];
   costPreview: Partial<Stats>;
   dangerStats: StatKey[];
@@ -60,6 +62,7 @@ const flameGeometry = new THREE.LatheGeometry(
 
 const PedestalBase: React.FC<{
   stat: StatKey;
+  lang?: LanguageMode;
   value: number;
   cost: number;
   isDanger: boolean;
@@ -79,6 +82,7 @@ const PedestalBase: React.FC<{
   children: React.ReactNode;
 }> = ({
   stat,
+  lang = 'bilingual',
   value,
   cost,
   isDanger,
@@ -97,6 +101,7 @@ const PedestalBase: React.FC<{
   onClickStatue,
   children,
 }) => {
+  const visualStyle = useTableVisualStyle();
   const { part, material } = useDeskProps('statues');
   const rootRef = useRef<THREE.Group>(null);
   const pulseTimer = useRef(0);
@@ -106,8 +111,8 @@ const PedestalBase: React.FC<{
   const tapNudgeTimer = useRef(0);
   const inspectClicksRef = useRef({ count: 0, lastAtMs: -Infinity, cooldownUntilMs: -Infinity });
   const lastSilentKeyRef = useRef(silentResetKey);
-  const metaRef = useRef({ cost, incomingDamage, isDanger });
-  metaRef.current = { cost, incomingDamage, isDanger };
+  const metaRef = useRef({ cost, incomingDamage, isDanger, lang });
+  metaRef.current = { cost, incomingDamage, isDanger, lang };
 
   useEffect(() => {
     if (!isStatuesView) {
@@ -139,6 +144,7 @@ const PedestalBase: React.FC<{
     () =>
       createPedestalPanelTexture({
         stat,
+        lang,
         value,
         costPreview: cost,
         isDanger,
@@ -201,6 +207,7 @@ const PedestalBase: React.FC<{
       r.lastIntCrossed = Math.round(clampedNext);
       drawPedestalPanelCanvas(panelTexBundle.canvas, {
         stat,
+        lang,
         value: clampedNext,
         costPreview: cost,
         incomingDamage,
@@ -213,10 +220,11 @@ const PedestalBase: React.FC<{
     }
 
     if (Math.abs(clampedNext - r.targetVal) < 0.01) {
-      // Static metadata update (costPreview / incomingDamage / isDanger) without changing wheel value
+      // Static metadata update (costPreview / incomingDamage / isDanger / lang) without changing wheel value
       if (!r.rolling) {
         drawPedestalPanelCanvas(panelTexBundle.canvas, {
           stat,
+          lang,
           value: r.currentVal,
           costPreview: cost,
           incomingDamage,
@@ -245,6 +253,7 @@ const PedestalBase: React.FC<{
       r.lastIntCrossed = Math.round(clampedNext);
       drawPedestalPanelCanvas(panelTexBundle.canvas, {
         stat,
+        lang,
         value: clampedNext,
         costPreview: cost,
         incomingDamage,
@@ -289,6 +298,7 @@ const PedestalBase: React.FC<{
   }, [
     panelTexBundle,
     stat,
+    lang,
     value,
     cost,
     incomingDamage,
@@ -298,6 +308,7 @@ const PedestalBase: React.FC<{
     dialMode,
     silentInit,
     silentResetKey,
+    visualStyle,
   ]);
 
   useFrame(({ clock }, rawDelta) => {
@@ -426,6 +437,7 @@ const PedestalBase: React.FC<{
       const meta = metaRef.current;
       drawPedestalPanelCanvas(panelTexBundle.canvas, {
         stat,
+        lang: meta.lang,
         value: r.currentVal,
         costPreview: meta.cost,
         incomingDamage: meta.incomingDamage,
@@ -440,6 +452,7 @@ const PedestalBase: React.FC<{
       const meta = metaRef.current;
       drawPedestalPanelCanvas(panelTexBundle.canvas, {
         stat,
+        lang: meta.lang,
         value: r.currentVal,
         costPreview: meta.cost,
         incomingDamage: meta.incomingDamage,
@@ -601,6 +614,7 @@ const CTCandleProp: React.FC<{
   silentInit?: boolean;
   silentResetKey?: string;
 }> = ({ value, cost, pulseNonce, pulseDelta, sequencerSpeed = 1, silentInit = false, silentResetKey = '' }) => {
+  const visualStyle = useTableVisualStyle();
   const { part, material } = useDeskProps('statues');
   const waxMaterial = useMemo(() => litByCandle(material.clone(), 1), [material]);
   useEffect(() => () => waxMaterial.dispose(), [waxMaterial]);
@@ -842,6 +856,7 @@ const FSVaultProp: React.FC<{
   silentInit?: boolean;
   silentResetKey?: string;
 }> = ({ value, cost, pulseNonce, pulseDelta, sequencerSpeed = 1, silentInit = false, silentResetKey = '' }) => {
+  const visualStyle = useTableVisualStyle();
   const { part, material } = useDeskProps('statues');
 
   const instRef = useRef<THREE.InstancedMesh>(null);
@@ -1062,6 +1077,7 @@ const ROFactoryProp: React.FC<{
   sequencerSpeed?: SequencerSpeed;
   reducedMotion: boolean;
 }> = ({ value, pulseNonce, pulseDelta, sequencerSpeed = 1, reducedMotion }) => {
+  const visualStyle = useTableVisualStyle();
   const { part, material } = useDeskProps('statues');
 
   const factoryGrpRef = useRef<THREE.Group>(null);
@@ -1154,6 +1170,7 @@ const ROFactoryProp: React.FC<{
  */
 export const VitalPedestals: React.FC<VitalPedestalsProps> = ({
   stats,
+  lang = 'bilingual',
   visibleStats,
   costPreview,
   dangerStats,
@@ -1180,6 +1197,7 @@ export const VitalPedestals: React.FC<VitalPedestalsProps> = ({
       {(!visibleStats || visibleStats.includes('CT')) && (
         <PedestalBase
           stat="CT"
+          lang={lang}
           value={stats.CT}
           cost={costPreview.CT ?? 0}
           isDanger={dangerStats.includes('CT')}
@@ -1212,6 +1230,7 @@ export const VitalPedestals: React.FC<VitalPedestalsProps> = ({
       {(!visibleStats || visibleStats.includes('FS')) && (
         <PedestalBase
           stat="FS"
+          lang={lang}
           value={stats.FS}
           cost={costPreview.FS ?? 0}
           isDanger={dangerStats.includes('FS')}
@@ -1244,6 +1263,7 @@ export const VitalPedestals: React.FC<VitalPedestalsProps> = ({
       {(!visibleStats || visibleStats.includes('RO')) && (
         <PedestalBase
           stat="RO"
+          lang={lang}
           value={stats.RO}
           cost={costPreview.RO ?? 0}
           isDanger={dangerStats.includes('RO')}

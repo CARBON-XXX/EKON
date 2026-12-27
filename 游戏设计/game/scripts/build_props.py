@@ -603,10 +603,10 @@ def shade(path):
         return px.reshape(SHADE_PIXELS[1], SHADE_PIXELS[0], 4)[..., 0]
 
     def sky(*present):
-        return 0.72 * (1 - np.clip(missing(open_sky.outputs[0], *present), 0, 1))
+        return 0.58 * (1 - np.clip(missing(open_sky.outputs[0], *present), 0, 1))
 
     lamplight = missing(lit.outputs[0], clutter) / np.maximum(missing(lit.outputs[0]), 1e-5)
-    always = 1 - (1 - 0.80 * (1 - np.clip(lamplight, 0, 1))) * (1 - sky(clutter, fixed))
+    always = 1 - (1 - 0.68 * (1 - np.clip(lamplight, 0, 1))) * (1 - sky(clutter, fixed))
     dim = np.stack([always, sky(ro), sky(fs)], -1)
     # Nothing may hang over the edge of the table
     dim[:4], dim[-4:], dim[:, :4], dim[:, -4:] = 0, 0, 0, 0
@@ -631,7 +631,7 @@ def main():
     if '--bake' in kit.room.ARGV:
         live = kit.split_live(obj, parts)
         kit.unwrap(obj, parts, sights)
-        kit.bake(scene, obj, live, parts, f'props_{name}', arg('--bake'), int(arg('--size', 1536 if name in ('dealer', 'console', 'shredder') else 2048)))
+        kit.bake(scene, obj, live, parts, f'props_{name}', arg('--bake'), int(arg('--size', 2048)))
 
 
 if __name__ == '__main__':

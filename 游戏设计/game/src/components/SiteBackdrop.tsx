@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import type { LanguageMode } from '../engine/types';
 import type { AudioMode } from '../audio/AudioDirector';
+import { coverHasCome } from '../net/delivery';
+import { getActiveVisualStyle, subscribeVisualStyle, type VisualStyle } from '../settings/graphicsSettings';
 import pictures from '../data/sitePictures.json';
+import { filmGrain } from './filmGrain';
 import './battleHud.css';
 import './site.css';
 
@@ -11,6 +14,8 @@ import './site.css';
  */
 export type PictureName = keyof typeof pictures;
 export type Box = readonly [left: number, top: number, width: number, height: number];
+
+const ROOM_PICTURES = new Set(['room_dark', 'room_lit', 'room_dealer', 'room_dossiers', 'room_manual']);
 
 export const at = ([x, y, w, h]: Box, turn = 0): React.CSSProperties =>
   ({
@@ -28,23 +33,48 @@ export const hold = (box: Box): React.CSSProperties => ({ ...at(box), '--ox': bo
 export const around = (x: number, y: number, w: number, h: number, turn = 0): React.CSSProperties =>
   at([x - w / 2, y - h / 2, w, h], turn);
 
-const url = (name: string) => `./assets/site/${name}.webp`;
+const url = (name: string, style: VisualStyle) =>
+  style === 'gritty' && ROOM_PICTURES.has(name) ? `./assets/site/gritty/${name}.webp` : `./assets/site/${name}.webp`;
 
-export const Cutout: React.FC<{ name: PictureName; className?: string; alt?: string }> = ({ name, className = '', alt = '' }) => (
-  <img
-    className={`site-piece ${className}`}
-    style={at(pictures[name].window as unknown as Box)}
-    src={url(name)}
-    alt={alt}
-    draggable={false}
-    decoding="async"
-  />
-);
+export const Cutout: React.FC<{ name: PictureName; className?: string; alt?: string }> = ({ name, className = '', alt = '' }) => {
+  const visualStyle = useSyncExternalStore(subscribeVisualStyle, getActiveVisualStyle);
+  return (
+    <img
+      className={`site-piece ${className}`}
+      style={at(pictures[name].window as unknown as Box)}
+      src={url(name, visualStyle)}
+      alt={alt}
+      draggable={false}
+      decoding="async"
+    />
+  );
+};
 
 /** The whole picture: 2.4 : 1, so there is something to see at the sides of any window */
-export const Scene: React.FC<{ name: string; className?: string }> = ({ name, className = '' }) => (
-  <img className={`site-piece site-scene ${className}`} style={at([-120, -50, 240, 100])} src={url(name)} alt="" draggable={false} decoding="async" />
-);
+export const Scene: React.FC<{ name: string; className?: string; onHere?: () => void }> = ({ name, className = '', onHere }) => {
+  const visualStyle = useSyncExternalStore(subscribeVisualStyle, getActiveVisualStyle);
+  return (
+    <img
+      className={`site-piece site-scene ${className}`}
+      style={at([-120, -50, 240, 100])}
+      src={url(name, visualStyle)}
+      alt=""
+      draggable={false}
+      decoding="async"
+      onLoad={onHere}
+      onError={onHere}
+      {...{ fetchpriority: 'high' }}
+    />
+  );
+};
+
+/** Film grain over whatever the pages show, below their dialogs. Rendered only in `'gritty'` visual style. */
+export const Grain: React.FC<{ fine: boolean }> = ({ fine }) => {
+  const visualStyle = useSyncExternalStore(subscribeVisualStyle, getActiveVisualStyle);
+  const bg = useMemo(() => (visualStyle === 'gritty' ? filmGrain(fine ? 1 : 2) : 'none'), [visualStyle, fine]);
+  if (visualStyle !== 'gritty') return null;
+  return <div className="site-grain" data-fine={fine || undefined} style={{ backgroundImage: bg }} aria-hidden="true" />;
+};
 
 export interface SiteBackdropProps {
   /** Before anybody has come in, only what glows by itself can be made out */
@@ -55,15 +85,29 @@ export interface SiteBackdropProps {
   className: string;
 }
 
-/** The room behind the cover and the main menu. One element for both, so the light goes on without a cut. */
-export const SiteBackdrop: React.FC<SiteBackdropProps> = ({ lit, striking, className }) => (
-  <div className={`site site-page site-room ${className}`} aria-hidden="true">
-    <div className="site-stage">
-      <Scene name="room_dark" />
-      <Scene name="room_lit" className={`site-lit ${striking ? 'site-strike' : ''} ${lit ? '' : 'site-off'}`} />
+let litRoomIsHere = false;
+
+/**
+ * The room behind the cover and the main menu. One element for both, so the light goes on without a cut. It stays dark until
+ * all of the lit picture is here: over a slow line half of it would light up before the rest.
+ */
+export const SiteBackdrop: React.FC<SiteBackdropProps> = ({ lit, striking, className }) => {
+  const [here, setHere] = useState<'no' | 'yes' | 'late'>(litRoomIsHere ? 'yes' : 'no');
+  const on = lit && here !== 'no';
+  const arrive = () => {
+    litRoomIsHere = true;
+    coverHasCome();
+    setHere((was) => (was === 'no' && lit ? 'late' : was === 'no' ? 'yes' : was));
+  };
+  return (
+    <div className={`site site-page site-room ${className}`} aria-hidden="true">
+      <div className="site-stage">
+        <Scene name="room_dark" />
+        <Scene name="room_lit" onHere={arrive} className={`site-lit ${on && (striking || here === 'late') ? 'site-strike' : ''} ${on ? '' : 'site-off'}`} />
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export interface SiteToolsProps {
   /** Start of the test ids */
@@ -99,9 +143,9 @@ export const SiteTools: React.FC<React.PropsWithChildren<SiteToolsProps>> = ({
         onClick={onToggleLang}
         data-testid={`${page}-toggle-lang`}
         aria-label={en ? 'Switch language to Chinese' : 'Switch language to English'}
-        lang={en ? 'zh-CN' : 'en'}
+        lang={en ? 'en' : 'zh-CN'}
       >
-        {en ? '中文' : 'English'}
+        {en ? 'Ch/En' : '中/英'}
       </button>
       <button type="button" className="site-word" onClick={onOpenSettings} data-testid={`${page}-btn-settings`}>
         {en ? 'Settings' : '设置'}

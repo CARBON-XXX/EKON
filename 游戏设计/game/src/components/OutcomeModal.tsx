@@ -73,7 +73,8 @@ const FrontPage: React.FC<OutcomeModalProps> = ({ state, lang, onReplayStage, on
   const uncontrolled = defeat && state.defeatReason === 'CRISIS_UNCONTROLLED';
   const randomMode = isRandomMode(state.mode);
   const country = getCountryScenario(state.country)!;
-  const config = getStageConfig(stage, state.country, state.mode);
+  const config = getStageConfig(stage, state.country, state.mode, state.randomCampaign);
+  const randomTotalStages = state.randomCampaign?.totalStages;
   const lost = {
     CT: say('通胀控制', 'Inflation Control'),
     FS: say('金融稳定', 'Financial Stability'),
@@ -104,7 +105,7 @@ const FrontPage: React.FC<OutcomeModalProps> = ({ state, lang, onReplayStage, on
     ];
 
   const ZH_STAGE: Record<StageNumber, string> = { 1: '一', 2: '二', 3: '三', 4: '四' };
-  const canAdvance = hasNextStage(state.country, stage, state.mode);
+  const canAdvance = hasNextStage(state.country, stage, state.mode, state.randomCampaign);
   const nextStage = (canAdvance ? stage + 1 : stage) as StageNumber;
   const next = {
     testId: 'outcome-proceed-stage2-btn',
@@ -127,7 +128,9 @@ const FrontPage: React.FC<OutcomeModalProps> = ({ state, lang, onReplayStage, on
   const main = defeat ? replay : canAdvance ? next : routeB || countries || home;
   const others = [home, countries, replay, routeB].filter((a) => !!a && a !== main) as (typeof home)[];
 
-  const wide = (102.8 - config.subturns.length * 1.6) / config.subturns.length;
+  const denseYears = config.subturns.length > 6;
+  const cols = denseYears ? Math.ceil(config.subturns.length / 2) : config.subturns.length;
+  const wide = (102.8 - cols * 1.6) / cols;
   const told = config.subturns.map((script) => {
     const report = getSubturnBriefing(
       stage,
@@ -135,6 +138,7 @@ const FrontPage: React.FC<OutcomeModalProps> = ({ state, lang, onReplayStage, on
       randomMode ? 'random' : 'historical',
       state.routeBranch,
       state.country,
+      state.randomCampaign,
     );
     const snap = randomMode
       ? state.historyTrace.find((h) => h.stage === stage && h.subturn === script.subturn)
@@ -153,10 +157,29 @@ const FrontPage: React.FC<OutcomeModalProps> = ({ state, lang, onReplayStage, on
     };
   });
   // One size for all years, and as much of each report as then fits. English headings and figures may take two lines.
-  const column = { wide: wide - 1.5, high: en ? 10.8 : 13.9, lead: en ? 1.28 : 1.35 };
-  const heading = sizeFor(told.map((year) => year.headline), { wide: wide - 1.5, high: en ? 4.6 : 3.3, lead: 1.1 }, en ? 2.4 : 2.9, 1.25);
-  const figure = sizeFor(told.map((year) => year.record), { wide: wide - 1.5, high: en ? 4.4 : 2.6, lead: 1.18 }, 2.1, 1.15);
-  const chronicle = sizeFor(told.map((year) => sentences(year.text)[0].trim()), column, en ? 2.1 : 2.2, 1.25);
+  const column = {
+    wide: wide - 1.5,
+    high: denseYears ? (en ? 3.9 : 4.6) : en ? 10.8 : 13.9,
+    lead: en ? 1.24 : 1.32,
+  };
+  const heading = sizeFor(
+    told.map((year) => year.headline),
+    { wide: wide - 1.5, high: denseYears ? (en ? 2.8 : 2.3) : en ? 4.6 : 3.3, lead: 1.08 },
+    denseYears ? (en ? 1.85 : 2.2) : en ? 2.4 : 2.9,
+    1.15,
+  );
+  const figure = sizeFor(
+    told.map((year) => year.record),
+    { wide: wide - 1.5, high: denseYears ? (en ? 2.5 : 1.9) : en ? 4.4 : 2.6, lead: 1.15 },
+    denseYears ? 1.65 : 2.1,
+    1.05,
+  );
+  const chronicle = sizeFor(
+    told.map((year) => sentences(year.text)[0].trim()),
+    column,
+    denseYears ? 1.65 : en ? 2.1 : 2.2,
+    1.15,
+  );
   const years = told.map((year) => ({ ...year, text: cutToFit(year.text, chronicle, column) }));
   const story = getScenarioOutcome(state)[en ? 'en' : 'zh'];
   const storySize = sizeFor([`${say('　　', 'MM')}${story}`], { wide: 28.4, high: 24.6, lead: en ? 1.36 : 1.5 }, 3.5, 1.9);
@@ -195,11 +218,19 @@ const FrontPage: React.FC<OutcomeModalProps> = ({ state, lang, onReplayStage, on
           <p className="news-ear">
             {randomMode ? 'Ekon Land' : country.name[en ? 'en' : 'zh']}
             <br />
-            {randomMode ? say(`第 ${stage} 阶段`, `Stage ${stage}`) : config.period}
+            {randomMode
+              ? randomTotalStages
+                ? say(`第 ${stage}/${randomTotalStages} 阶段`, `Stage ${stage}/${randomTotalStages}`)
+                : say(`第 ${stage} 阶段`, `Stage ${stage}`)
+              : config.period}
           </p>
         </header>
         <p className="held-place news-date" style={place(-54.5, -31.2, 109, 3.9)}>
-          <span>{say(`第 ${stage} 阶段 · 第 ${subturn} 回合`, `Stage ${stage} · Turn ${subturn}`)}</span>
+          <span>
+            {randomMode && randomTotalStages
+              ? say(`第 ${stage}/${randomTotalStages} 阶段 · 第 ${subturn}/${config.subturns.length} 回合`, `Stage ${stage}/${randomTotalStages} · Turn ${subturn}/${config.subturns.length}`)
+              : say(`第 ${stage} 阶段 · 第 ${subturn} 回合`, `Stage ${stage} · Turn ${subturn}`)}
+          </span>
           <span>
             {randomMode
               ? say(`Ekon Land · ${state.turnYearLabel}`, `Ekon Land · ${state.turnYearLabel}`)
@@ -244,7 +275,15 @@ const FrontPage: React.FC<OutcomeModalProps> = ({ state, lang, onReplayStage, on
           </table>
         </div>
         <i className="news-line" data-across style={place(-54.5, 17.8, 109, 0)} />
-        <div className="held-place news-years" style={{ ...place(-54.5, 19, 109, 23.4), gridTemplateColumns: `auto repeat(${years.length}, minmax(0, 1fr))` }}>
+        <div
+          className="held-place news-years"
+          data-dense={denseYears || undefined}
+          style={{
+            ...place(-54.5, 19, 109, 23.4),
+            gridTemplateColumns: `auto repeat(${cols}, minmax(0, 1fr))`,
+            ...(denseYears ? { gridTemplateRows: 'repeat(2, minmax(0, 1fr))' } : {}),
+          }}
+        >
           <h3>{randomMode ? say('推演纪要', 'Run chronicle') : say('史实纪要', 'As it was')}</h3>
           {years.map(({ when, headline: line, record, text }) => (
             <section key={when}>

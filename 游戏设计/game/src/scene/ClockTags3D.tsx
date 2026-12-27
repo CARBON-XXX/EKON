@@ -4,7 +4,24 @@ import type { LanguageMode } from '../engine/types';
 import { useDeskProps } from './deskProps';
 
 const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {};
-const FONT = '"Arial Narrow", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+const FONT = '"Avenir Next Condensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+
+function fitTagFont(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  startPx: number,
+  minPx: number,
+  weight: string,
+): number {
+  let px = startPx;
+  ctx.font = `${weight} ${px}px ${FONT}`;
+  while (px > minPx && ctx.measureText(text).width > maxWidth) {
+    px -= 1;
+    ctx.font = `${weight} ${px}px ${FONT}`;
+  }
+  return px;
+}
 
 function tagTexture(word: string, value: string, paint: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -19,11 +36,11 @@ function tagTexture(word: string, value: string, paint: string): THREE.CanvasTex
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#efe6d0';
-    ctx.font = `800 56px ${FONT}`;
-    ctx.fillText(word, 152, 40, 284);
+    fitTagFont(ctx, word, 268, 52, 26, '800');
+    ctx.fillText(word, 152, 40);
     ctx.fillStyle = paint;
-    ctx.font = `900 116px ${FONT}`;
-    ctx.fillText(value, 152, 134, 284);
+    fitTagFont(ctx, value, 268, 112, 54, '900');
+    ctx.fillText(value, 152, 134);
     // Chipped enamel along the edges
     let s = value.length * 977 + word.length * 31 + 5;
     const next = () => (s = (s * 16807) % 2147483647) / 2147483647;

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { PracticeView } from '../data/practiceDesk';
 import type { EnemyRole, KillVariant, LanguageMode } from '../engine/types';
 import type { EnemyExit } from '../sequencer/types';
-import { getOrCreateCardTexture } from './CardTextureCache';
+import { getOrCreateCardTexture, releaseCardTexture, retainCardTexture } from './CardTextureCache';
 import { getParticleSystem, type EnemyDissolveMode } from './fx/ParticleSystem3D';
 
 type Props = {
@@ -207,10 +207,19 @@ export function EnemyExit3D({ effect, lang, practice, reducedMotion }: Props) {
     return g;
   }, []);
 
+  const face = useMemo(
+    () => getOrCreateCardTexture({ cardId: effect.cardId, lang, hp: 0, incapacitated: true, practiceFace }),
+    [effect.cardId, lang, practiceFace],
+  );
+
+  useEffect(() => {
+    retainCardTexture(face);
+    return () => releaseCardTexture(face);
+  }, [face]);
+
   const material = useMemo(() => {
-    const face = getOrCreateCardTexture({ cardId: effect.cardId, lang, hp: 0, incapacitated: true, practiceFace });
     return createDissolveMaterial(face, mode, Boolean(reducedMotion));
-  }, [effect.cardId, lang, practiceFace, mode, reducedMotion]);
+  }, [face, mode, reducedMotion]);
 
   useEffect(() => () => geometry.dispose(), [geometry]);
   useEffect(() => () => material.dispose(), [material]);

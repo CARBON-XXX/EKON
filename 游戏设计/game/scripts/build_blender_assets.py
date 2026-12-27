@@ -140,7 +140,7 @@ def mix_rgb(c0, c1, t):
 
 
 def gen_walnut_textures(size=512, planks=6, dark=False, reddish=False, seed=11):
-    """Rich antique walnut/mahogany woodgrain Albedo + Normal + Roughness."""
+    """Fine antique walnut/mahogany woodgrain Albedo + Normal + Roughness (light practical wear, zero muddy soot)."""
     h = w = size
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     u = xx / w
@@ -150,21 +150,24 @@ def gen_walnut_textures(size=512, planks=6, dark=False, reddish=False, seed=11):
     plank_idx = np.floor(v * planks) if planks > 1 else np.zeros_like(v)
     plank_local_v = (v * planks) % 1.0 if planks > 1 else v
     rng = np.random.default_rng(seed + 500)
-    plank_tone = rng.uniform(-0.08, 0.08, size=max(1, planks)).astype(np.float32)
+    plank_tone = rng.uniform(-0.06, 0.06, size=max(1, planks)).astype(np.float32)
     plank_shift = rng.uniform(0.0, 1.0, size=max(1, planks)).astype(np.float32)
     p_tone = plank_tone[plank_idx.astype(np.int32) % max(1, planks)]
     p_shift = plank_shift[plank_idx.astype(np.int32) % max(1, planks)]
 
-    # Sweeping wood grain rings + fine longitudinal pores
-    warp = tileable_fbm(h, w, 4, 2, octaves=4, seed=seed) * 0.22
-    fine = tileable_fbm(h, w, 32, 6, octaves=3, seed=seed + 31)
-    pores = tileable_fbm(h, w, 64, 16, octaves=2, seed=seed + 77)
+    # Rich multi-frequency cathedral rings + crisp longitudinal wood fibres + fine open pores
+    hi_scale = max(1, size // 512)
+    warp = tileable_fbm(h, w, 4, 2, octaves=4, seed=seed) * 0.21
+    fine = tileable_fbm(h, w, 36 * min(hi_scale, 2), 6 * min(hi_scale, 2), octaves=4, seed=seed + 31)
+    fibres = tileable_fbm(h, w, 96 * min(hi_scale, 2), 14 * min(hi_scale, 2), octaves=3, seed=seed + 53)
+    pores = tileable_fbm(h, w, 112 * min(hi_scale, 2), 24 * min(hi_scale, 2), octaves=2, seed=seed + 77)
+    sheen_wear = tileable_fbm(h, w, 6, 4, octaves=3, seed=seed + 91)
 
-    rings_arg = ((v + p_shift) * 14.0 + warp * 9.5 + np.sin(u * math.pi * 2.0) * 0.45) * math.pi
+    rings_arg = ((v + p_shift) * 15.0 + warp * 9.8 + np.sin(u * math.pi * 2.0) * 0.42) * math.pi
     rings = 0.5 + 0.5 * np.sin(rings_arg)
-    rings = np.power(rings, 0.72)
+    rings = np.power(rings, 0.76)
 
-    grain = np.clip(rings * 0.62 + fine * 0.28 + pores * 0.10 + p_tone, 0.0, 1.0)
+    grain = np.clip(rings * 0.52 + fine * 0.24 + fibres * 0.16 + pores * 0.08 + p_tone, 0.0, 1.0)
 
     if reddish:
         # Lacquered Mahogany
@@ -172,33 +175,35 @@ def gen_walnut_textures(size=512, planks=6, dark=False, reddish=False, seed=11):
         c_light = (0.48, 0.185, 0.105)
         r_min, r_max = 0.22, 0.36
     elif dark:
-        # Dark archival walnut (pedestals / wainscot)
-        c_dark = (0.14, 0.085, 0.052)
-        c_light = (0.31, 0.195, 0.120)
-        r_min, r_max = 0.38, 0.56
+        # Clean architectural dark walnut (apron, square legs & stretchers)
+        c_dark = (0.145, 0.090, 0.055)
+        c_light = (0.335, 0.215, 0.132)
+        r_min, r_max = 0.36, 0.54
     else:
-        # Rich executive banker-desk walnut (warm, luminous under lamp!)
-        c_dark = (0.18, 0.11, 0.066)
-        c_light = (0.40, 0.255, 0.155)
-        r_min, r_max = 0.34, 0.54
+        # Clean satin-rubbed dark banker-desk walnut (crisp fibres, light edge polish, zero soot blotches)
+        c_dark = (0.175, 0.108, 0.066)
+        c_light = (0.425, 0.275, 0.168)
+        r_min, r_max = 0.32, 0.50
 
     albedo = mix_rgb(c_dark, c_light, grain)
 
-    # Darken & indent beveled plank seams if planks > 1
-    height = grain * 0.6 + pores * 0.4
+    # Crisp chamfered plank seams with subtle edge lightening (restrained practical wear)
+    height = grain * 0.50 + fibres * 0.25 + pores * 0.25
     if planks > 1:
         seam = np.minimum(plank_local_v, 1.0 - plank_local_v)
-        seam_mask = np.clip(seam / 0.022, 0.0, 1.0)
-        albedo[..., :3] *= (0.42 + 0.58 * seam_mask[..., None])
+        seam_mask = np.clip(seam / 0.016, 0.0, 1.0)
+        edge_rub = np.exp(-((seam - 0.022) / 0.014) ** 2) * np.clip((sheen_wear - 0.35) * 1.6, 0.0, 1.0)
+        albedo[..., :3] *= (0.48 + 0.52 * seam_mask[..., None])
+        albedo[..., :3] = np.clip(albedo[..., :3] + np.array([0.045, 0.032, 0.018], dtype=np.float32) * (edge_rub * 0.35)[..., None], 0.0, 1.0)
         height = height * seam_mask
 
-    # Subtle dark pore streaks
-    pore_dip = np.clip((pores - 0.65) * 2.4, 0.0, 1.0)
-    albedo[..., :3] *= (1.0 - 0.18 * pore_dip[..., None])
-    height -= pore_dip * 0.28
+    # Crisp fine open-grain pore grooves (natural wood anatomy, never muddy blotches)
+    pore_dip = np.clip((pores - 0.66) * 2.5, 0.0, 1.0)
+    albedo[..., :3] *= (1.0 - 0.16 * pore_dip[..., None])
+    height -= pore_dip * 0.26
 
-    rough = r_min + (1.0 - grain) * (r_max - r_min) + pore_dip * 0.14
-    normal = height_to_normal(height, strength=2.6 if not reddish else 1.8)
+    rough = np.clip(r_min + (1.0 - grain) * (r_max - r_min) + pore_dip * 0.14 + (sheen_wear - 0.5) * 0.07, 0.22, 0.72)
+    normal = height_to_normal(height, strength=2.4 if not reddish else 1.8)
     return albedo, normal, gray_to_rgba(rough)
 
 
@@ -730,52 +735,52 @@ def gen_obsidian_ribbon_textures(size=512, seed=161):
 
 
 def gen_desk_leather_textures(size=512, seed=171):
-    """Deep executive espresso-obsidian stitched banker's desk leather inlay PBR with gold-tooled border."""
+    """Deep executive espresso-walnut stitched banker's desk leather inlay PBR with fine pebble grain & clean tooling."""
     h = w = size
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     u = xx / w
     v = yy / h
 
-    pebble = tileable_fbm(h, w, 72, 72, octaves=4, seed=seed)
+    hi_scale = max(1, min(size // 512, 2))
+    pebble = tileable_fbm(h, w, 96 * hi_scale, 96 * hi_scale, octaves=4, seed=seed)
     mottle = tileable_fbm(h, w, 6, 6, octaves=3, seed=seed + 23)
     wear = tileable_fbm(h, w, 12, 12, octaves=3, seed=seed + 61)
-    grain = np.power(pebble, 1.30)
+    grain = np.power(pebble, 1.25)
 
-    # Rich antique espresso-charcoal executive leather (warm dark patina catching lamp glow!)
-    albedo = mix_rgb((0.068, 0.048, 0.036), (0.142, 0.102, 0.075), grain * 0.45 + mottle * 0.40 + wear * 0.15)
-    # Keep normal map crisp fine leather pebble + stitch/tooling (no low-freq wavy blotches on flat desktop!)
-    height = grain * 0.72 + 0.28
+    # Clean rich antique espresso-walnut leather (refined sheen, zero muddy dark blotches)
+    albedo = mix_rgb((0.078, 0.056, 0.042), (0.148, 0.108, 0.080), grain * 0.54 + mottle * 0.30 + wear * 0.16)
+    height = grain * 0.74 + 0.26
 
     # Recessed stitched edge seam + subtle antique-bronze blind-tooled double border around desk pad
     du = np.minimum(u, 1.0 - u)
     dv = np.minimum(v, 1.0 - v)
     d_edge = np.minimum(du * 1.65, dv)
 
-    # Fine dashed stitch line near outer pad edge (d_edge ~ 0.026)
-    stitch_band = (np.abs(d_edge - 0.026) < 0.0045).astype(np.float32)
-    dash_u = (np.sin(u * 140.0 * math.pi * 2.0) > 0.15).astype(np.float32)
-    dash_v = (np.sin(v * 86.0 * math.pi * 2.0) > 0.15).astype(np.float32)
+    # Crisp dashed stitch line near outer pad edge (d_edge ~ 0.026)
+    stitch_band = (np.abs(d_edge - 0.026) < 0.0036).astype(np.float32)
+    dash_u = (np.sin(u * 150.0 * math.pi * 2.0) > 0.15).astype(np.float32)
+    dash_v = (np.sin(v * 92.0 * math.pi * 2.0) > 0.15).astype(np.float32)
     stitch = stitch_band * np.where(du * 1.65 < dv, dash_v, dash_u)
 
-    # Subtle recessed blind-tooled antique-bronze hairline rule (d_edge ~ 0.048 and 0.060)
+    # Crisp recessed blind-tooled antique-bronze hairline rule (d_edge ~ 0.048 and 0.060)
     tooled = np.clip(
-        (np.abs(d_edge - 0.048) < 0.0030).astype(np.float32)
-        + (np.abs(d_edge - 0.060) < 0.0018).astype(np.float32) * 0.7,
+        (np.abs(d_edge - 0.048) < 0.0024).astype(np.float32)
+        + (np.abs(d_edge - 0.060) < 0.0015).astype(np.float32) * 0.72,
         0.0,
         1.0,
     )
 
-    # Subtle darkened vignette toward corners
+    # Gentle natural vignette toward corners (clean, never muddy)
     rad_v = np.sqrt(((u - 0.5) * 1.15) ** 2 + ((v - 0.5) * 1.15) ** 2)
-    vig = np.clip(1.0 - rad_v * 0.48, 0.55, 1.0)
+    vig = np.clip(1.0 - rad_v * 0.26, 0.74, 1.0)
     albedo[..., :3] *= vig[..., None]
-    albedo[..., :3] = albedo[..., :3] * (1.0 - stitch[..., None] * 0.55) + np.array([0.28, 0.21, 0.14]) * (stitch[..., None] * 0.55)
-    albedo[..., :3] = albedo[..., :3] * (1.0 - tooled[..., None] * 0.60) + np.array([0.48, 0.36, 0.17]) * (tooled[..., None] * 0.60)
+    albedo[..., :3] = albedo[..., :3] * (1.0 - stitch[..., None] * 0.55) + np.array([0.32, 0.24, 0.16]) * (stitch[..., None] * 0.55)
+    albedo[..., :3] = albedo[..., :3] * (1.0 - tooled[..., None] * 0.62) + np.array([0.52, 0.39, 0.19]) * (tooled[..., None] * 0.62)
     albedo[..., 3] = 1.0
 
     height = height + stitch * 0.28 - tooled * 0.34
-    rough = np.clip(0.68 + (1.0 - grain) * 0.18 + (1.0 - wear) * 0.06 - tooled * 0.30, 0.30, 0.92)
-    normal = height_to_normal(height, strength=2.2)
+    rough = np.clip(0.62 + (1.0 - grain) * 0.18 + (1.0 - wear) * 0.05 - tooled * 0.28, 0.28, 0.86)
+    normal = height_to_normal(height, strength=2.3)
     return albedo, normal, gray_to_rgba(rough)
 
 
@@ -917,40 +922,46 @@ def gen_office_drape_textures(size=256, seed=221):
     return albedo, normal, gray_to_rgba(rough)
 
 
-# Precompute shared PBR texture arrays ONCE in RAM (super fast across all 12 scenes!)
-print("Synthesizing procedural PBR texture maps (Albedo + Normal + Roughness)...")
-_t0 = time.time()
-TEX_CACHE = {
-    "walnut_desk": gen_walnut_textures(512, planks=8, dark=False, seed=11),
-    "walnut_panel": gen_walnut_textures(256, planks=1, dark=True, seed=15),
-    "mahogany": gen_walnut_textures(256, planks=1, dark=False, reddish=True, seed=19),
-    "desk_leather": gen_desk_leather_textures(512, seed=171),
-    "obsidian_stele": gen_obsidian_stele_textures(256, seed=181),
-    "ebony_wall": gen_ebony_wall_textures(256, seed=191),
-    "window_twilight": gen_window_twilight_textures(1024, 512, seed=201),
-    "office_books": gen_office_bookshelf_textures(512, seed=211),
-    "office_drape": gen_office_drape_textures(256, seed=221),
-    "brushed_brass": gen_brass_textures(256, hammered=False, bright=False, seed=21),
-    "bright_brass": gen_brass_textures(256, hammered=False, bright=True, seed=25),
-    "hammered_brass": gen_brass_textures(256, hammered=True, bright=False, seed=29),
-    "cast_iron": gen_cast_iron_textures(256, seed=31),
-    "wool_felt": gen_wool_felt_textures(512, burgundy=False, seed=41),
-    "grosgrain": gen_wool_felt_textures(256, burgundy=True, seed=45),
-    "obsidian_ribbon": gen_obsidian_ribbon_textures(512, seed=161),
-    "carved_mask": gen_carved_mask_textures(1024, seed=131),
-    "trenchcoat_wool": gen_trenchcoat_wool_textures(512, seed=141),
-    "black_leather": gen_black_leather_textures(512, seed=151),
-    "red_brick": gen_red_brick_textures(512, seed=51),
-    "corrugated_slate": gen_corrugated_slate_textures(256, seed=61),
-    "limestone": gen_limestone_textures(256, seed=71),
-    "crimson_wax": gen_crimson_wax_textures(256, seed=81),
-    "hazard_steel": gen_hazard_steel_textures(256, seed=91),
-    "bullion_gold": gen_bullion_gold_textures(256, seed=101),
-    "brass_ruler": gen_brass_ruler_textures(128, 512, seed=111),
-    "card_back": gen_card_back_textures(256, 384, seed=121),
-    "watch_dial": gen_pocket_watch_dial(256),
+# Lazy on-demand PBR texture synthesizer (fast when building a single model with --only!)
+TEX_SPECS = {
+    "walnut_desk": lambda: gen_walnut_textures(2048, planks=8, dark=False, seed=11),
+    "walnut_panel": lambda: gen_walnut_textures(1024, planks=1, dark=True, seed=15),
+    "mahogany": lambda: gen_walnut_textures(512, planks=1, dark=False, reddish=True, seed=19),
+    "desk_leather": lambda: gen_desk_leather_textures(2048, seed=171),
+    "obsidian_stele": lambda: gen_obsidian_stele_textures(256, seed=181),
+    "ebony_wall": lambda: gen_ebony_wall_textures(256, seed=191),
+    "window_twilight": lambda: gen_window_twilight_textures(1024, 512, seed=201),
+    "office_books": lambda: gen_office_bookshelf_textures(512, seed=211),
+    "office_drape": lambda: gen_office_drape_textures(256, seed=221),
+    "brushed_brass": lambda: gen_brass_textures(512, hammered=False, bright=False, seed=21),
+    "bright_brass": lambda: gen_brass_textures(256, hammered=False, bright=True, seed=25),
+    "hammered_brass": lambda: gen_brass_textures(256, hammered=True, bright=False, seed=29),
+    "cast_iron": lambda: gen_cast_iron_textures(256, seed=31),
+    "wool_felt": lambda: gen_wool_felt_textures(512, burgundy=False, seed=41),
+    "grosgrain": lambda: gen_wool_felt_textures(256, burgundy=True, seed=45),
+    "obsidian_ribbon": lambda: gen_obsidian_ribbon_textures(512, seed=161),
+    "carved_mask": lambda: gen_carved_mask_textures(1024, seed=131),
+    "trenchcoat_wool": lambda: gen_trenchcoat_wool_textures(512, seed=141),
+    "black_leather": lambda: gen_black_leather_textures(512, seed=151),
+    "red_brick": lambda: gen_red_brick_textures(512, seed=51),
+    "corrugated_slate": lambda: gen_corrugated_slate_textures(256, seed=61),
+    "limestone": lambda: gen_limestone_textures(256, seed=71),
+    "crimson_wax": lambda: gen_crimson_wax_textures(256, seed=81),
+    "hazard_steel": lambda: gen_hazard_steel_textures(256, seed=91),
+    "bullion_gold": lambda: gen_bullion_gold_textures(256, seed=101),
+    "brass_ruler": lambda: gen_brass_ruler_textures(128, 512, seed=111),
+    "card_back": lambda: gen_card_back_textures(256, 384, seed=121),
+    "watch_dial": lambda: gen_pocket_watch_dial(256),
 }
-print(f"Synthesized {len(TEX_CACHE)} PBR texture sets in {time.time() - _t0:.2f}s.")
+TEX_CACHE = {}
+
+
+def get_tex(key):
+    if key not in TEX_CACHE:
+        t0 = time.time()
+        TEX_CACHE[key] = TEX_SPECS[key]()
+        print(f"  [TEX] {key:<18} {TEX_CACHE[key][0].shape[1]}x{TEX_CACHE[key][0].shape[0]} ({time.time() - t0:.2f}s)")
+    return TEX_CACHE[key]
 
 
 # =============================================================================
@@ -1018,7 +1029,7 @@ def make_pbr_mat(
         bsdf.inputs["Emission Strength"].default_value = float(emission_strength)
 
     if tex_key is not None:
-        albedo_arr, normal_arr, rough_arr = TEX_CACHE[tex_key]
+        albedo_arr, normal_arr, rough_arr = get_tex(tex_key)
         img_bc = pack_image(f"{name}_bc", albedo_arr, "sRGB")
         img_nm = pack_image(f"{name}_nm", normal_arr, "Non-Color")
         img_rg = pack_image(f"{name}_rg", rough_arr, "Non-Color")
@@ -1402,7 +1413,7 @@ def export_glb(filename):
         export_normals=True,
         export_materials="EXPORT",
         export_image_format="JPEG",
-        export_image_quality=84,
+        export_image_quality=90,
         export_extras=False,
     )
     kb = os.path.getsize(filepath) / 1024.0
@@ -4100,31 +4111,48 @@ def build_desk_environment():
             )
     finalize_bm(bm_pad, "desk_leather_inlay", mat=mat_leather_pad, auto_uv=False, desired_normal_gltf=(0, 1, 0))
 
-    # 1C. Recessed Paneled Mahogany Apron Skirt + 4 Sculpted Turned Victorian Baluster Legs (`desk_apron_and_legs`)
+    # 1C. Recessed Paneled Walnut Apron Skirt + 4 Heavy Chamfered Square Wood Table Legs & H-Stretcher (`desk_apron_and_legs`)
+    #     Vault floor in build_back_room.py sits at FLOOR = -4.30; square legs ground solidly at Y = -4.32 (zero floating gap!)
+    FLOOR_Y = -4.32
     bm_ap = bmesh.new()
-    ap_w, ap_d, ap_h = DESK_W - 0.65, DESK_D - 0.65, 0.52
-    bm_add_box(bm_ap, ap_w, ap_h, ap_d, pos=(DESK_CX, -0.26 - ap_h * 0.5, DESK_CZ), bevel=0.015)
-    # Recessed decorative drawer-front panels + brass pull escutcheons along front & far apron
+    ap_w, ap_d, ap_h = DESK_W - 0.65, DESK_D - 0.65, 0.56
+    bm_add_box(bm_ap, ap_w, ap_h, ap_d, pos=(DESK_CX, -0.26 - ap_h * 0.5, DESK_CZ), bevel=0.016)
+    # Recessed decorative drawer-front panels along front & far apron
     for dz_sign in (-1.0, 1.0):
         az = DESK_CZ + dz_sign * (ap_d * 0.5 + 0.014)
         for dx_off in (-3.6, 0.0, 3.6):
-            bm_add_box(bm_ap, 2.85, 0.30, 0.036, pos=(DESK_CX + dx_off, -0.52, az), bevel=0.008)
-    # 4 Sculpted Turned Victorian Baluster Table Legs descending from Y=-0.26 down to floor Y=-3.20!
-    leg_prof = [
-        (0.0, -3.20), (0.13, -3.20), (0.14, -3.05), (0.10, -2.92), (0.12, -2.55),
-        (0.16, -2.10), (0.12, -1.78), (0.19, -1.42), (0.14, -1.12), (0.21, -0.88),
-        (0.18, -0.74), (0.22, -0.26), (0.0, -0.26),
-    ]
+            bm_add_box(bm_ap, 2.85, 0.32, 0.036, pos=(DESK_CX + dx_off, -0.54, az), bevel=0.008)
+    # 4 Heavy Beveled Square Wooden Table Legs descending cleanly from Y=-0.26 to FLOOR_Y=-4.32
+    leg_x_off = ap_w * 0.5 - 0.34
+    leg_z_off = ap_d * 0.5 - 0.34
     for sx in (-1.0, 1.0):
         for sz in (-1.0, 1.0):
-            lx = DESK_CX + sx * (ap_w * 0.5 - 0.24)
-            lz = DESK_CZ + sz * (ap_d * 0.5 - 0.24)
-            bm_add_lathe(bm_ap, leg_prof, segs=18, pos=(lx, 0.0, lz))
-            # Square capital block at top of each turned leg
-            bm_add_box(bm_ap, 0.44, 0.58, 0.44, pos=(lx, -0.55, lz), bevel=0.012)
-    finalize_bm(bm_ap, "desk_apron_and_legs", mat=mat_apron, uv_scale=0.55, smooth=True)
+            lx = DESK_CX + sx * leg_x_off
+            lz = DESK_CZ + sz * leg_z_off
+            # Upper square capital block flush with apron skirt (Y: -0.26..-0.86)
+            bm_add_box(bm_ap, 0.56, 0.60, 0.56, pos=(lx, -0.56, lz), bevel=0.016)
+            # Transitional stepped square collar beneath apron (Y: -0.86..-1.04)
+            bm_add_box(bm_ap, 0.50, 0.18, 0.50, pos=(lx, -0.95, lz), bevel=0.014)
+            # Main solid square leg shaft (Y: -1.04..-3.30, crisp beveled square profile)
+            bm_add_box(bm_ap, 0.44, 2.26, 0.44, pos=(lx, -2.17, lz), bevel=0.016)
+            # Lower stretcher junction collar block (Y: -3.30..-3.68)
+            bm_add_box(bm_ap, 0.48, 0.38, 0.48, pos=(lx, -3.49, lz), bevel=0.014)
+            # Lower square foot post down to floor (Y: -3.68..-4.32)
+            bm_add_box(bm_ap, 0.44, 0.64, 0.44, pos=(lx, -4.00, lz), bevel=0.014)
+            # Subtle architectural corner brackets under apron joining leg to side/front rails
+            bm_add_box(bm_ap, 0.22, 0.34, 0.36, pos=(lx - sx * 0.34, -0.96, lz), bevel=0.010)
+            bm_add_box(bm_ap, 0.36, 0.34, 0.22, pos=(lx, -0.96, lz - sz * 0.34), bevel=0.010)
+    # Structural Square H-Stretcher Tie Beams at Y = -3.49 (rigid banker-table stance from all low/distant angles)
+    side_span_z = leg_z_off * 2.0 - 0.36
+    for sx in (-1.0, 1.0):
+        lx = DESK_CX + sx * leg_x_off
+        bm_add_box(bm_ap, 0.20, 0.26, side_span_z, pos=(lx, -3.49, DESK_CZ), bevel=0.012)
+    # Central recessed cross-stretcher linking left & right leg pairs (set back slightly for player legroom)
+    cross_span_x = leg_x_off * 2.0 - 0.18
+    bm_add_box(bm_ap, cross_span_x, 0.26, 0.22, pos=(DESK_CX, -3.49, DESK_CZ - 0.24), bevel=0.012)
+    finalize_bm(bm_ap, "desk_apron_and_legs", mat=mat_apron, uv_scale=0.48, smooth=False)
 
-    # 1D. Mitered Riveted Aged-Brass Corner Guard Plates + Apron Brass Drawer Pulls (`desk_brass_corner_plates`)
+    # 1D. Mitered Riveted Aged-Brass Corner Guard Plates + Square Foot Sabots + Apron Pulls (`desk_brass_corner_plates`)
     bm_cp = bmesh.new()
     for sx in (-1.0, 1.0):
         for sz in (-1.0, 1.0):
@@ -4140,16 +4168,17 @@ def build_desk_environment():
             for r_off in (0.14, 0.38, 0.56):
                 bm_add_rivet(bm_cp, 0.016, pos=(cx_edge - sx * r_off, 0.023, cz_edge - sz * 0.12))
                 bm_add_rivet(bm_cp, 0.016, pos=(cx_edge - sx * 0.12, 0.023, cz_edge - sz * r_off))
-            # Brass sabot foot collar at bottom of each turned leg
-            lx = DESK_CX + sx * (ap_w * 0.5 - 0.24)
-            lz = DESK_CZ + sz * (ap_d * 0.5 - 0.24)
-            bm_add_cyl(bm_cp, 0.135, 0.148, 0.18, segs=16, pos=(lx, -3.11, lz))
+            # Grounded square metallic sabot shoe wrapping the bottom of each square table leg (Y: -4.32..-4.08)
+            lx = DESK_CX + sx * leg_x_off
+            lz = DESK_CZ + sz * leg_z_off
+            bm_add_box(bm_cp, 0.48, 0.24, 0.48, pos=(lx, -4.20, lz), bevel=0.010)
+            bm_add_box(bm_cp, 0.50, 0.04, 0.50, pos=(lx, -4.08, lz), bevel=0.006)
     # Brass drawer bail pulls on front/back apron
     for dz_sign in (-1.0, 1.0):
         az = DESK_CZ + dz_sign * (ap_d * 0.5 + 0.042)
         for dx_off in (-3.6, 0.0, 3.6):
-            bm_add_box(bm_cp, 0.32, 0.085, 0.018, pos=(DESK_CX + dx_off, -0.52, az), bevel=0.004)
-            bm_add_torus(bm_cp, 0.068, 0.012, maj_segs=14, min_segs=6, pos=(DESK_CX + dx_off, -0.54, az + dz_sign * 0.024), rot=(math.pi * 0.5, 0, 0))
+            bm_add_box(bm_cp, 0.32, 0.085, 0.018, pos=(DESK_CX + dx_off, -0.54, az), bevel=0.004)
+            bm_add_torus(bm_cp, 0.068, 0.012, maj_segs=14, min_segs=6, pos=(DESK_CX + dx_off, -0.56, az + dz_sign * 0.024), rot=(math.pi * 0.5, 0, 0))
     finalize_bm(bm_cp, "desk_brass_corner_plates", mat=mat_brass, uv_scale=2.2, smooth=True)
 
     # =========================================================================
@@ -4618,15 +4647,18 @@ BUILDERS = [
 ]
 
 if __name__ == "__main__":
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    only = set(argv[argv.index("--only") + 1].split(",")) if "--only" in argv else None
+    selected = [(f, fn) for f, fn in BUILDERS if only is None or f in only]
     t_start = time.time()
-    print(f"\nBuilding all {len(BUILDERS)} Blender 5.1.1 PBR .glb models into {OUTPUT_DIR}...\n")
+    print(f"\nBuilding {len(selected)} Blender 5.1.1 PBR .glb model(s) into {OUTPUT_DIR}...\n")
     total_bytes = 0
-    for fname, fn in BUILDERS:
+    for fname, fn in selected:
         out_path = fn()
         total_bytes += os.path.getsize(out_path)
     total_mb = total_bytes / (1024.0 * 1024.0)
     print(f"\n------------------------------------------------------------------------")
-    print(f"BLENDER BUILD COMPLETE: {len(BUILDERS)} .glb files | {total_mb:.3f} MB (budget <= 16.00 MB) | {time.time() - t_start:.1f}s")
+    print(f"BLENDER BUILD COMPLETE: {len(selected)} .glb file(s) | {total_mb:.3f} MB | {time.time() - t_start:.1f}s")
     print(f"------------------------------------------------------------------------")
-    if total_mb > 16.0:
+    if only is None and total_mb > 16.0:
         raise RuntimeError(f"Total .glb size {total_mb:.3f} MB exceeds 16.0 MB budget!")

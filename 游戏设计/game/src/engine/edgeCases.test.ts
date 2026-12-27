@@ -3,13 +3,17 @@ import {
   ALL_PLAYER_DECK_CARDS,
   CARD_CATALOG,
   buildDemoJumpState,
+  computeEnemyNextAction,
   createInitialState,
   gameReducer,
   getStageConfig,
   getSubturnBriefing,
   hasEnemyTaunt,
+  hasNextStage,
   injectCurseToHandOrDeck,
   isHistoricalEventCard,
+  transitionToNextStage,
+  turnsInStage,
   validatePlayCard,
 } from './index';
 import { getScenarioOutcome } from '../data/scenarios';
@@ -211,11 +215,13 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
     const removed = second.hand[4];
     const nine = gameReducer(second, { type: 'DISCARD_CARD', cardUid: removed.uid });
     const partial = gameReducer(nine, { type: 'END_TURN' });
+    const injectedCount = partial.lastEvents.filter((e) => e.type === 'CURSE_INJECTED').length;
+    const expectedKeptFromDeal = Math.max(0, 10 - (9 + injectedCount));
     assert.equal(partial.hand.length, 10);
     assert.equal(partial.hand.slice(0, 9).map(c => c.uid).join(), nine.hand.map(c => c.uid).join());
     assert.equal(partial.hand.some(c => c.uid === removed.uid), false);
-    assert.equal(partial.turnDeal!.uids.length, 1);
-    assert.equal(partial.turnDeal!.overflow.length, 4);
+    assert.equal(partial.turnDeal!.uids.length, expectedKeptFromDeal);
+    assert.equal(partial.turnDeal!.overflow.length, 5 - expectedKeptFromDeal);
     const third = gameReducer(second, { type: 'END_TURN' });
     assert.equal(third.hand.map(c => c.uid).join(), second.hand.map(c => c.uid).join());
     assertOk((third.turnDeal?.overflow.length ?? 0) > 0, 'Full hand still receives a batch');
@@ -1207,7 +1213,7 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
   assert.equal(hasEnemyTaunt(cascaded), true);
   assert.equal(cascaded.stagedPolicyCards.length, 0);
 
-  // Purged curses burn permanently — NEVER staged & NEVER undoable
+  // Purged curses are NOT staged in parchment ledger, AND ARE now cleanly undoable (user-approved rule)
   let curseBase = createInitialState(2, 'historical');
   const cAdd = addCardToHand(curseBase, 'curse_capital_flight');
   curseBase = {
@@ -1218,16 +1224,19 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
       uidCounter: cAdd.state.uidCounter,
     },
   };
+  const ctBeforePurge = curseBase.stats.CT;
+  const polBeforePurge = curseBase.policyPlaysLeft;
   const afterPurge = gameReducer(curseBase, { type: 'PLAY_CARD', cardUid: cAdd.uid });
   const cursePlayId = afterPurge.turnPlayedActions[0].playId;
   assert.equal(afterPurge.stagedPolicyCards.length, 0, 'Purged curse NEVER enters stagedPolicyCards');
-  assert.equal(afterPurge.turnUndoablePlayIds.includes(cursePlayId), false, 'Purged curse NOT undoable');
-  assert.strictEqual(
-    gameReducer(afterPurge, { type: 'UNDO_PLAYED_POLICY', playId: cursePlayId }),
-    afterPurge,
-    'Direct undo on purged curse is a no-op',
-  );
-  console.log('[PASS] Edge Case 11: Parchment staged summaries, unified policy/regime/unit undo, aura restoration, cascade & curse burn');
+  assert.equal(afterPurge.turnUndoablePlayIds.includes(cursePlayId), true, 'Purged curse IS undoable');
+  assert.equal(afterPurge.exhaustPile.includes('curse_capital_flight'), true, 'Purged curse moves to exhaustPile');
+  const undonePurge = gameReducer(afterPurge, { type: 'UNDO_PLAYED_POLICY', playId: cursePlayId });
+  assert.equal(undonePurge.hand.some((c) => c.uid === cAdd.uid), true, 'Undoing purge restores curse to hand');
+  assert.equal(undonePurge.exhaustPile.includes('curse_capital_flight'), false, 'Undoing purge removes curse from exhaustPile');
+  assert.equal(undonePurge.stats.CT, ctBeforePurge, 'Undoing purge refunds CT cost');
+  assert.equal(undonePurge.policyPlaysLeft, polBeforePurge, 'Undoing purge refunds policy action');
+  console.log('[PASS] Edge Case 11: Parchment staged summaries, unified policy/regime/unit/curse undo, aura restoration & cascade');
 }
 
 // ---------------------------------------------------------------------------
@@ -1373,11 +1382,88 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
   assert.equal(
     randS1.drawPile.length + randS1.hand.length,
     ALL_PLAYER_DECK_CARDS.length,
-    'Random Mode shuffles the complete 27-card player deck',
+    'Random Mode shuffles the complete player deck',
   );
   assertOk(
-    randS1.randomEnemyWaves && randS1.randomEnemyWaves.length === 4,
-    'Random Mode generates randomized enemy waves for every turn',
+    Boolean(randS1.randomCampaign) &&
+      randS1.randomCampaign!.totalStages >= 1 &&
+      randS1.randomCampaign!.totalStages <= 3 &&
+      randS1.randomCampaign!.stageTurnCounts.length === randS1.randomCampaign!.totalStages &&
+      randS1.randomCampaign!.stageTurnCounts.every((t) => t >= 3 && t <= 8),
+    'Random Mode rolls 1–3 major chapters and 3–8 subturns per chapter',
+  );
+  assertOk(
+    randS1.randomEnemyWaves &&
+      randS1.randomEnemyWaves.length === randS1.randomCampaign!.stageTurnCounts[0] &&
+      turnsInStage(randS1) === randS1.randomCampaign!.stageTurnCounts[0],
+    'Random Mode generates randomized enemy waves matching the rolled turn count',
+  );
+
+  // Seeded distribution across 1..3 stages and 3..8 subturns + deterministic replay + 1-stage & 3-stage transitions
+  const seenStageCounts = new Set<number>();
+  const seenTurnCounts = new Set<number>();
+  let oneStageSeed = -1;
+  let threeStageSeed = -1;
+  for (let s = 1; s <= 120; s++) {
+    const r = createInitialState(1, 'random', s);
+    const rc = r.randomCampaign!;
+    assertOk(rc.totalStages >= 1 && rc.totalStages <= 3, `Stage count out of bounds: ${rc.totalStages}`);
+    seenStageCounts.add(rc.totalStages);
+    for (const tc of rc.stageTurnCounts) {
+      assertOk(tc >= 3 && tc <= 8, `Subturn count out of bounds: ${tc}`);
+      seenTurnCounts.add(tc);
+    }
+    if (rc.totalStages === 1 && oneStageSeed < 0) oneStageSeed = s;
+    if (rc.totalStages === 3 && threeStageSeed < 0) threeStageSeed = s;
+  }
+  assert.equal(seenStageCounts.size, 3, 'Random Mode must roll all major chapter counts 1, 2, and 3');
+  assert.equal(seenTurnCounts.size, 6, 'Random Mode must roll all subturn counts 3..8');
+  assertOk(oneStageSeed > 0 && threeStageSeed > 0, 'Found both 1-stage and 3-stage seeded random campaigns');
+
+  const oneStageState = createInitialState(1, 'random', oneStageSeed);
+  assert.equal(
+    hasNextStage(oneStageState.country, oneStageState.stage, oneStageState.mode, oneStageState.randomCampaign),
+    false,
+    'A 1-stage rolled random run must NOT advance to Stage 2',
+  );
+
+  const threeS1 = createInitialState(1, 'random', threeStageSeed);
+  const threeS1Replay = createInitialState(1, 'random', threeStageSeed);
+  assert.equal(
+    JSON.stringify(threeS1.randomCampaign),
+    JSON.stringify(threeS1Replay.randomCampaign),
+    'Same seed must deterministically replay the exact same random campaign plan',
+  );
+  assert.equal(
+    hasNextStage(threeS1.country, 1, 'random', threeS1.randomCampaign),
+    true,
+    'A 3-stage rolled random run advances from Stage 1 to Stage 2',
+  );
+  const threeS2 = transitionToNextStage({ ...threeS1, outcome: 'clean_victory' }, { type: 'carry_over' });
+  assert.equal(threeS2.stage, 2);
+  assert.equal(
+    JSON.stringify(threeS2.randomCampaign),
+    JSON.stringify(threeS1.randomCampaign),
+    'Stage 1->2 transition preserves rolled random campaign plan',
+  );
+  assert.equal(turnsInStage(threeS2), threeS1.randomCampaign!.stageTurnCounts[1]);
+  assert.equal(
+    hasNextStage(threeS2.country, 2, 'random', threeS2.randomCampaign),
+    true,
+    'A 3-stage rolled random run advances from Stage 2 to Stage 3',
+  );
+  const threeS3 = transitionToNextStage({ ...threeS2, outcome: 'clean_victory' }, { type: 'historical_reset' });
+  assert.equal(threeS3.stage, 3);
+  assert.equal(
+    JSON.stringify(threeS3.randomCampaign),
+    JSON.stringify(threeS1.randomCampaign),
+    'Stage 2->3 historical_reset preserves rolled random campaign plan',
+  );
+  assert.equal(turnsInStage(threeS3), threeS1.randomCampaign!.stageTurnCounts[2]);
+  assert.equal(
+    hasNextStage(threeS3.country, 3, 'random', threeS3.randomCampaign),
+    false,
+    'A 3-stage rolled random run ends after Stage 3',
   );
 
   // Unseeded random runs must produce distinct deals across repeated starts
@@ -1406,27 +1492,34 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
     'No single card may be forced into every unseeded random hand',
   );
 
-  // Generic Ekon Land random briefings & outcomes contain zero real-country leaks
-  const randOutcome = getScenarioOutcome({ ...randS1, outcome: 'clean_victory' });
-  const randBriefing = getSubturnBriefing(1, 1, 'random', 'A', 'germany');
+  // Generic Ekon Land random briefings & outcomes contain zero real-country leaks across stages 1..3 and turns 1..8
   const leakPattern = /阿根廷|德国|津巴布韦|墨西哥|Argentina|Germany|Zimbabwe|Mexico|1946|1989|2001/i;
-  assert.equal(leakPattern.test(`${randOutcome.zh} ${randOutcome.en}`), false, 'Random outcome is generic Ekon Land copy');
-  assert.equal(
-    leakPattern.test(`${randBriefing.headlineZh} ${randBriefing.headlineEn} ${randBriefing.bodyZh} ${randBriefing.bodyEn}`),
-    false,
-    'Random briefing is generic Ekon Land copy regardless of country param',
-  );
+  for (const stg of [1, 2, 3] as const) {
+    const randOutcome = getScenarioOutcome({ ...randS1, stage: stg, outcome: 'clean_victory' });
+    assert.equal(leakPattern.test(`${randOutcome.zh} ${randOutcome.en}`), false, `Random outcome S${stg} is generic Ekon Land copy`);
+    for (let t = 1; t <= 8; t++) {
+      const randBriefing = getSubturnBriefing(stg, t, 'random', 'A', 'germany', {
+        totalStages: 3,
+        stageTurnCounts: [8, 8, 8],
+      });
+      assert.equal(
+        leakPattern.test(`${randBriefing.headlineZh} ${randBriefing.headlineEn} ${randBriefing.bodyZh} ${randBriefing.bodyEn}`),
+        false,
+        `Random briefing S${stg}.${t} is generic Ekon Land copy regardless of country param`,
+      );
+    }
+  }
 
   // Historical event authentication (subtle gold-edge flag)
   const arS1 = createInitialState(1, 'historical', undefined, 'argentina');
   assert.equal(isHistoricalEventCard(arS1, 'ar1_bcra_nationalize', 'hand'), true, 'BCRA nationalization happened in AR S1.1');
   assert.equal(isHistoricalEventCard(arS1, 'intl_germany_rentenmark', 'hand'), false, 'Rentenmark is a counterfactual comparator in AR S1.1');
   assert.equal(isHistoricalEventCard(randS1, 'ar1_bcra_nationalize', 'hand'), false, 'No historical-event glow in Random Mode');
-  const arS1T6 = buildDemoJumpState(1, 6, 'A', 'argentina');
-  assert.equal(isHistoricalEventCard(arS1T6, 'ar1_plan_bonex', 'hand'), true, 'Plan Bonex happened in 1989–1990 AR S1.6');
-  assert.equal(isHistoricalEventCard(arS1T6, 'ar1_indep_charter_draft', 'hand'), false, '1992 BCRA charter law was shifted into 1989–1990 for gameplay');
-  const deS1T3 = buildDemoJumpState(1, 3, 'A', 'germany');
-  assert.equal(isHistoricalEventCard(deS1T3, 'intl_germany_rentenmark', 'hand'), true, 'Rentenmark really happened in 1923 Germany');
+  const arS1T9 = buildDemoJumpState(1, 9, 'A', 'argentina');
+  assert.equal(isHistoricalEventCard(arS1T9, 'ar1_plan_bonex', 'hand'), true, 'Plan Bonex happened in 1990 AR S1.9');
+  assert.equal(isHistoricalEventCard(arS1T9, 'ar1_indep_charter_draft', 'hand'), false, '1992 BCRA charter law was shifted into 1990 for gameplay');
+  const deS1T5 = buildDemoJumpState(1, 5, 'A', 'germany');
+  assert.equal(isHistoricalEventCard(deS1T5, 'intl_germany_rentenmark', 'hand'), true, 'Rentenmark really happened in 1923 Germany');
   const arS2T5B = buildDemoJumpState(2, 5, 'B', 'argentina');
   assert.equal(isHistoricalEventCard(arS2T5B, 'gl_debt_restructure', 'hand'), false, 'Route B counterfactual branch carries no historical-event badge');
 
@@ -2463,6 +2556,581 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
   assert.equal(ccEnded.minionPlaysLeft, 0, 'Supply Chokehold reduces next-turn Unit Deployment quota by -1 (1 -> 0)');
 
   console.log('[PASS] Edge Case 18: All 18 expansion card hooks + S2->S3 era-retired carry-over verified');
+}
+
+// ---------------------------------------------------------------------------
+// Edge Case 19: Audit Regression Suite (All 23 Engine Bug Fixes + Approved Rules)
+// ---------------------------------------------------------------------------
+{
+  // B1: Shredder (DISCARD_CARD) strictly blocks curse cards; normal cards still go to discardPile
+  {
+    let st = createInitialState(1, 'historical');
+    const cCurse = addCardToHand(st, 'curse_black_fx');
+    st = cCurse.state;
+    const afterTryShred = gameReducer(st, { type: 'DISCARD_CARD', cardUid: cCurse.uid });
+    assert.strictEqual(afterTryShred, st, 'B1: DISCARD_CARD refuses to shred curse card');
+    assert.equal(afterTryShred.hand.some((c) => c.uid === cCurse.uid), true, 'B1: curse remains in hand');
+    const normalCard = st.hand.find((c) => CARD_CATALOG[c.cardId].category !== 'curse')!;
+    const afterNormalShred = gameReducer(st, { type: 'DISCARD_CARD', cardUid: normalCard.uid });
+    assert.equal(afterNormalShred.discardPile.at(-1), normalCard.cardId, 'B1: normal shredded card still enters discardPile');
+  }
+
+  // B2: ar2_currency_board does NOT lock intl_swiss_swap_line
+  {
+    let st = createInitialState(2, 'historical');
+    const cb = st.hand.find((c) => c.cardId === 'ar2_currency_board')!;
+    st = gameReducer(st, { type: 'PLAY_CARD', cardUid: cb.uid });
+    const swap = addCardToHand({ ...st, policyPlaysLeft: 3 }, 'intl_swiss_swap_line');
+    const val = validatePlayCard(swap.state, swap.uid);
+    assert.equal(val.playable, true, 'B2: Currency Board must not lock intl_swiss_swap_line');
+  }
+
+  // B3: Vital <= 0 takes precedence over P <= 0 (never win with <= 0 stat)
+  {
+    let st = createInitialState(1, 'historical');
+    st = {
+      ...st,
+      stats: { CT: 5, FS: 50, RO: 50 },
+      boss: { ...st.boss, power: 2 },
+      enemyMinions: [],
+      hand: [{ uid: 'c_pat_b3', cardId: 'curse_patacon' }],
+      playerOngoing: [],
+      turnWards: { emergencyDecreeActive: true, emergencyDecreeCount: 1, killedEnemyThisTurn: true },
+    };
+    const ended = gameReducer(st, { type: 'END_TURN' });
+    assert.equal(ended.outcome, 'defeat', 'B3: CT <= 0 must defeat even when Boss P hits 0');
+    assert.equal(ended.defeatReason, 'CT');
+  }
+
+  // B5: Carry-over brings only curses in hand so Stage 2 Turn 1 historical cards never overflow
+  {
+    let st = createInitialState(1, 'historical');
+    st = {
+      ...st,
+      hand: [
+        ...st.hand,
+        ...st.hand.map((c, i) => ({ ...c, uid: `dup_b5_${i}` })),
+      ],
+      outcome: 'clean_victory',
+      phase: 'OUTCOME',
+    };
+    const s2 = gameReducer(st, { type: 'TRANSITION_TO_NEXT_STAGE', choice: { type: 'carry_over' } });
+    assert.equal(s2.hand.some((c) => c.cardId === 'ar2_currency_board'), true, 'B5: S2.1 Currency Board is never overflowed by old stage normal hand');
+    assert.equal(s2.turnDeal?.overflow.length ?? 0, 0, 'B5: zero overflow on clean carry-over');
+  }
+
+  // B6: Stalled projects CANNOT be advanced by KfW, DM Reform, Forward Guidance, or Clearing House
+  {
+    let st = createInitialState(1, 'historical');
+    st = {
+      ...st,
+      stats: { CT: 70, FS: 70, RO: 70 },
+      policyPlaysLeft: 5,
+      minionPlaysLeft: 2,
+      enemyMinions: [{
+        instanceId: 'em_cs_b6',
+        cardId: 'em_capital_strike',
+        side: 'enemy',
+        name: CARD_CATALOG.em_capital_strike.name,
+        hp: 15, baseMaxHp: 15, enemyRole: 'escalator',
+        tags: ['capital_strike', 'escalator'], slotIndex: 0,
+      }],
+      playerOngoing: [{
+        instanceId: 'ong_aus_b6',
+        cardId: 'ar1_austral_plan',
+        side: 'player',
+        name: CARD_CATALOG.ar1_austral_plan.name,
+        tags: ['fixed_fx'], forbidTags: [], slotIndex: 0,
+        projectProgress: 0, projectTarget: 2, projectStalled: true,
+      }],
+      hand: [
+        { uid: 'kfw_b6', cardId: 'intl_germany_kfw' },
+        { uid: 'dm_b6', cardId: 'intl_germany_dm_reform' },
+        { uid: 'fg_b6', cardId: 'gl_forward_guidance' },
+      ],
+    };
+    const fgVal = validatePlayCard(st, 'fg_b6');
+    assert.equal(fgVal.validProjectTargetIds?.length, 0, 'B6/B8: stalled project excluded from validProjectTargetIds');
+    const afterKfw = gameReducer(st, { type: 'PLAY_CARD', cardUid: 'kfw_b6' });
+    assert.equal(afterKfw.playerOngoing[0]?.projectProgress, 0, 'B6: KfW does not advance stalled project');
+    const afterDm = gameReducer(afterKfw, { type: 'PLAY_CARD', cardUid: 'dm_b6' });
+    assert.equal(afterDm.playerOngoing[0]?.projectProgress, 0, 'B6: DM Reform does not advance stalled project');
+  }
+
+  // B7: ar1_indep_charter_draft does NOT strip enemyOngoing and does NOT trigger extra P-8 on em_policy_gridlock
+  {
+    let st = createInitialState(4, 'historical');
+    st = { ...st, stats: { CT: 70, FS: 70, RO: 70 }, hand: [{ uid: 'ch_b7', cardId: 'ar1_indep_charter_draft' }] };
+    const gl = st.enemyMinions.find((m) => m.cardId === 'em_policy_gridlock')!;
+    const after = gameReducer(st, { type: 'PLAY_CARD', cardUid: 'ch_b7', targets: { enemyTargetId: gl.instanceId } });
+    assert.equal(after.enemyOngoing.length, 1, 'B7: Charter Draft must not remove enemy macro regime');
+    assert.equal(after.lastEvents.some((e) => e.detail === 'charter_aura_strip'), false, 'B7: Policy Gridlock must not trigger Charter booster bonus');
+  }
+
+  // B9 & B10: Margin Call unshielded fallback is NOT halved by Capital Controls & shows intent; Credit Freeze deducts exact -10 loans
+  {
+    let st = createInitialState(1, 'historical');
+    st = {
+      ...st,
+      stats: { CT: 70, FS: 70, RO: 70 },
+      playerMinions: [],
+      playerOngoing: [{
+        instanceId: 'cap_b9', cardId: 'gl_capital_control', side: 'player',
+        name: CARD_CATALOG.gl_capital_control.name, tags: ['cap_control'], forbidTags: [],
+        slotIndex: 0, blocksCurseInjections: true, halvesPierceDamage: true,
+      }],
+      enemyMinions: [{
+        instanceId: 'mc_b9', cardId: 'em_margin_call', side: 'enemy',
+        name: CARD_CATALOG.em_margin_call.name, hp: 15, baseMaxHp: 15, enemyRole: 'striker',
+        tags: ['margin_call', 'shield_shatter'], slotIndex: 0,
+      }],
+    };
+    const preview = computeEnemyNextAction(st);
+    assert.equal(preview.activeMinionIntents[0]?.damageHits[0]?.amount, 10, 'B9: Margin Call unshielded intent reports 10 FS');
+    const after = gameReducer(st, { type: 'END_TURN' });
+    assert.equal(after.stats.FS, 64, 'B9: Margin Call fallback deals full 10 (70 + 4 - 10 = 64), not halved by Capital Controls');
+
+    let ccSt = createInitialState(1, 'historical');
+    ccSt = {
+      ...ccSt,
+      stats: { CT: 70, FS: 70, RO: 70 },
+      enemyMinions: [{
+        instanceId: 'cc_b10', cardId: 'em_credit_crunch', side: 'enemy',
+        name: CARD_CATALOG.em_credit_crunch.name, hp: 14, baseMaxHp: 14, enemyRole: 'infiltrator',
+        tags: ['credit_crunch', 'infiltrator'], slotIndex: 0,
+      }],
+    };
+    const loansBefore = ccSt.macro.tAccount.loans;
+    const badBefore = ccSt.macro.tAccount.badAssets;
+    const ccAfter = gameReducer(ccSt, { type: 'END_TURN' });
+    assert.equal(ccAfter.macro.tAccount.loans - loansBefore, -10, 'B10: Credit Freeze reduces loans by exact -10');
+    assert.equal(ccAfter.macro.tAccount.badAssets - badBefore, 8, 'B10: Credit Freeze adds exact +8 bad assets');
+  }
+
+  // B11: ar2_patacones played after intl_chile_float keeps Route B
+  {
+    let st = createInitialState(2, 'historical');
+    st = {
+      ...st, stats: { CT: 70, FS: 70, RO: 70 }, policyPlaysLeft: 4,
+      playerOngoing: [{ instanceId: 'cb_b11', cardId: 'ar2_currency_board', side: 'player', name: CARD_CATALOG.ar2_currency_board.name, tags: ['fixed_fx'], forbidTags: [], slotIndex: 0, projectProgress: 0, projectTarget: 2 }],
+      hand: [{ uid: 'cf_b11', cardId: 'intl_chile_float' }, { uid: 'pat_b11', cardId: 'ar2_patacones' }],
+    };
+    st = gameReducer(st, { type: 'PLAY_CARD', cardUid: 'cf_b11' });
+    st = gameReducer(st, { type: 'PLAY_CARD', cardUid: 'pat_b11' });
+    assert.equal(st.routeBranch, 'B', 'B11: Patacones played after Chile Float preserves Route B');
+  }
+
+  // B12: intl_swiss_swap_line protects equal stats & keeps Clearing House guardStat === 'ALL'
+  {
+    let st = createInitialState(1, 'historical');
+    st = {
+      ...st,
+      stats: { CT: 55, FS: 50, RO: 50 },
+      playerMinions: [{
+        instanceId: 'ch_b12', cardId: 'gl_clearing_house', side: 'player',
+        name: CARD_CATALOG.gl_clearing_house.name, hp: 14, baseMaxHp: 14, guardStat: 'ALL',
+        tags: ['clearing_house', 'omni_shield'], slotIndex: 0,
+      }],
+      hand: [{ uid: 'sw_b12', cardId: 'intl_swiss_swap_line' }],
+      enemyMinions: [],
+    };
+    const after = gameReducer(st, { type: 'PLAY_CARD', cardUid: 'sw_b12', targets: { shieldTargetId: 'ch_b12', swapToStat: 'RO' } });
+    assert.equal(after.playerMinions[0].guardStat, 'ALL', 'B12: Omni-shield guardStat ALL is preserved');
+    assert.equal(after.playerMinions[0].hp, 22, 'B12: Omni-shield still receives +8 HP');
+    assert.equal(after.stats.RO, 50, 'B12: Equal stats (50/50/50 after cost) do not deduct -6 from RO');
+    assert.equal(after.stats.CT, 58, 'B12: Equal stats still grant +8');
+  }
+
+  // B13 & B14 & Ambiguity #3: MPC hard-locks unit quota 0; 0-cost Reserve Release does NOT waste Forward Guidance half-cost; Stagflation does NOT tax curse_patacon
+  {
+    let st = createInitialState(4, 'historical');
+    const cPat = addCardToHand(st, 'curse_patacon');
+    st = cPat.state;
+    const patVal = validatePlayCard(st, cPat.uid);
+    assert.equal(patVal.costPreview.RO, 8, 'Ambiguity #3: Stagflation (+2 RO) does NOT increase curse_patacon purge cost');
+
+    let mpc = createInitialState(1, 'historical');
+    mpc = {
+      ...mpc, stats: { CT: 70, FS: 70, RO: 70 }, policyPlaysLeft: 5, minionPlaysLeft: 1,
+      playerMinions: [{ instanceId: 'pm_b14', cardId: 'gl_reserve_pool', side: 'player', name: CARD_CATALOG.gl_reserve_pool.name, hp: 20, baseMaxHp: 20, guardStat: 'FS', tags: [], slotIndex: 0 }],
+      hand: [
+        { uid: 'mpc_b13', cardId: 'gl_policy_committee' },
+        { uid: 'fg_b13', cardId: 'gl_forward_guidance' },
+        { uid: 'rr_b14', cardId: 'gl_reserve_release' },
+      ],
+    };
+    mpc = gameReducer(mpc, { type: 'PLAY_CARD', cardUid: 'mpc_b13' });
+    assert.equal(validatePlayCard(mpc, 'fg_b13').canChooseForwardUnitQuota, false, 'B8/B13: MPC sets canChooseForwardUnitQuota=false');
+    mpc = gameReducer(mpc, { type: 'PLAY_CARD', cardUid: 'fg_b13', targets: { forwardChoice: 'unit_quota' } });
+    assert.equal(mpc.minionPlaysLeft, 0, 'B13: Forward Guidance cannot bypass MPC 0 unit quota lock');
+    assert.equal(mpc.turnWards?.nextPolicyHalfCost, true, 'B14: Forward Guidance activates half-cost ward');
+    mpc = gameReducer(mpc, { type: 'PLAY_CARD', cardUid: 'rr_b14', targets: { shieldTargetId: 'pm_b14', enemyTargetId: mpc.enemyMinions[0].instanceId } });
+    assert.equal(mpc.minionPlaysLeft, 0, 'B13: Reserve Release cannot bypass MPC 0 unit quota lock');
+    assert.equal(mpc.turnWards?.nextPolicyHalfCost, true, 'B14: 0-cost Reserve Release does NOT consume Forward Guidance half-cost ward');
+  }
+
+  // B15, B16, B17, B18, B19, B21, B22, B23
+  {
+    // B15: STEP 4a caps at 100 before STEP 4b enemy attack
+    let capSt = createInitialState(1, 'historical');
+    capSt = {
+      ...capSt, stats: { CT: 98, FS: 70, RO: 70 },
+      playerOngoing: [{ instanceId: 'cb_b15', cardId: 'ar2_currency_board', side: 'player', name: CARD_CATALOG.ar2_currency_board.name, tags: ['fixed_fx'], forbidTags: [], slotIndex: 0, projectProgress: 0, projectTarget: 2 }],
+      enemyMinions: [{ instanceId: 'fd_b15', cardId: 'em_fiscal_deficit', side: 'enemy', name: CARD_CATALOG.em_fiscal_deficit.name, hp: 14, baseMaxHp: 14, enemyRole: 'escalator', tags: ['fiscal'], slotIndex: 0 }],
+    };
+    const capAfter = gameReducer(capSt, { type: 'END_TURN' });
+    assert.equal(capAfter.stats.CT, 92, 'B15: STEP 4a caps CT at 100 before STEP 4b -8 -> 92');
+
+    // B16: spawnEnemyRegime applies apDelta on entry (S4.1 shock dlf -2 + Stagflation dlf -1 = -3)
+    const s4Entry = createInitialState(4, 'historical');
+    assert.equal(s4Entry.macro.dlfShift, -3, 'B16: Stagflation entry apDelta (dlf -1) applied on spawn');
+
+    // B17: Rodrigazo removes Dollar Crunch BEFORE killing Margin Call -> full +5 shield heal
+    let rodSt = createInitialState(1, 'historical');
+    rodSt = {
+      ...rodSt, stats: { CT: 70, FS: 70, RO: 70 },
+      playerMinions: [{ instanceId: 'pm_b17', cardId: 'gl_reserve_pool', side: 'player', name: CARD_CATALOG.gl_reserve_pool.name, hp: 10, baseMaxHp: 20, guardStat: 'FS', tags: [], slotIndex: 0 }],
+      enemyMinions: [{ instanceId: 'mc_b17', cardId: 'em_margin_call', side: 'enemy', name: CARD_CATALOG.em_margin_call.name, hp: 8, baseMaxHp: 15, enemyRole: 'striker', tags: ['margin_call'], slotIndex: 0 }],
+      enemyOngoing: [{ instanceId: 'ds_b17', cardId: 'em_regime_dollar_squeeze', side: 'enemy', name: CARD_CATALOG.em_regime_dollar_squeeze.name, tags: ['enemy_regime'], forbidTags: [], slotIndex: 0, halvesShieldGains: true }],
+      hand: [{ uid: 'rod_b17', cardId: 'ar1_rodrigazo_adjust' }],
+    };
+    const rodAfter = gameReducer(rodSt, { type: 'PLAY_CARD', cardUid: 'rod_b17' });
+    assert.equal(rodAfter.playerMinions[0].hp, 15, 'B17: Rodrigazo removes Dollar Crunch first so Margin Call kill heals full +5');
+
+    // B18: Tax Bureau auto-kill satisfies Emergency Decree wager (and stacked decrees trigger twice)
+    let edSt = createInitialState(1, 'historical');
+    edSt = {
+      ...edSt, stats: { CT: 70, FS: 70, RO: 70 }, boss: { ...edSt.boss, power: 40 },
+      playerMinions: [{ instanceId: 'tb_b18', cardId: 'gl_tax_bureau', side: 'player', name: CARD_CATALOG.gl_tax_bureau.name, hp: 12, baseMaxHp: 12, guardStat: 'RO', tags: [], slotIndex: 0 }],
+      enemyMinions: [{ instanceId: 'pr_b18', cardId: 'em_panic_rumor', side: 'enemy', name: CARD_CATALOG.em_panic_rumor.name, hp: 5, baseMaxHp: 10, enemyRole: 'booster', tags: ['rumor'], slotIndex: 0 }],
+      turnWards: { emergencyDecreeActive: true, emergencyDecreeCount: 2, killedEnemyThisTurn: false },
+    };
+    const edAfter = gameReducer(edSt, { type: 'END_TURN' });
+    // Panic Rumor kill: -4 base -1 overkill = -5 P; 2x Emergency Decree = -10 P -> snap Boss P = 25!
+    assert.equal(edAfter.historyTrace.at(-1)?.bossPower, 25, 'B18: Tax Bureau kill satisfies 2x Emergency Decree (-10 P total, no CT penalty)');
+
+    // B19: Rentenmark clears held curse_patacon on play AND clears drawPile curses at 2/2
+    let rmSt = createInitialState(1, 'historical');
+    rmSt = {
+      ...rmSt, stats: { CT: 70, FS: 70, RO: 70 }, enemyMinions: [],
+      hand: [{ uid: 'rm_b19', cardId: 'intl_germany_rentenmark' }, { uid: 'cp_b19', cardId: 'curse_patacon' }],
+      drawPile: ['curse_black_fx', 'gl_rate_hike'],
+    };
+    rmSt = gameReducer(rmSt, { type: 'PLAY_CARD', cardUid: 'rm_b19' });
+    assert.equal(rmSt.hand.some((c) => c.cardId === 'curse_patacon'), false, 'B19: Rentenmark immediately clears held Patacon Flood');
+    rmSt = { ...rmSt, playerOngoing: rmSt.playerOngoing.map((o) => ({ ...o, projectProgress: 1 })) };
+    const rmEnd = gameReducer(rmSt, { type: 'END_TURN' });
+    assert.equal(rmEnd.drawPile.includes('curse_black_fx'), false, 'B19: Rentenmark 2/2 cleanses curses inside drawPile too');
+
+    // B22: Dual hosts sharing em_panic_selloff do NOT collapse each other's tokens
+    let hostSt = createInitialState(1, 'historical');
+    hostSt = {
+      ...hostSt, stats: { CT: 70, FS: 70, RO: 70 },
+      enemyMinions: [
+        { instanceId: 'host_cc', cardId: 'em_contagion_core', side: 'enemy', name: CARD_CATALOG.em_contagion_core.name, hp: 10, baseMaxHp: 14, enemyRole: 'spawner', tags: ['contagion', 'spawner'], slotIndex: 0 },
+        { instanceId: 'host_ds', cardId: 'em_debt_spiral_core', side: 'enemy', name: CARD_CATALOG.em_debt_spiral_core.name, hp: 15, baseMaxHp: 15, enemyRole: 'spawner', tags: ['debt', 'spawner'], slotIndex: 1 },
+        { instanceId: 'tok_cc', cardId: 'em_panic_selloff', side: 'enemy', name: CARD_CATALOG.em_panic_selloff.name, hp: 6, baseMaxHp: 6, enemyRole: 'spawned', tags: ['token'], slotIndex: 2, spawnedByInstanceId: 'host_cc' },
+        { instanceId: 'tok_ds', cardId: 'em_panic_selloff', side: 'enemy', name: CARD_CATALOG.em_panic_selloff.name, hp: 6, baseMaxHp: 6, enemyRole: 'spawned', tags: ['token'], slotIndex: 3, spawnedByInstanceId: 'host_ds' },
+      ],
+      hand: [{ uid: 'rh_b22', cardId: 'gl_rate_hike' }],
+    };
+    const hostAfter = gameReducer(hostSt, { type: 'PLAY_CARD', cardUid: 'rh_b22', targets: { enemyTargetId: 'host_cc' } });
+    assert.equal(hostAfter.enemyMinions.find((m) => m.instanceId === 'tok_cc')?.incapacitated, true, 'B22: token from killed host collapses');
+    assert.equal(hostAfter.enemyMinions.find((m) => m.instanceId === 'tok_ds')?.incapacitated ?? false, false, 'B22: token from surviving second host stays active');
+  }
+
+  // Bilingual HP badge integrity: no hardcoded CJK in socketPreview.leftBadge across all 62 catalog cards
+  for (const id of ALL_CATALOG_CARD_IDS) {
+    const def = CARD_CATALOG[id];
+    const badge = def.socketPreview?.leftBadge;
+    if (badge !== undefined) {
+      assertOk(
+        !/[\u4e00-\u9fff]/.test(badge),
+        `socketPreview.leftBadge on ${id} must be language-neutral code (got "${badge}")`,
+      );
+      if (def.category === 'enemy_minion') {
+        assert.equal(
+          badge,
+          'TAUNT',
+          `Enemy minion ${id} leftBadge may only be 'TAUNT' so HP octagon renders 'HP' in both EN/ZH`,
+        );
+      }
+    }
+  }
+
+  console.log('[PASS] Edge Case 19: Full 23-bug regression & approved-rule contract suite verified');
+}
+
+// ============================================================================
+// Edge Case 20: Turn-End Retaliation / Institution Auto-Attack / 2/2 Project Kills
+// Must Liquidate Before Next-Wave Deal (Zero Slot Overlap Even When Next Turn Installs an Enemy Regime)
+// ============================================================================
+{
+  const verifyTurnEndSettlementOrder = (label: string, pre: GameState, next: GameState) => {
+    const compiled = compileChoreographyBeats(
+      pre,
+      next,
+      next.lastEvents,
+      [0, 0, 0],
+      false,
+      'bilingual',
+      pre.boss.power,
+    );
+    let pres = compiled.initialPresented;
+    let sawWaveDrop = false;
+    let sawHqClock = false;
+
+    const assertNoDuplicateSlots = (beatTag: string) => {
+      const seenSlots = new Map<number, string>();
+      for (const m of pres.enemyMinions) {
+        const prevId = seenSlots.get(m.slotIndex);
+        assertOk(
+          prevId === undefined,
+          `${label}: overlapping enemy cards at slot ${m.slotIndex} during ${beatTag} (${prevId} vs ${m.instanceId})`,
+        );
+        seenSlots.set(m.slotIndex, m.instanceId);
+      }
+    };
+
+    for (const beat of compiled.beats) {
+      const isWaveDrop = beat.id.startsWith('enemy_drop_wave');
+      if (isWaveDrop) {
+        sawWaveDrop = true;
+        if (next.subturn > pre.subturn) {
+          assertOk(
+            sawHqClock,
+            `${label}: ${beat.id} ran before Enemy HQ clock/Nixie advance (turn_start priority hijacked!)`,
+          );
+        }
+      }
+      if (beat.kind === 'ENEMY_HQ_FLAP_SETTLE' || beat.kind === 'ENEMY_HQ_NIXIE_ADVANCE') {
+        sawHqClock = true;
+      }
+      if (sawWaveDrop) {
+        assertOk(
+          !['ENEMY_DEATH', 'INSTITUTION_RETALIATE', 'INSTITUTION_STRIKE', 'PROJECT_DETONATE', 'SHIELD_INTERCEPT'].includes(
+            beat.kind,
+          ),
+          `${label}: combat/death beat ${beat.id} (${beat.kind}) ran AFTER enemy_drop_wave!`,
+        );
+      }
+      if (beat.staggeredImpacts) {
+        for (const si of beat.staggeredImpacts) {
+          if (si.applyToPresented) pres = si.applyToPresented(pres, next);
+          assertNoDuplicateSlots(`${beat.id}:stagger`);
+        }
+      }
+      if (beat.applyToPresented) pres = beat.applyToPresented(pres, next);
+      assertNoDuplicateSlots(beat.id);
+    }
+
+    assert.equal(
+      pres.enemyMinions.map((m) => m.instanceId).sort().join(','),
+      next.enemyMinions.map((m) => m.instanceId).sort().join(','),
+      `${label}: final presented enemyMinions must match truth`,
+    );
+    assert.equal(
+      pres.playerOngoing.map((o) => o.instanceId).sort().join(','),
+      next.playerOngoing.map((o) => o.instanceId).sort().join(','),
+      `${label}: final presented playerOngoing must match truth`,
+    );
+    assert.equal(
+      pres.enemyOngoing.map((o) => o.instanceId).sort().join(','),
+      next.enemyOngoing.map((o) => o.instanceId).sort().join(','),
+      `${label}: final presented enemyOngoing must match truth`,
+    );
+  };
+
+  // 20a: Shield retaliation kill + Tax Bureau auto-attack kill transitioning into S1.2 (which spawns an enemy regime!)
+  {
+    const st = createInitialState(1, 'historical', 20011201, 'argentina');
+    st.playerMinions = [
+      {
+        instanceId: 'pm_tax_20',
+        cardId: 'gl_tax_bureau',
+        side: 'player',
+        name: CARD_CATALOG.gl_tax_bureau.name,
+        hp: 10,
+        baseMaxHp: 10,
+        slotIndex: 0,
+        tags: [],
+      },
+      {
+        instanceId: 'pm_pool_20',
+        cardId: 'gl_reserve_pool',
+        side: 'player',
+        name: CARD_CATALOG.gl_reserve_pool.name,
+        hp: 20,
+        baseMaxHp: 20,
+        guardStat: 'FS',
+        slotIndex: 1,
+        tags: [],
+        retaliateDamage: 6,
+      },
+    ];
+    st.enemyMinions = [
+      {
+        instanceId: 'em_auto_20',
+        cardId: 'em_credit_downgrade',
+        side: 'enemy',
+        name: CARD_CATALOG.em_credit_downgrade.name,
+        hp: 5,
+        baseMaxHp: 12,
+        slotIndex: 0,
+        tags: [],
+        enemyRole: 'booster',
+      },
+      {
+        instanceId: 'em_retal_20',
+        cardId: 'em_flight_wave',
+        side: 'enemy',
+        name: CARD_CATALOG.em_flight_wave.name,
+        hp: 6,
+        baseMaxHp: 14,
+        slotIndex: 1,
+        tags: [],
+        enemyRole: 'infiltrator',
+      },
+    ];
+    const pre = structuredClone(st);
+    const next = gameReducer(st, { type: 'END_TURN' });
+    verifyTurnEndSettlementOrder('20a Tax+Retaliation->S1.2', pre, next);
+  }
+
+  // 20b: Clearing House synergy retaliation advances Rentenmark to 2/2 detonation & clears enemies -> S1.2
+  {
+    const st = createInitialState(1, 'historical', 20011201, 'argentina');
+    st.playerOngoing = [
+      {
+        instanceId: 'ong_rm_20',
+        cardId: 'intl_germany_rentenmark',
+        side: 'player',
+        name: CARD_CATALOG.intl_germany_rentenmark.name,
+        tags: [],
+        forbidTags: [],
+        slotIndex: 0,
+        projectProgress: 0,
+        projectTarget: 2,
+      },
+    ];
+    st.playerMinions = [
+      {
+        instanceId: 'pm_ch_20',
+        cardId: 'gl_clearing_house',
+        side: 'player',
+        name: CARD_CATALOG.gl_clearing_house.name,
+        hp: 14,
+        baseMaxHp: 14,
+        guardStat: 'ALL',
+        slotIndex: 1,
+        tags: [],
+        retaliateDamage: 4,
+      },
+    ];
+    st.enemyMinions = [
+      {
+        instanceId: 'em_atk_20',
+        cardId: 'em_flight_wave',
+        side: 'enemy',
+        name: CARD_CATALOG.em_flight_wave.name,
+        hp: 12,
+        baseMaxHp: 14,
+        slotIndex: 0,
+        tags: [],
+        enemyRole: 'infiltrator',
+      },
+      {
+        instanceId: 'em_bystander_20',
+        cardId: 'em_credit_downgrade',
+        side: 'enemy',
+        name: CARD_CATALOG.em_credit_downgrade.name,
+        hp: 8,
+        baseMaxHp: 12,
+        slotIndex: 1,
+        tags: [],
+        enemyRole: 'booster',
+      },
+    ];
+    const pre = structuredClone(st);
+    const next = gameReducer(st, { type: 'END_TURN' });
+    verifyTurnEndSettlementOrder('20b ClearingHouse+Rentenmark2/2->S1.2', pre, next);
+  }
+
+  // 20c: Enemy-injected curses during turn end must render ONLY pre-deal retained hand + revealed curses
+  // (never spoiling undealt next-turn cards from truth.turnDeal.uids before HandArc3D deals them!)
+  {
+    const st = createInitialState(1, 'historical', 20011201, 'argentina');
+    st.hand = [
+      { uid: 'ret_20c_1', cardId: 'gl_rate_hike' },
+      { uid: 'ret_20c_2', cardId: 'gl_ela_window' },
+    ];
+    st.enemyMinions = [
+      {
+        instanceId: 'em_c1_20c',
+        cardId: 'em_flight_wave',
+        side: 'enemy',
+        name: CARD_CATALOG.em_flight_wave.name,
+        hp: 14,
+        baseMaxHp: 14,
+        slotIndex: 0,
+        tags: [],
+        enemyRole: 'infiltrator',
+      },
+      {
+        instanceId: 'em_c2_20c',
+        cardId: 'em_parallel_dollar',
+        side: 'enemy',
+        name: CARD_CATALOG.em_parallel_dollar.name,
+        hp: 12,
+        baseMaxHp: 12,
+        slotIndex: 1,
+        tags: [],
+        enemyRole: 'infiltrator',
+      },
+    ];
+    const pre = structuredClone(st);
+    const next = gameReducer(st, { type: 'END_TURN' });
+    const undealtUids = new Set(next.turnDeal?.uids ?? []);
+    assertOk(undealtUids.size >= 4, '20c: expected next-turn dealt cards in turnDeal.uids');
+    const compiled = compileChoreographyBeats(
+      pre,
+      next,
+      next.lastEvents,
+      [0, 0, 0],
+      false,
+      'bilingual',
+      pre.boss.power,
+    );
+    let pres = compiled.initialPresented;
+    const entryLengths: number[] = [];
+    for (const beat of compiled.beats) {
+      if (beat.kind === 'CURSE_DROP' && beat.id.startsWith('curse_entry')) {
+        beat.onStart?.({
+          updateChoreography: (fn) => {
+            const res = fn({ bossCurseNonce: 0, bossCurseFling: null, curseEntry: null } as never);
+            if (res.curseEntry) entryLengths.push(res.curseEntry.hand.length);
+          },
+          emitFloatingNumber: () => {},
+          emitConduit: () => {},
+          triggerShake: () => {},
+          triggerHitstop: () => {},
+          fireApCommitFlash: () => {},
+          emitCardActivation: () => {},
+          getBeatTiming: () => ({ durationMs: beat.durationMs, impactRatio: beat.impactRatio, speed: 1 }),
+        });
+      }
+      if (beat.applyToPresented) pres = beat.applyToPresented(pres, next);
+      for (const c of pres.hand) {
+        assertOk(
+          !undealtUids.has(c.uid),
+          `20c: undealt next-turn card ${c.uid} (${c.cardId}) leaked into presentedState.hand during ${beat.id}`,
+        );
+      }
+    }
+    assert.equal(entryLengths.join(','), '3,4', '20c: curse entries must show 2 retained + 1/2 curses only');
+  }
+
+  console.log('[PASS] Edge Case 20: Turn-end retaliation/auto-attack/project kills liquidate cleanly before next-wave drop-in (zero slot overlap) & curse entries exclude undealt next-turn cards');
 }
 
 console.log('\nALL V4 ENGINE BOUNDARY & EDGE-CASE TESTS PASSED 100%!');

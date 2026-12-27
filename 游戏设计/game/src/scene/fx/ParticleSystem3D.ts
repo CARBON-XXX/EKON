@@ -27,6 +27,8 @@ export type EnemyDissolveMode =
   | 'multi_sweep'
   | 'boss_shatter';
 
+export type AllyEmpowerKind = 'shield' | 'project' | 'swap' | 'regime';
+
 export type ConduitParticleStyle =
   | 'card_link'
   | 'attack_beam'
@@ -548,21 +550,163 @@ export class ParticleSystem3D {
     }
   }
 
-  /** Four rails of motes closing in on a fortified card. */
+  /** Four rails of motes closing in on a fortified card + subtle ground wave. */
   shieldFortify(pos: Vec3Tuple, hex = '#C9A762'): void {
-    const n = this.count(28);
+    const n = this.count(32);
     for (let i = 0; i < n; i++) {
       const side = i % 4;
       const f = (Math.floor(i / 4) + 0.5) / Math.ceil(n / 4) - 0.5;
-      const p = this.begin(SPRITE_SOFT, '#FFF0C6', hex);
+      const p = this.begin(i % 5 === 0 ? SPRITE_SPARK : SPRITE_SOFT, '#FFF3CC', hex);
       p.x = pos[0] + (side < 2 ? f * 1.04 : side === 2 ? -0.54 : 0.54);
       p.z = pos[2] + (side < 2 ? (side === 0 ? -0.78 : 0.78) : f * 1.5);
-      p.y = pos[1] + 0.02;
-      p.my = 0.95 + this.rand() * 0.3;
-      p.drag = 3;
-      p.life = 0.5;
-      p.size = 0.075;
-      p.glow = 0.7;
+      p.y = pos[1] + 0.025;
+      p.mx = this.spread(0.14);
+      p.my = 1.05 + this.rand() * 0.48;
+      p.mz = this.spread(0.14);
+      p.drag = 2.4;
+      p.sway = 0.045;
+      p.delay = (i % 4) * 0.03 + this.rand() * 0.06;
+      p.life = 0.54 + this.rand() * 0.18;
+      p.size = i % 5 === 0 ? 0.085 : 0.078;
+      p.glow = 0.82;
+      this.push();
+    }
+    this.allyGroundRipple(pos, '#E8C568', '#68CFA2', 0.92, 0);
+  }
+
+  /**
+   * 3D Allied Card Empowerment FX:
+   * - Dual staggered ground energy ripples expanding across the baize around the card slot
+   * - Buoyant ascending gold / emerald / Prussian-blue particle stream spiraling upward
+   * - Soft crest bloom synced to the impact beat
+   */
+  allyEmpower(pos: Vec3Tuple, kind: AllyEmpowerKind = 'shield', isIntl = false): void {
+    let primaryHex = '#F0C764';
+    let secondaryHex = '#6FD6A8';
+    let hotHex = '#FFF5D1';
+
+    if (kind === 'swap') {
+      primaryHex = '#72C2F0';
+      secondaryHex = '#6FE0AE';
+      hotHex = '#E4FFF4';
+    } else if (kind === 'project') {
+      primaryHex = isIntl ? '#69B4EA' : '#F4C860';
+      secondaryHex = isIntl ? '#8CE0C5' : '#FFE394';
+      hotHex = isIntl ? '#DCF2FF' : '#FFF7DA';
+    } else if (kind === 'regime') {
+      primaryHex = isIntl ? '#6EB6E8' : '#E7BE62';
+      secondaryHex = '#82D9AE';
+      hotHex = '#FFF4D4';
+    } else if (isIntl) {
+      primaryHex = '#6EB6E8';
+      secondaryHex = '#7CE0B6';
+      hotHex = '#E0F5FF';
+    }
+
+    // 1. Dual staggered ground energy ripples hugging the 5-slot card footprint
+    this.allyGroundRipple(pos, primaryHex, secondaryHex, 1.05, 0);
+    if (!this.reducedMotion) {
+      this.allyGroundRipple(pos, secondaryHex, primaryHex, 1.24, 0.095);
+    }
+
+    // 2. Ascending perimeter + interior luminous mote stream (buoyant vertical uplift with gentle spiral sway)
+    const streamCount = this.count(kind === 'swap' || kind === 'project' ? 42 : 34);
+    for (let i = 0; i < streamCount; i++) {
+      const a = (i / streamCount) * TAU + this.spread(0.18);
+      const onRim = i % 3 !== 0;
+      const rx = onRim ? 0.54 : 0.14 + this.rand() * 0.34;
+      const rz = onRim ? 0.78 : 0.18 + this.rand() * 0.48;
+      const isSpark = i % 5 === 0;
+      const altColor = i % 2 === 0 ? primaryHex : secondaryHex;
+      const p = this.begin(isSpark ? SPRITE_SPARK : SPRITE_SOFT, hotHex, altColor);
+      p.x = pos[0] + Math.cos(a) * rx;
+      p.y = pos[1] + 0.03 + this.rand() * 0.08;
+      p.z = pos[2] + Math.sin(a) * rz;
+      // Gentle tangential swirl + clean upward rise
+      const swirl = kind === 'swap' ? 0.52 : 0.28;
+      p.mx = -Math.sin(a) * swirl + Math.cos(a) * 0.12;
+      p.my = (isSpark ? 1.55 : 0.98) + this.rand() * 0.65;
+      p.mz = Math.cos(a) * swirl + Math.sin(a) * 0.12;
+      p.drag = isSpark ? 1.7 : 1.35;
+      p.sway = kind === 'swap' ? 0.085 : 0.055;
+      p.delay = (i / streamCount) * 0.24 + this.rand() * 0.05;
+      p.life = (isSpark ? 0.52 : 0.72) + this.rand() * 0.28;
+      p.size = isSpark ? 0.088 + this.rand() * 0.04 : 0.058 + this.rand() * 0.042;
+      p.grow = isSpark ? 0.65 : 1.15;
+      p.glow = 0.92;
+      p.alpha = isSpark ? 0.95 : 0.86;
+      this.push();
+    }
+
+    // 3. Soft warm-emerald crest bloom at card center
+    const bloom = this.begin(SPRITE_SOFT, hotHex, primaryHex);
+    bloom.x = pos[0];
+    bloom.y = pos[1] + 0.08;
+    bloom.z = pos[2];
+    bloom.my = 0.22;
+    bloom.drag = 2.6;
+    bloom.life = 0.34;
+    bloom.size = 0.64;
+    bloom.grow = 1.75;
+    bloom.alpha = this.reducedMotion ? 0.22 : 0.42;
+    bloom.glow = 0.88;
+    this.push();
+  }
+
+  /** Delicate low-frequency buoyant shimmer motes emitted while an allied slot is a valid target. */
+  allyAuraTick(pos: Vec3Tuple, tone: 'ally' | 'locked' = 'ally'): void {
+    const n = this.reducedMotion ? 1 : 2;
+    const hexA = tone === 'locked' ? '#FFF6D4' : '#DFFCEB';
+    const hexB = tone === 'locked' ? '#F0C556' : '#6FD5A4';
+    for (let i = 0; i < n; i++) {
+      const side = Math.floor(this.rand() * 4);
+      const t = this.rand() - 0.5;
+      const p = this.begin(SPRITE_SOFT, hexA, hexB);
+      p.x = pos[0] + (side < 2 ? t * 1.06 : side === 2 ? -0.55 : 0.55);
+      p.z = pos[2] + (side < 2 ? (side === 0 ? -0.8 : 0.8) : t * 1.54);
+      p.y = pos[1] + 0.03;
+      p.mx = this.spread(0.08);
+      p.my = 0.52 + this.rand() * 0.36;
+      p.mz = this.spread(0.08);
+      p.drag = 1.4;
+      p.sway = 0.04;
+      p.life = 0.65 + this.rand() * 0.25;
+      p.size = 0.052 + this.rand() * 0.028;
+      p.grow = 0.72;
+      p.glow = 0.92;
+      p.alpha = 0.78;
+      this.push();
+    }
+  }
+
+  private allyGroundRipple(
+    pos: Vec3Tuple,
+    colorA: string,
+    colorB: string,
+    scale: number,
+    delay: number,
+  ): void {
+    const n = this.count(28);
+    const rx = 0.52 * scale;
+    const rz = 0.76 * scale;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const p = this.begin(SPRITE_SOFT, colorA, colorB);
+      p.x = pos[0] + ca * rx * 0.78;
+      p.y = FELT_Y + 0.024;
+      p.z = pos[2] + sa * rz * 0.78;
+      p.mx = ca * 1.55 * scale - sa * 0.32;
+      p.mz = sa * 1.85 * scale + ca * 0.32;
+      p.my = 0.04;
+      p.drag = 3.2;
+      p.delay = delay;
+      p.life = 0.52;
+      p.size = 0.115;
+      p.grow = 1.65;
+      p.glow = 0.78;
+      p.alpha = 0.74;
       this.push();
     }
   }
@@ -899,6 +1043,85 @@ export class ParticleSystem3D {
       p.delay = delayMs / 1000 + pulse * dur * 0.4 + this.rand() * 0.06;
       p.life = dur * 0.62; p.size = 0.3 + this.rand() * 0.18; p.grow = 1.6; p.alpha = 0.42; p.glow = 0.12;
       p.spin = this.spread(0.8);
+      this.push();
+    }
+  }
+
+  /**
+   * Violent in-hand detonation burst when a retained curse triggers its end-of-turn penalty.
+   * The card stays in hand, so the burst radiates crimson sparks, an expanding seal shock ring,
+   * and lingering dark-red embers/ash off the card face.
+   */
+  curseDetonate(pos: Vec3Tuple, width: number, height: number, durationMs: number): void {
+    const dur = Math.max(0.32, durationMs / 1000);
+    // 1. High-velocity radial crimson-amber sparks bursting off the card core
+    for (let i = 0, n = this.count(36); i < n; i++) {
+      const a = (i / n) * TAU + this.spread(0.18);
+      const spd = 1.7 + this.rand() * 1.9;
+      const p = this.begin(SPRITE_SPARK, '#FF9B4A', '#9A1710');
+      p.x = pos[0] + this.spread(width * 0.18);
+      p.y = pos[1] + this.spread(height * 0.18);
+      p.z = pos[2] + 0.05;
+      p.mx = Math.cos(a) * spd;
+      p.my = Math.sin(a) * spd * 1.15 + 0.25;
+      p.mz = 0.45 + this.rand() * 0.55;
+      p.drag = 3.2;
+      p.gravity = 0.9;
+      p.floor = -10;
+      p.delay = this.rand() * 0.04;
+      p.life = 0.36 + this.rand() * 0.24;
+      p.size = 0.08 + this.rand() * 0.07;
+      p.grow = 0.55;
+      p.glow = 0.95;
+      p.alpha = 1;
+      this.push();
+    }
+    // 2. Expanding crimson-black shock ring bursting outward along the card perimeter
+    for (let i = 0, n = this.count(26); i < n; i++) {
+      const a = (i / n) * TAU + this.spread(0.1);
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const p = this.begin(i % 3 === 0 ? SPRITE_ASH : SPRITE_SOFT, '#D43022', '#26080A');
+      p.x = pos[0] + ca * width * 0.32;
+      p.y = pos[1] + sa * height * 0.32;
+      p.z = pos[2] + 0.02;
+      p.mx = ca * (1.25 + this.rand() * 0.65);
+      p.my = sa * (1.35 + this.rand() * 0.65);
+      p.mz = 0.18 + this.rand() * 0.2;
+      p.drag = 2.8;
+      p.sway = 0.04;
+      p.floor = -10;
+      p.delay = this.rand() * 0.03;
+      p.life = Math.min(0.62, dur * 0.85) * (0.8 + this.rand() * 0.35);
+      p.size = 0.22 + this.rand() * 0.14;
+      p.grow = 1.95;
+      p.glow = 0.38;
+      p.alpha = 0.68;
+      p.spin = this.spread(1.6);
+      this.push();
+    }
+    // 3. Lingering dark embers & scorched ash lifting off the retained card face
+    for (let i = 0, n = this.count(28); i < n; i++) {
+      const ember = i % 2 === 0;
+      const p = ember
+        ? this.begin(SPRITE_SOFT, '#FF6833', '#7A120D')
+        : this.begin(SPRITE_ASH, '#4F3936', '#181010');
+      p.x = pos[0] + this.spread(width * 0.46);
+      p.y = pos[1] + this.spread(height * 0.44);
+      p.z = pos[2] + 0.04;
+      p.mx = this.spread(0.38);
+      p.my = 0.55 + this.rand() * 0.95;
+      p.mz = 0.08 + this.rand() * 0.16;
+      p.drag = 1.4;
+      p.sway = 0.07;
+      p.floor = -10;
+      p.delay = 0.04 + this.rand() * dur * 0.4;
+      p.life = 0.48 + this.rand() * 0.38;
+      p.size = ember ? 0.055 + this.rand() * 0.045 : 0.12 + this.rand() * 0.1;
+      p.grow = ember ? 0.6 : 1.65;
+      p.glow = ember ? 0.92 : 0.08;
+      p.alpha = ember ? 0.95 : 0.56;
+      p.spin = this.spread(2.2);
       this.push();
     }
   }

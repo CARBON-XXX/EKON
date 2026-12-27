@@ -152,13 +152,13 @@ class Nodes:
     def crevice(self, dist):
         """0 in the open, 1 deep in a corner."""
         n = self.t.nodes.new('ShaderNodeAmbientOcclusion')
-        n.samples = 8
+        n.samples = 4
         n.inputs['Distance'].default_value = dist
         return self.math('SUBTRACT', 1.0, n.outputs['AO'])
 
     def rounded(self, radius):
         n = self.t.nodes.new('ShaderNodeBevel')
-        n.samples = 6
+        n.samples = 4
         n.inputs['Radius'].default_value = radius
         return n.outputs[0]
 
@@ -211,31 +211,51 @@ def brick_material(name='brick', along='y'):
 
 
 def concrete_material(name='concrete', along='y'):
-    """Monolithic poured reinforced concrete for underground vault walls & coffers: cool charcoal-slate, clean formwork."""
+    """Monolithic poured architectural concrete for underground vault walls & coffers:
+    dark subterranean slate-grey with fine mineral grit, subtle formwork striations and clean grooves (zero muddy black blotches).
+    """
     n = Nodes(name)
-    broad = n.noise(0.32, 6, 0.58)
-    fine = n.noise(6.5, 5, 0.62)
-    col = n.mix(n.step(broad, 0.30, 0.72), (0.068, 0.075, 0.086), (0.125, 0.136, 0.152))
-    col = n.mix(n.step(fine, 0.45, 0.78, 0.0, 0.25), col, (0.048, 0.054, 0.062))
-    # Subtle formwork tie-seam lines
+    broad = n.noise(0.28, 4, 0.50)
+    grit = n.noise(14.0, 6, 0.65)
+    micro = n.noise(38.0, 4, 0.60)
+    # Fine horizontal formwork grain / trowel striations along the wall
+    groove_vec = n.scaled(0.45, 16.0, 16.0) if along == 'x' else n.scaled(16.0, 0.45, 16.0)
+    grooves = n.noise(1.0, 5, 0.60, groove_vec)
+    # Tiny concrete air pinholes — crisp micro-texture without dark clumps
+    pits = n.step(n.cells(34.0), 0.0, 0.11, 1.0, 0.0)
+
+    # Tight, clean cool-charcoal tonal band (no low-frequency blotchy dark spots)
+    col = n.mix(n.step(broad, 0.25, 0.78), (0.084, 0.091, 0.101), (0.124, 0.133, 0.146))
+    col = n.mix(n.step(grit, 0.36, 0.78, 0.0, 0.24), col, (0.066, 0.072, 0.082))
+    col = n.mix(n.step(micro, 0.50, 0.84, 0.0, 0.16), col, (0.144, 0.152, 0.166))
+    col = n.mix(n.step(grooves, 0.42, 0.78, 0.0, 0.10), col, (0.072, 0.078, 0.088))
+    col = n.mix(n.mul(pits, 0.18), col, (0.044, 0.048, 0.055))
+
+    # Crisp architectural formwork panel seams
     v = n.t.nodes.new('ShaderNodeCombineXYZ')
     n.link(n.axis(along), v.inputs[0])
     n.link(n.axis('z'), v.inputs[1])
     t = n.t.nodes.new('ShaderNodeTexBrick')
     n.link(v.outputs[0], t.inputs['Vector'])
     t.offset = 0.0
-    for key, value in {'Scale': 0.24, 'Mortar Size': 0.005, 'Mortar Smooth': 0.35, 'Bias': 0.0, 'Brick Width': 2.0, 'Row Height': 1.2}.items():
+    for key, value in {'Scale': 0.24, 'Mortar Size': 0.005, 'Mortar Smooth': 0.28, 'Bias': 0.0, 'Brick Width': 2.0, 'Row Height': 1.2}.items():
         t.inputs[key].default_value = value
     seam = t.outputs['Fac']
-    col = n.mix(seam, col, (0.048, 0.053, 0.062))
-    dirt = n.math('MINIMUM', n.mul(n.crevice(1.8), 0.70), 0.80)
-    col = n.mix(dirt, col, (0.015, 0.018, 0.022))
-    height = n.add(n.mul(seam, -0.4), n.add(n.mul(broad, 0.25), n.mul(fine, 0.18)))
-    return n.surface(col, n.lerp(fine, 0.80, 0.90), 0.0, n.bump(height, 0.35, 0.03), 0.35)
+    col = n.mix(n.mul(seam, 0.58), col, (0.042, 0.046, 0.054))
+
+    # Restrained corner grounding only (zero muddy black smears)
+    dirt = n.math('MINIMUM', n.mul(n.crevice(1.3), 0.38), 0.42)
+    col = n.mix(dirt, col, (0.034, 0.039, 0.046))
+
+    height = n.add(
+        n.add(n.mul(seam, -0.55), n.mul(pits, -0.35)),
+        n.add(n.mul(grooves, 0.32), n.add(n.mul(grit, 0.36), n.mul(micro, 0.20))),
+    )
+    return n.surface(col, n.lerp(grit, 0.78, 0.88), 0.0, n.bump(height, 0.52, 0.028), 0.38)
 
 
 def slate_floor_material(name='floor'):
-    """Honed dark slate stone tiles across the vault floor with subtle specular response."""
+    """Honed dark slate stone tiles across the vault floor with clean mineral grain and specular response."""
     n = Nodes(name)
     v = n.t.nodes.new('ShaderNodeCombineXYZ')
     n.link(n.axis('x'), v.inputs[0])
@@ -246,53 +266,53 @@ def slate_floor_material(name='floor'):
     for key, value in {'Scale': 0.40, 'Mortar Size': 0.010, 'Mortar Smooth': 0.2, 'Bias': 0.0, 'Brick Width': 1.0, 'Row Height': 1.0}.items():
         t.inputs[key].default_value = value
     seam = t.outputs['Fac']
-    broad, fine = n.noise(0.55, 6, 0.6), n.noise(8.0, 5, 0.6)
-    col = n.mix(n.step(broad, 0.28, 0.72), (0.046, 0.054, 0.064), (0.092, 0.104, 0.120))
-    col = n.mix(t.outputs['Color'], col, (0.058, 0.066, 0.078))
-    col = n.mix(seam, col, (0.018, 0.021, 0.026))
-    rough = n.lerp(seam, n.lerp(broad, 0.32, 0.45), 0.80)
-    return n.surface(col, rough, 0.0, n.bump(n.add(n.mul(seam, -0.5), n.mul(fine, 0.12)), 0.25, 0.02), 0.58)
+    broad, fine = n.noise(0.55, 5, 0.55), n.noise(14.0, 5, 0.62)
+    col = n.mix(n.step(broad, 0.28, 0.72), (0.056, 0.064, 0.075), (0.098, 0.110, 0.126))
+    col = n.mix(n.mul(t.outputs['Color'], 0.35), col, (0.070, 0.078, 0.090))
+    col = n.mix(seam, col, (0.024, 0.028, 0.034))
+    rough = n.lerp(seam, n.lerp(broad, 0.30, 0.42), 0.78)
+    return n.surface(col, rough, 0.0, n.bump(n.add(n.mul(seam, -0.5), n.mul(fine, 0.18)), 0.28, 0.02), 0.60)
 
 
-def metal_material(name, paint=None, wear=0.35, gloss=0.40, rust=0.18, grime=0.45, radius=0.035):
-    """Dark brushed gunmetal vault steel; clean architectural finish with subtle edge sheen."""
+def metal_material(name, paint=None, wear=0.22, gloss=0.38, rust=0.08, grime=0.28, radius=0.035):
+    """Dark brushed gunmetal vault steel; clean architectural finish with crisp edge sheen."""
     n = Nodes(name)
-    mid = n.noise(2.0, 7, 0.60)
-    fine = n.noise(18.0, 5, 0.62)
-    broad = n.noise(0.6, 4, 0.55)
-    steel = n.mix(n.step(mid, 0.28, 0.72), (0.080, 0.088, 0.100), (0.155, 0.168, 0.186))
+    mid = n.noise(2.2, 6, 0.58)
+    fine = n.noise(22.0, 5, 0.60)
+    broad = n.noise(0.6, 4, 0.52)
+    steel = n.mix(n.step(mid, 0.28, 0.72), (0.092, 0.100, 0.112), (0.172, 0.186, 0.205))
     rusty = n.mix(n.step(fine, 0.34, 0.68), RUST_DARK, RUST_MID)
-    rust_at = n.mul(n.step(n.add(mid, n.mul(fine, 0.20)), 0.86 - 0.22 * rust, 0.92 - 0.22 * rust), 0.35 * rust)
-    metallic = n.lerp(rust_at, 0.80, 0.20)
+    rust_at = n.mul(n.step(n.add(mid, n.mul(fine, 0.20)), 0.90 - 0.16 * rust, 0.95 - 0.16 * rust), 0.25 * rust)
+    metallic = n.lerp(rust_at, 0.84, 0.24)
     bare = n.mix(rust_at, steel, rusty)
-    bare_rough = n.lerp(rust_at, gloss, 0.78)
+    bare_rough = n.lerp(rust_at, gloss, 0.74)
     normal = n.rounded(radius)
     if paint:
-        shade = n.mix(n.step(broad, 0.3, 0.72), tuple(c * 0.70 for c in paint), paint)
-        chip = n.mul(n.edges(radius * 1.6), n.step(n.noise(5.0, 5, 0.65), 0.66 - 0.20 * wear, 0.74 - 0.20 * wear))
+        shade = n.mix(n.step(broad, 0.3, 0.72), tuple(c * 0.78 for c in paint), paint)
+        chip = n.mul(n.edges(radius * 1.6), n.step(n.noise(5.0, 5, 0.62), 0.72 - 0.18 * wear, 0.78 - 0.18 * wear))
         color = n.mix(chip, shade, bare)
-        metallic = n.lerp(chip, 0.45, metallic)
-        rough = n.lerp(chip, n.add(gloss, n.mul(n.math('SUBTRACT', mid, 0.5), 0.25)), bare_rough)
-        height = n.add(n.mul(chip, -0.4), n.mul(fine, 0.08))
+        metallic = n.lerp(chip, 0.48, metallic)
+        rough = n.lerp(chip, n.add(gloss, n.mul(n.math('SUBTRACT', mid, 0.5), 0.18)), bare_rough)
+        height = n.add(n.mul(chip, -0.35), n.mul(fine, 0.10))
     else:
         color, rough = bare, bare_rough
-        height = n.add(n.mul(rust_at, 0.3), n.mul(fine, 0.16))
-    dirt = n.math('MINIMUM', n.add(n.mul(n.crevice(0.9), 0.7 * grime), n.mul(n.step(broad, 0.48, 0.78), 0.25 * grime)), 0.78)
+        height = n.add(n.mul(rust_at, 0.25), n.mul(fine, 0.18))
+    dirt = n.math('MINIMUM', n.add(n.mul(n.crevice(0.8), 0.45 * grime), n.mul(n.step(broad, 0.52, 0.80), 0.10 * grime)), 0.38)
     color = n.mix(dirt, color, SOOT)
-    rough = n.lerp(n.mul(dirt, 0.45), rough, 0.76)
-    return n.surface(color, rough, metallic, n.bump(height, 0.35, 0.016, normal), 0.52)
+    rough = n.lerp(n.mul(dirt, 0.38), rough, 0.72)
+    return n.surface(color, rough, metallic, n.bump(height, 0.34, 0.015, normal), 0.54)
 
 
-def plain_material(name, dark, light, rough=0.8, scale=3.0, spec=0.35, metal=0.0, grime=0.5, grain=None):
+def plain_material(name, dark, light, rough=0.78, scale=3.0, spec=0.35, metal=0.0, grime=0.30, grain=None):
     n = Nodes(name)
     vec = n.scaled(*grain) if grain else None
-    tex = n.noise(scale, 7, 0.60, vec)
+    tex = n.noise(scale, 6, 0.58, vec)
     fine = n.noise(scale * 8, 5, 0.62, vec)
-    color = n.mix(n.step(n.add(n.mul(tex, 0.75), n.mul(fine, 0.25)), 0.3, 0.7), dark, light)
-    dirt = n.math('MINIMUM', n.mul(n.crevice(0.8), 0.9 * grime), 0.88)
+    color = n.mix(n.step(n.add(n.mul(tex, 0.72), n.mul(fine, 0.28)), 0.3, 0.7), dark, light)
+    dirt = n.math('MINIMUM', n.mul(n.crevice(0.7), 0.50 * grime), 0.38)
     color = n.mix(dirt, color, SOOT)
-    r = n.add(rough, n.mul(n.math('SUBTRACT', fine, 0.5), 0.25))
-    return n.surface(color, r, metal, n.bump(n.add(tex, n.mul(fine, 0.35)), 0.38, 0.018, n.rounded(0.03)), spec)
+    r = n.add(rough, n.mul(n.math('SUBTRACT', fine, 0.5), 0.20))
+    return n.surface(color, r, metal, n.bump(n.add(tex, n.mul(fine, 0.38)), 0.36, 0.016, n.rounded(0.03)), spec)
 
 
 def paper_material():

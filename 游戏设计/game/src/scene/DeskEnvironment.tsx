@@ -1,13 +1,14 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { ThreeEvent, useFrame } from '@react-three/fiber';
+import { ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import type { CountryId, LanguageMode, StagedPolicyCard, StatKey, Stats } from '../engine/types';
+import type { VisualStyle } from '../settings/graphicsSettings';
 import { createCountryMap } from './CountryMap';
 import type { DeskMapId } from './CountryMapData';
 import { BankersLamp } from './BankersLamp';
 import { preloadDeskProps, useDeskProps } from './deskProps';
-import { preloadPictures, usePictures } from './tablePictures';
+import { preloadPictures, usePictures, useTableMaxTexturePx, useTableVisualStyle } from './tablePictures';
 import {
   ANCHOR_POSITIONS,
   PARCHMENT_LEDGER_BOUNDS,
@@ -27,11 +28,77 @@ const TABLE_SHADE: { position: [number, number, number]; size: [number, number] 
 };
 const DEFAULT_MESH_RAYCAST: THREE.Object3D['raycast'] = THREE.Mesh.prototype.raycast;
 
-/** The wood was varnished once: now it is dull, and dark with handling */
-function neglectedWood(mesh: THREE.Mesh): THREE.MeshStandardMaterial {
+/**
+ * Downscales an embedded GLB texture on the fly to `maxPx` (without modifying the .glb file on disk)
+ * and releases CPU backing data after GPU upload. Cuts desk_environment.glb VRAM from ~155MB down to ~28MB.
+ */
+const downscaledCache = new WeakMap<THREE.Texture, { cap: number; tex: THREE.Texture }>();
+
+function fitEmbeddedTexture(
+  tex: THREE.Texture | null | undefined,
+  maxPx: number,
+  gl: THREE.WebGLRenderer,
+  disposables: THREE.Texture[],
+): THREE.Texture | null {
+  if (!tex) return null;
+  const img = tex.image as (HTMLImageElement | ImageBitmap | HTMLCanvasElement) | null | undefined;
+  if (!img) return tex;
+  const w = 'naturalWidth' in img ? img.naturalWidth || img.width : img.width;
+  const h = 'naturalHeight' in img ? img.naturalHeight || img.height : img.height;
+  if (!w || !h || Math.max(w, h) <= maxPx) return tex;
+
+  const existing = downscaledCache.get(tex);
+  if (existing && existing.cap === maxPx) return existing.tex;
+
+  const scale = maxPx / Math.max(w, h);
+  const rw = Math.max(1, Math.round(w * scale));
+  const rh = Math.max(1, Math.round(h * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = rw;
+  canvas.height = rh;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return tex;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img as CanvasImageSource, 0, 0, rw, rh);
+
+  const next = new THREE.Texture(canvas);
+  next.wrapS = tex.wrapS;
+  next.wrapT = tex.wrapT;
+  next.repeat.copy(tex.repeat);
+  next.offset.copy(tex.offset);
+  next.flipY = tex.flipY;
+  next.colorSpace = tex.colorSpace;
+  next.anisotropy = maxPx <= 512 ? 2 : 4;
+  next.needsUpdate = true;
+  gl.initTexture(next);
+  // Release both temporary canvas & original oversized GPU upload
+  next.image = null;
+  canvas.width = 0;
+  canvas.height = 0;
+  tex.dispose();
+  downscaledCache.set(tex, { cap: maxPx, tex: next });
+  disposables.push(next);
+  return next;
+}
+
+/** The wood was varnished once: clean satin in 'clean', deeper aged patina in 'gritty' */
+function neglectedWood(
+  mesh: THREE.Mesh,
+  style: VisualStyle,
+  maxPx: number,
+  gl: THREE.WebGLRenderer,
+  disposables: THREE.Texture[],
+): THREE.MeshStandardMaterial {
   const { map, normalMap } = mesh.material as THREE.MeshStandardMaterial;
+  const gritty = style === 'gritty';
   return new THREE.MeshStandardMaterial({
-    map, normalMap, color: '#988b81', metalness: 0, roughness: 0.80, envMapIntensity: 0.4,
+    map: fitEmbeddedTexture(map, maxPx, gl, disposables),
+    normalMap: fitEmbeddedTexture(normalMap, Math.min(maxPx, 1024), gl, disposables),
+    color: gritty ? '#a69580' : '#c8b9a6',
+    metalness: 0,
+    roughness: gritty ? 0.72 : 0.58,
+    envMapIntensity: gritty ? 0.42 : 0.55,
   });
 }
 
@@ -67,10 +134,20 @@ function quotaGlass(): THREE.MeshStandardMaterial {
 }
 
 /** The table's fittings were polished brass once */
-function wornSteel(mesh: THREE.Mesh): THREE.MeshStandardMaterial {
+function wornSteel(
+  mesh: THREE.Mesh,
+  maxPx: number,
+  gl: THREE.WebGLRenderer,
+  disposables: THREE.Texture[],
+): THREE.MeshStandardMaterial {
   const { normalMap, roughnessMap } = mesh.material as THREE.MeshStandardMaterial;
   return new THREE.MeshStandardMaterial({
-    color: '#6a655c', metalness: 0.7, roughness: 0.55, envMapIntensity: 0.7, normalMap, roughnessMap,
+    color: '#807a6f',
+    metalness: 0.7,
+    roughness: 0.42,
+    envMapIntensity: 0.7,
+    normalMap: fitEmbeddedTexture(normalMap, Math.min(maxPx, 512), gl, disposables),
+    roughnessMap: fitEmbeddedTexture(roughnessMap, Math.min(maxPx, 512), gl, disposables),
   });
 }
 
@@ -217,18 +294,53 @@ const PlayerHQCrest3D: React.FC<{
 };
 
 /**
+ * Filters out the legacy adding machine triangles occupying the Shredder footprint `[4.65..6.45] x [-0.62..0.98]`
+ * from the GitHub gritty `props_desk.glb` clutter mesh so the 3D Card Shredder never clips into it.
+ */
+function filterClutterForShredder(source: THREE.BufferGeometry): THREE.BufferGeometry {
+  const pos = source.getAttribute('position');
+  const idx = source.getIndex();
+  if (!pos || !idx) return source;
+  const arr = idx.array;
+  const kept: number[] = [];
+  for (let i = 0; i < arr.length; i += 3) {
+    const a = arr[i];
+    const b = arr[i + 1];
+    const c = arr[i + 2];
+    const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3;
+    const cz = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3;
+    if (cx >= 4.65 && cx <= 6.45 && cz >= -0.62 && cz <= 0.98) continue;
+    kept.push(a, b, c);
+  }
+  const trimmed = source.clone();
+  trimmed.setIndex(kept);
+  return trimmed;
+}
+
+/**
  * Everything that has been left lying on the table, as one mesh. It casts no live shadow; the shade it throws is baked
  * into a picture of the tabletop, together with the grime of light missing around everything else that stands there.
  */
 const DeskClutter: React.FC<{ hideUnitLamp: boolean; ro: boolean; fs: boolean }> = ({ hideUnitLamp, ro, fs }) => {
+  const visualStyle = useTableVisualStyle();
   const { material, part } = useDeskProps('desk');
+  const rawClutter = part('clutter');
+  const clutterGeom = useMemo(
+    () => (visualStyle === 'gritty' ? filterClutterForShredder(rawClutter) : rawClutter),
+    [rawClutter, visualStyle],
+  );
+  useEffect(() => {
+    if (clutterGeom !== rawClutter) {
+      return () => clutterGeom.dispose();
+    }
+  }, [clutterGeom, rawClutter]);
   const [shadeMap] = usePictures(TABLE_SHADE_URLS);
   const shade = useMemo(() => tableShade(shadeMap), [shadeMap]);
   shade.standing.set(1, Number(ro), Number(fs));
   useEffect(() => () => shade.material.dispose(), [shade]);
   return (
     <group>
-      <mesh geometry={part('clutter')} material={material} receiveShadow raycast={NOOP_RAYCAST} />
+      <mesh geometry={clutterGeom} material={material} receiveShadow raycast={NOOP_RAYCAST} />
       {!hideUnitLamp && <mesh geometry={part('unit_socket')} material={material} receiveShadow raycast={NOOP_RAYCAST} />}
       <mesh position={TABLE_SHADE.position} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2} material={shade.material} raycast={NOOP_RAYCAST}>
         <planeGeometry args={TABLE_SHADE.size} />
@@ -240,6 +352,48 @@ const DeskClutter: React.FC<{ hideUnitLamp: boolean; ro: boolean; fs: boolean }>
 const LEDGER_FONT_SONGTI = '"Songti SC", "STSong", "Noto Serif SC", "Kaiti SC", Georgia, serif';
 const LEDGER_FONT_KAITI = '"Kaiti SC", "STKaiti", "KaiTi", "Songti SC", Georgia, serif';
 const LEDGER_FONT_TIMES = '"Times New Roman", Georgia, serif';
+const LEDGER_FONT_CONDENSED =
+  '"Avenir Next Condensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif';
+
+function fitLedgerFont(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  startPx: number,
+  minPx: number,
+  font: string,
+  weight = 'bold',
+): number {
+  let px = startPx;
+  ctx.font = `${weight} ${px}px ${font}`;
+  while (px > minPx && ctx.measureText(text).width > maxWidth) {
+    px -= 0.5;
+    ctx.font = `${weight} ${px}px ${font}`;
+  }
+  return px;
+}
+
+function wrapLedgerLine(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string[] {
+  const parts = text.split(' · ');
+  if (parts.length <= 1) return [text];
+  const lines: string[] = [];
+  let current = '';
+  for (const part of parts) {
+    const cand = current ? `${current} · ${part}` : part;
+    if (current && ctx.measureText(cand).width > maxWidth) {
+      lines.push(current);
+      current = part;
+    } else {
+      current = cand;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
 
 function buildParchmentLedgerTexture(
   lang: LanguageMode,
@@ -305,17 +459,17 @@ function buildParchmentLedgerTexture(
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ded6c2';
     if (isEn) {
-      ctx.font = `bold 38px ${LEDGER_FONT_TIMES}`;
-      ctx.fillText('TURN LEDGER', W * 0.5, 92, W - 124);
+      fitLedgerFont(ctx, 'TURN LEDGER', W - 136, 38, 22, LEDGER_FONT_CONDENSED);
+      ctx.fillText('TURN LEDGER', W * 0.5, 92);
       ctx.fillStyle = '#9c917b';
-      ctx.font = `bold 17px ${LEDGER_FONT_TIMES}`;
-      ctx.fillText('SHORT-TERM DECREES', W * 0.5, 138, W - 108);
+      fitLedgerFont(ctx, 'SHORT-TERM DECREES', W - 120, 18, 12, LEDGER_FONT_CONDENSED);
+      ctx.fillText('SHORT-TERM DECREES', W * 0.5, 138);
     } else {
       ctx.font = `bold 44px ${LEDGER_FONT_SONGTI}`;
-      ctx.fillText('公 文 结 算 台', W * 0.5, 92, W - 124);
+      ctx.fillText('公 文 结 算 台', W * 0.5, 92);
       ctx.fillStyle = '#9c917b';
-      ctx.font = `bold 18px ${LEDGER_FONT_TIMES}`;
-      ctx.fillText('TURN LEDGER', W * 0.5, 140, W - 108);
+      fitLedgerFont(ctx, 'TURN LEDGER', W - 120, 19, 13, LEDGER_FONT_CONDENSED);
+      ctx.fillText('TURN LEDGER', W * 0.5, 140);
     }
 
     // Header bronze double divider with center diamond
@@ -348,36 +502,42 @@ function buildParchmentLedgerTexture(
       ctx.strokeRect(66, 356, W - 132, 980);
       ctx.setLineDash([]);
 
+      const boxInnerW = W - 156;
       ctx.fillStyle = 'rgba(222, 214, 194, 0.66)';
-      ctx.font = `bold ${isEn ? 26 : 32}px ${isEn ? LEDGER_FONT_TIMES : LEDGER_FONT_KAITI}`;
-      ctx.fillText(
-        isEn ? 'POLICY STACK' : '短期政策暂存',
-        W * 0.5,
-        742,
-        W - 156,
-      );
-      ctx.font = `600 ${isEn ? 20 : 23}px ${isEn ? LEDGER_FONT_TIMES : LEDGER_FONT_KAITI}`;
-      ctx.fillStyle = 'rgba(200, 188, 164, 0.56)';
       if (isEn) {
-        ctx.fillText('Enacted decrees stack', W * 0.5, 804, W - 156);
-        ctx.fillText('top-to-bottom in', W * 0.5, 838, W - 156);
-        ctx.fillText('play order', W * 0.5, 872, W - 156);
+        fitLedgerFont(ctx, 'POLICY STACK', boxInnerW, 27, 18, LEDGER_FONT_CONDENSED);
+        ctx.fillText('POLICY STACK', W * 0.5, 742);
+        ctx.fillStyle = 'rgba(200, 188, 164, 0.56)';
+        const emptyLines = ['Enacted decrees stack', 'top-to-bottom in', 'play order'];
+        let subFz = 20;
+        for (const l of emptyLines) {
+          subFz = Math.min(subFz, fitLedgerFont(ctx, l, boxInnerW, 20, 13, LEDGER_FONT_CONDENSED, '600'));
+        }
+        ctx.font = `600 ${subFz}px ${LEDGER_FONT_CONDENSED}`;
+        emptyLines.forEach((l, i) => ctx.fillText(l, W * 0.5, 804 + i * 34));
       } else {
-        ctx.fillText('本回合政策公文', W * 0.5, 806, W - 156);
-        ctx.fillText('按出牌顺序自上而下', W * 0.5, 844, W - 156);
-        ctx.fillText('盖章暂存于此', W * 0.5, 882, W - 156);
+        ctx.font = `bold 32px ${LEDGER_FONT_KAITI}`;
+        ctx.fillText('短期政策暂存', W * 0.5, 742);
+        ctx.font = `600 23px ${LEDGER_FONT_KAITI}`;
+        ctx.fillStyle = 'rgba(200, 188, 164, 0.56)';
+        ctx.fillText('本回合政策公文', W * 0.5, 806);
+        ctx.fillText('按出牌顺序自上而下', W * 0.5, 844);
+        ctx.fillText('盖章暂存于此', W * 0.5, 882);
       }
     } else if (undoSelecting) {
       ctx.fillStyle = 'rgba(196, 60, 48, 0.16)';
       ctx.fillRect(38, 194, W - 76, footTop - 202);
       ctx.fillStyle = '#e0705f';
-      ctx.font = `bold ${isEn ? 18 : 22}px ${isEn ? LEDGER_FONT_TIMES : LEDGER_FONT_SONGTI}`;
-      ctx.fillText(
-        isEn ? 'CLICK TO CASCADE UNDO' : '点击公文 · 级联撤回后续',
-        W * 0.5,
-        footTop - 28,
-        W - 88,
+      const undoText = isEn ? 'CLICK TO CASCADE UNDO' : '点击公文 · 级联撤回后续';
+      fitLedgerFont(
+        ctx,
+        undoText,
+        W - 112,
+        isEn ? 20 : 22,
+        14,
+        isEn ? LEDGER_FONT_CONDENSED : LEDGER_FONT_SONGTI,
       );
+      ctx.fillText(undoText, W * 0.5, footTop - 28);
     }
     ctx.restore();
 
@@ -413,18 +573,22 @@ function buildParchmentLedgerTexture(
       netStats.RO = (turnPlayerStatGains?.RO ?? 0) + (turnPlayerStatCons?.RO ?? 0);
     }
 
+    const footSafeW = W - 116;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ded6c2';
-    ctx.font = `bold ${isEn ? 24 : 27}px ${isEn ? LEDGER_FONT_TIMES : LEDGER_FONT_SONGTI}`;
-    ctx.fillText(
-      isEn
-        ? `ENACTED: ${stagedPolicyCards.length}`
-        : `已签发：${stagedPolicyCards.length} 项公文`,
-      W * 0.5,
-      footTop + 42,
-      W - 88,
+    const enactedText = isEn
+      ? `ENACTED: ${stagedPolicyCards.length}`
+      : `已签发：${stagedPolicyCards.length} 项公文`;
+    fitLedgerFont(
+      ctx,
+      enactedText,
+      footSafeW,
+      isEn ? 24 : 27,
+      16,
+      isEn ? LEDGER_FONT_CONDENSED : LEDGER_FONT_SONGTI,
     );
+    ctx.fillText(enactedText, W * 0.5, footTop + 36);
 
     const statParts: string[] = [];
     (['CT', 'FS', 'RO'] as const).forEach((k) => {
@@ -443,23 +607,44 @@ function buildParchmentLedgerTexture(
       [...statParts, ...combatParts].join(' · ') ||
       (isEn ? 'Awaiting decrees' : '待签发短期政策');
 
-    ctx.font = `bold ${isEn ? 20 : 22}px ${LEDGER_FONT_TIMES}`;
+    const line2Font = isEn ? LEDGER_FONT_CONDENSED : LEDGER_FONT_TIMES;
+    let line2Fz = isEn ? 20 : 21;
+    ctx.font = `bold ${line2Fz}px ${line2Font}`;
+    let line2Rows = wrapLedgerLine(ctx, line2, footSafeW);
+    if (line2Rows.length > 2) {
+      line2Fz = 16;
+      ctx.font = `bold ${line2Fz}px ${line2Font}`;
+      line2Rows = wrapLedgerLine(ctx, line2, footSafeW);
+    }
+    line2Rows.forEach((row) => {
+      line2Fz = Math.min(line2Fz, fitLedgerFont(ctx, row, footSafeW, line2Fz, 14, line2Font));
+    });
+    ctx.font = `bold ${line2Fz}px ${line2Font}`;
     ctx.fillStyle =
       totalPDelta < 0 || totalDamage > 0
         ? '#e0705f'
         : statParts.length > 0
           ? '#a9c48c'
           : '#a59a84';
-    ctx.fillText(line2, W * 0.5, footTop + 96, W - 88);
+    if (line2Rows.length <= 1) {
+      ctx.fillText(line2, W * 0.5, footTop + 92);
+    } else {
+      ctx.fillText(line2Rows[0], W * 0.5, footTop + 78);
+      ctx.fillText(line2Rows.slice(1).join(' · '), W * 0.5, footTop + 106);
+    }
 
-    ctx.font = `600 ${isEn ? 16 : 19}px ${isEn ? LEDGER_FONT_TIMES : LEDGER_FONT_KAITI}`;
-    ctx.fillStyle = '#8d8370';
-    ctx.fillText(
-      isEn ? 'Clears on End Turn' : '回合末统一清算',
-      W * 0.5,
-      footTop + 144,
-      W - 128,
+    const footSub = isEn ? 'Clears on End Turn' : '回合末统一清算';
+    fitLedgerFont(
+      ctx,
+      footSub,
+      footSafeW,
+      isEn ? 17 : 19,
+      12,
+      isEn ? LEDGER_FONT_CONDENSED : LEDGER_FONT_KAITI,
+      '600',
     );
+    ctx.fillStyle = '#8d8370';
+    ctx.fillText(footSub, W * 0.5, footTop + 148);
     ctx.restore();
   }
 
@@ -587,6 +772,9 @@ export const DeskEnvironment: React.FC<DeskEnvironmentProps> = ({
   playerHqHit = null,
   projectedTurnEndNetDamage,
 }) => {
+  const gl = useThree((s) => s.gl);
+  const visualStyle = useTableVisualStyle();
+  const maxTexPx = useTableMaxTexturePx();
   const deskGltf = useGLTF('./assets/models/desk_environment.glb');
   const activeMapId: DeskMapId = mapId ?? country;
   const mapTex = useMemo(() => createCountryMap(activeMapId), [activeMapId]);
@@ -602,11 +790,12 @@ export const DeskEnvironment: React.FC<DeskEnvironmentProps> = ({
   useLayoutEffect(() => {
     mapTex.flipY = false;
     mapTex.colorSpace = THREE.SRGBColorSpace;
-    mapTex.anisotropy = 8;
+    mapTex.anisotropy = maxTexPx <= 512 ? 2 : 4;
     mapTex.needsUpdate = true;
 
     const originalMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
     const createdMaterials: THREE.Material[] = [];
+    const createdTextures: THREE.Texture[] = [];
 
     const assignMeshMaterial = (mesh: THREE.Mesh, nextMat: THREE.Material) => {
       if (!originalMaterials.has(mesh)) {
@@ -631,9 +820,17 @@ export const DeskEnvironment: React.FC<DeskEnvironmentProps> = ({
       } else if (obj.name === 'argentina_map_mesh') {
         assignMeshMaterial(obj, new THREE.MeshStandardMaterial({ map: mapTex, color: '#fbf9f3', roughness: 0.93, metalness: 0.01 }));
       } else if (obj.name === 'walnut_tabletop') {
-        assignMeshMaterial(obj, neglectedWood(obj));
+        assignMeshMaterial(obj, neglectedWood(obj, visualStyle, maxTexPx, gl, createdTextures));
       } else if (obj.name === 'desk_plank_inlays' || obj.name === 'desk_brass_corner_plates') {
-        assignMeshMaterial(obj, wornSteel(obj));
+        assignMeshMaterial(obj, wornSteel(obj, maxTexPx, gl, createdTextures));
+      } else {
+        // Cap any other embedded GLB mesh textures too
+        const mat = obj.material as THREE.MeshStandardMaterial | undefined;
+        if (mat && mat.isMeshStandardMaterial) {
+          if (mat.map) mat.map = fitEmbeddedTexture(mat.map, Math.min(maxTexPx, 512), gl, createdTextures);
+          if (mat.normalMap) mat.normalMap = fitEmbeddedTexture(mat.normalMap, Math.min(maxTexPx, 512), gl, createdTextures);
+          if (mat.roughnessMap) mat.roughnessMap = fitEmbeddedTexture(mat.roughnessMap, Math.min(maxTexPx, 512), gl, createdTextures);
+        }
       }
     });
 
@@ -645,7 +842,7 @@ export const DeskEnvironment: React.FC<DeskEnvironmentProps> = ({
       });
       createdMaterials.forEach((mat) => mat.dispose());
     };
-  }, [deskScene, mapTex]);
+  }, [deskScene, mapTex, visualStyle, maxTexPx, gl]);
 
   useLayoutEffect(() => {
     const domes = new THREE.SphereGeometry(.07,14,8);
@@ -843,6 +1040,5 @@ export const DeskEnvironment: React.FC<DeskEnvironmentProps> = ({
   );
 };
 
-useGLTF.preload('./assets/models/desk_environment.glb');
 preloadDeskProps('desk');
 preloadPictures(TABLE_SHADE_URLS, true);

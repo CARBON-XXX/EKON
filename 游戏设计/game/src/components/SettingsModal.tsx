@@ -1,7 +1,14 @@
 import React, { Fragment, useState } from 'react';
 import type { LanguageMode } from '../engine/types';
 import type { AudioMode } from '../audio/AudioDirector';
-import { getQualityConfig, type FpsCap, type GraphicsQuality, type GraphicsSettings } from '../settings/graphicsSettings';
+import {
+  getQualityConfig,
+  getVisualStyleMeta,
+  type FpsCap,
+  type GraphicsQuality,
+  type GraphicsSettings,
+  type VisualStyle,
+} from '../settings/graphicsSettings';
 import { Cut, Held, place, Print, PushButton } from './Held';
 
 export interface SettingsModalProps {
@@ -13,6 +20,7 @@ export interface SettingsModalProps {
   onClose: () => void;
   onChangeQuality: (quality: GraphicsQuality) => void;
   onChangeFpsCap: (fpsCap: FpsCap) => void;
+  onChangeVisualStyle: (style: VisualStyle) => void;
   onChangeAudioMode: (mode: AudioMode) => void;
   onChangeLang: (lang: LanguageMode) => void;
   onChangeReducedMotion: (reduced: boolean) => void;
@@ -42,6 +50,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onChangeQuality,
   onChangeFpsCap,
+  onChangeVisualStyle,
   onChangeAudioMode,
   onChangeLang,
   onChangeReducedMotion,
@@ -49,6 +58,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [asked, setAsked] = useState<string | null>(null);
   const en = lang === 'en';
   const say = (zh: string, english: string) => (en ? english : zh);
+
+  const styleKeys: Key[] = (['clean', 'gritty'] as const).map((style) => {
+    const meta = getVisualStyleMeta(style);
+    return {
+      testId: `settings-style-${style}`,
+      label: en ? meta.labelEn : meta.labelZh,
+      note: en ? meta.summaryEn : meta.summaryZh,
+      down: graphicsSettings.visualStyle === style,
+      press: () => onChangeVisualStyle(style),
+    };
+  });
 
   const quality = (
     [
@@ -125,13 +145,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { name: say('语言', 'Language'), keys: language },
     { name: say('动态效果', 'Motion'), keys: motion },
   ];
-  const note = banks.flatMap((b) => b.keys).find((k) => k.testId === asked) ?? quality.find((k) => k.down);
+  const allKeys = [...styleKeys, ...banks.flatMap((b) => b.keys)];
+  const note = allKeys.find((k) => k.testId === asked) ?? styleKeys.find((k) => k.down) ?? quality.find((k) => k.down);
 
   return (
     <Held open={open} label={say('系统设置', 'System Settings')} picture="panel" testId="settings-modal" className="held-over" onClose={onClose}>
       <Print on="title" ink="flat" className="panel-title">
-        <h2>{say('系统设置', 'Settings')}</h2>
-        {!en && <small>Settings</small>}
+        <div className="panel-title-head">
+          <h2>{say('系统设置', 'Settings')}</h2>
+          {!en && <small>Settings</small>}
+        </div>
+        <div className="panel-style-bank" role="radiogroup" aria-label={say('画面风格', 'Visual style')}>
+          <span className="panel-style-label">{say('风格', 'Style')}</span>
+          <div className="panel-style-switch">
+            {styleKeys.map((k) => (
+              <button
+                key={k.testId}
+                type="button"
+                role="radio"
+                aria-checked={k.down}
+                data-down={k.down || undefined}
+                className="panel-style-key"
+                data-testid={k.testId}
+                onPointerEnter={() => setAsked(k.testId)}
+                onPointerLeave={() => setAsked(null)}
+                onFocus={() => setAsked(k.testId)}
+                onClick={k.press}
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </Print>
       <Print on="face" ink="flat" className="panel-face">
         {banks.map(({ name }, row) => (

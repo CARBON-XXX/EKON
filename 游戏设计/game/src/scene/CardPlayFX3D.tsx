@@ -3,8 +3,8 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { LanguageMode } from '../engine/types';
-import { getOrCreateCardTexture } from './CardTextureCache';
-import { getParticleSystem, type Vec3Tuple } from './fx/ParticleSystem3D';
+import { getOrCreateCardTexture, releaseCardTexture, retainCardTexture } from './CardTextureCache';
+import { getParticleSystem, type AllyEmpowerKind, type Vec3Tuple } from './fx/ParticleSystem3D';
 import type {
   CardActivationTone,
   CardActivationTrigger,
@@ -25,6 +25,13 @@ import type {
 
 export type { CardFlightTrigger, DustBurstTrigger, PaperShatterTrigger };
 
+export interface AllyBuffFxTrigger {
+  nonce: number;
+  pos: [number, number, number];
+  kind: AllyEmpowerKind;
+  isIntl?: boolean;
+}
+
 export interface CardPlayFX3DProps {
   practice?: PracticeView;
   lang: LanguageMode;
@@ -35,6 +42,7 @@ export interface CardPlayFX3DProps {
   conduitArcs?: ConduitArcTrigger[];
   shieldRipple?: ShieldRippleTrigger | null;
   shieldFortify?: ShieldFortifyTrigger | null;
+  allyBuffFx?: AllyBuffFxTrigger | null;
   cardActivations?: CardActivationTrigger[];
   particleBursts?: ParticleBurst[];
   floatingNumbers?: FloatingNumberTrigger[];
@@ -286,6 +294,7 @@ export const CardPlayFX3D: React.FC<CardPlayFX3DProps> = ({
   conduitArcs = [],
   shieldRipple = null,
   shieldFortify = null,
+  allyBuffFx = null,
   cardActivations = [],
   particleBursts = [],
   floatingNumbers = [],
@@ -318,8 +327,14 @@ export const CardPlayFX3D: React.FC<CardPlayFX3DProps> = ({
     return g;
   }, []);
 
+  const retainedFlightTexRef = useRef<THREE.CanvasTexture | null>(null);
+
   useEffect(() => {
     return () => {
+      if (retainedFlightTexRef.current) {
+        releaseCardTexture(retainedFlightTexRef.current);
+        retainedFlightTexRef.current = null;
+      }
       flightGeom.dispose();
       flex.material.dispose();
     };
@@ -341,11 +356,17 @@ export const CardPlayFX3D: React.FC<CardPlayFX3DProps> = ({
     f.from.set(...flight.fromPos);
     f.to.set(...flight.toPos);
 
-    flex.material.map = getOrCreateCardTexture({
+    const nextTex = getOrCreateCardTexture({
       cardId: flight.cardId,
       practiceFace: practice?.faces[flight.cardId],
       lang,
     });
+    retainCardTexture(nextTex);
+    if (retainedFlightTexRef.current) {
+      releaseCardTexture(retainedFlightTexRef.current);
+    }
+    retainedFlightTexRef.current = nextTex;
+    flex.material.map = nextTex;
   }, [flight, lang, practice, flex]);
 
   useEffect(() => {
@@ -380,9 +401,16 @@ export const CardPlayFX3D: React.FC<CardPlayFX3DProps> = ({
     }
   }, [shieldFortify]);
 
+  useEffect(() => {
+    if (allyBuffFx && allyBuffFx.nonce !== 0) {
+      getParticleSystem().allyEmpower(allyBuffFx.pos, allyBuffFx.kind, Boolean(allyBuffFx.isIntl));
+    }
+  }, [allyBuffFx]);
+
   useEmitOnce(cardActivations, sceneResetKey, (act) => {
     const colors = resolveActivationColors(act.tone);
-    getParticleSystem().activationRing(
+    const ps = getParticleSystem();
+    ps.activationRing(
       act.pos,
       colors.ring,
       colors.mote,
@@ -390,6 +418,20 @@ export const CardPlayFX3D: React.FC<CardPlayFX3DProps> = ({
       act.intensity ?? 1,
       Math.max(0.28, (act.durationMs ?? (reducedMotion ? 320 : 620)) / 1000),
     );
+    // Layer ascending 3D empowerment stream + ground energy ripple for allied 5-slot triggers
+    if (
+      !act.compact &&
+      act.tone !== 'crimson' &&
+      (act.zone === 'player_minion' || act.zone === 'player_ongoing')
+    ) {
+      const empowerKind: AllyEmpowerKind =
+        act.zone === 'player_ongoing'
+          ? (act.intensity ?? 1) >= 1.1
+            ? 'project'
+            : 'regime'
+          : 'shield';
+      ps.allyEmpower(act.pos, empowerKind, act.tone === 'prussian');
+    }
   });
 
   useEmitOnce(conduitArcs, sceneResetKey, (arc) => {

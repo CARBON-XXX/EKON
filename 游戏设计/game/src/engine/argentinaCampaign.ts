@@ -1,13 +1,17 @@
 import type {
+  CardAPDelta,
   CardId,
   CatalogCardId,
   CountryId,
+  EnemyMinionCardId,
   GameMode,
   GameState,
+  RandomCampaignPlan,
   StageConfig,
   StageNumber,
   SubturnBriefing,
   SubturnNumber,
+  SubturnScript,
 } from './types';
 import { ZIMBABWE_STAGES, GERMANY_STAGES } from './comparisonCampaigns';
 
@@ -68,18 +72,34 @@ export const ALL_PLAYER_DECK_CARDS: CatalogCardId[] = [
   ...INTL_COMPARATOR_CARDS,
 ];
 
+export const RANDOM_STAGE_COUNT_MIN = 1;
+export const RANDOM_STAGE_COUNT_MAX = 3;
+export const RANDOM_SUBTURN_COUNT_MIN = 3;
+export const RANDOM_SUBTURN_COUNT_MAX = 8;
+
 export function isRandomMode(mode?: GameMode): boolean {
   return mode === 'random' || mode === 'free';
 }
 
 /**
  * Returns the ordered playable stages for a country & mode.
- * Argentina runs the expanded 4-stage historical campaign (6T+5T+4T+3T);
- * Germany, Zimbabwe, and Ekon Land random mode currently run 2 stages.
+ * Argentina runs the expanded 4-stage historical campaign (9T+6T+4T+2T);
+ * Germany runs 4 stages (6T+5T+5T+7T); Zimbabwe runs 3 stages (5T+3T+6T);
+ * Ekon Land random mode rolls 1–3 stages (each with 3–8 subturns) per run when `randomCampaign` is provided.
  */
-export function getAvailableStages(country: CountryId, mode?: GameMode): StageNumber[] {
-  if (isRandomMode(mode)) return [1, 2];
-  if (country === 'argentina') return [1, 2, 3, 4];
+export function getAvailableStages(
+  country: CountryId,
+  mode?: GameMode,
+  randomCampaign?: RandomCampaignPlan,
+): StageNumber[] {
+  if (isRandomMode(mode)) {
+    const count = randomCampaign
+      ? Math.min(RANDOM_STAGE_COUNT_MAX, Math.max(RANDOM_STAGE_COUNT_MIN, randomCampaign.totalStages))
+      : RANDOM_STAGE_COUNT_MAX;
+    return Array.from({ length: count }, (_, idx) => (idx + 1) as StageNumber);
+  }
+  if (country === 'argentina' || country === 'germany') return [1, 2, 3, 4];
+  if (country === 'zimbabwe') return [1, 2, 3];
   return [1, 2];
 }
 
@@ -87,8 +107,9 @@ export function hasNextStage(
   country: CountryId,
   stage: StageNumber,
   mode?: GameMode,
+  randomCampaign?: RandomCampaignPlan,
 ): boolean {
-  return getAvailableStages(country, mode).includes((stage + 1) as StageNumber);
+  return getAvailableStages(country, mode, randomCampaign).includes((stage + 1) as StageNumber);
 }
 
 const MODERN_ARGENTINA_DECK: CatalogCardId[] = [
@@ -128,18 +149,18 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
       },
       targetStat: 'CT',
       baseFactor: 0,
-      power: 64,
+      power: 68,
       targetP: 18,
       maxControlP: 28,
     },
-    // Calibrated along the scripted historical route (verified in verify.ts, Run 1A)
-    historicalInflationRef: [15.6, 62.3, 38.7, 130, 288.1, 328.8, 113.8],
+    // Calibrated along the scripted historical route (initial + 9 turns)
+    historicalInflationRef: [15.6, 62.3, 87.1, 87.1, 76.2, 169.6, 375.3, 288.1, 252.4, 193.7],
     subturns: [
       {
         subturn: 1,
-        yearLabel: '1946–1972',
-        until: '1972',
-        record: { en: 'First peso redenomination cut 2 zeros in 1970', zh: '1970 年首次换币削去 2 个零' },
+        yearLabel: '1946–1955',
+        until: '1955',
+        record: { en: '1946 BCRA & deposit nationalization', zh: '1946 年央行与存款国有化' },
         shock: { ms: 1, dlf: 1 },
         headline: {
           en: 'BCRA Nationalization & Deficit Printing',
@@ -165,15 +186,70 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
       },
       {
         subturn: 2,
-        yearLabel: '1973–1976',
-        until: '1976',
-        record: { en: 'Inflation of 444% in 1976', zh: '1976 年通胀 444%' },
+        yearLabel: '1956–1969',
+        until: '1969',
+        record: { en: '1959 CPI hit 113%; first IMF stabilization', zh: '1959 年通胀 113%；首轮稳价反复' },
+        shock: { ms: 1, piE: 4, rp: 2 },
+        headline: {
+          en: 'First IMF Stabilization & Price Rebound',
+          zh: '首轮稳价协议与通胀反复',
+        },
+        bossPowerIncrease: 12,
+        spawnEnemyId: 'em_sovereign_debt',
+        spawnEnemyIds: ['em_sovereign_debt', 'em_panic_rumor'],
+        historicalHand: [
+          'gl_fiscal_austerity',
+          'gl_tax_bureau',
+          'gl_fx_intervene',
+          'gl_rate_hike',
+          'gl_clearing_house',
+        ],
+        historicalEventCardIds: [
+          'gl_fiscal_austerity',
+          'gl_tax_bureau',
+          'gl_fx_intervene',
+          'gl_rate_hike',
+        ],
+        milestoneCardIds: ['gl_fiscal_austerity'],
+      },
+      {
+        subturn: 3,
+        yearLabel: '1970–1974',
+        until: '1974',
+        record: { en: '1970 Peso Ley cut 2 zeros; 1973 price freeze', zh: '1970 换币去 2 零；1973 冻价' },
+        shock: { ms: 2, piE: 3, dlf: 1 },
+        headline: {
+          en: 'Peso Ley Redenomination & Pacto Social',
+          zh: '新币去零与社会契约冻价',
+        },
+        bossPowerIncrease: 13,
+        spawnEnemyId: 'em_fiscal_deficit',
+        spawnEnemyIds: ['em_fiscal_deficit', 'em_parallel_dollar'],
+        historicalHand: [
+          'gl_price_control',
+          'gl_deficit_print',
+          'ar1_price_commission',
+          'gl_forward_guidance',
+          'intl_brazil_urv',
+        ],
+        historicalEventCardIds: [
+          'gl_price_control',
+          'gl_deficit_print',
+          'ar1_price_commission',
+        ],
+        milestoneCardIds: ['gl_price_control'],
+      },
+      {
+        subturn: 4,
+        yearLabel: '1975–1977',
+        until: '1977',
+        record: { en: '1975 Rodrigazo shock; 1976 CPI 444%', zh: '1975 休克调价；1976 通胀 444%' },
         shock: { piE: 8, md: -1, rp: 2 },
         headline: {
           en: 'El Rodrigazo & Supply Stagflation',
           zh: '休克调价与滞胀螺旋',
         },
-        bossPowerIncrease: 15,
+        bossPowerIncrease: 14,
         spawnEnemyId: 'em_wage_price_spiral',
         spawnEnemyIds: ['em_wage_price_spiral', 'em_supply_bottleneck'],
         spawnEnemyRegimeIds: ['em_regime_stagflation'],
@@ -192,7 +268,7 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
         milestoneCardIds: ['ar1_rodrigazo_adjust'],
       },
       {
-        subturn: 3,
+        subturn: 5,
         yearLabel: '1978–1981',
         until: '1981',
         record: { en: '1980 BIR collapse hit 70+ institutions', zh: '1980 年 BIR 破产波及逾 70 家机构' },
@@ -201,7 +277,7 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
           en: 'La Tablita & 1980 Banking Failures',
           zh: '汇率预表与银行倒闭潮',
         },
-        bossPowerIncrease: 18,
+        bossPowerIncrease: 15,
         spawnEnemyId: 'em_margin_call',
         spawnEnemyIds: ['em_margin_call', 'em_credit_crunch'],
         historicalHand: [
@@ -219,16 +295,16 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
         milestoneCardIds: ['gl_ela_window'],
       },
       {
-        subturn: 4,
+        subturn: 6,
         yearLabel: '1982–1984',
         until: '1984',
-        record: { en: '1983 Peso Argentino cut 4 more zeros (6 total)', zh: '1983 年再削 4 个零（累计去 6 零）' },
+        record: { en: '1983 Peso Argentino cut 4 zeros (6 total)', zh: '1983 年再削 4 个零（累计去 6 零）' },
         shock: { dlf: 2, slf: -1, rp: 3 },
         headline: {
           en: 'Latin American Debt Shock & Gridlock',
           zh: '拉美外债冲击与议会僵局',
         },
-        bossPowerIncrease: 19,
+        bossPowerIncrease: 16,
         spawnEnemyId: 'em_debt_spiral_core',
         spawnEnemyIds: ['em_debt_spiral_core', 'em_policy_gridlock'],
         historicalHand: [
@@ -246,16 +322,16 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
         milestoneCardIds: ['gl_debt_restructure'],
       },
       {
-        subturn: 5,
-        yearLabel: '1985–1988',
-        until: '1988',
-        record: { en: 'Inflation of 672% in 1985; Austral cut 3 zeros', zh: '1985 年通胀 672%（换币去 3 零）' },
+        subturn: 7,
+        yearLabel: '1985–1987',
+        until: '1987',
+        record: { en: '1985 Austral cut 3 zeros; monthly CPI ~2%', zh: '1985 奥币去 3 零；月通胀降至 2%' },
         shock: { piE: 5, res: -2, dep: -2 },
         headline: {
-          en: 'Plan Austral & Industrial Freeze',
-          zh: '奥币计划与产业停摆',
+          en: 'Plan Austral & Price Freeze',
+          zh: '奥币计划与物价冻结',
         },
-        bossPowerIncrease: 21,
+        bossPowerIncrease: 17,
         spawnEnemyId: 'em_fiscal_deficit',
         spawnEnemyIds: ['em_fiscal_deficit', 'em_capital_strike'],
         historicalHand: [
@@ -274,16 +350,44 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
         milestoneCardIds: ['ar1_austral_plan'],
       },
       {
-        subturn: 6,
-        yearLabel: '1989–1990',
-        until: '1990',
-        record: { en: 'Inflation of 3,079% in 1989 (196.6% in July)', zh: '1989 年通胀约 3,079%' },
-        shock: { piE: 15, md: -2, res: -3, dep: -3 },
+        subturn: 8,
+        yearLabel: '1988–1989',
+        until: '1989',
+        record: { en: '1989 CPI 3,079% (196.6% in July)', zh: '1989 通胀 3,079%（7月196.6%）' },
+        shock: { piE: 14, md: -2, res: -3, dep: -2 },
         headline: {
-          en: '1989 Inflation Peak & Plan Bonex',
-          zh: '1989 通胀峰值与定存换债',
+          en: 'Plan Primavera Collapse & 1989 CPI Peak',
+          zh: '春季计划瓦解与通胀峰值',
         },
-        bossPowerIncrease: 25,
+        bossPowerIncrease: 18,
+        spawnEnemyId: 'em_parallel_dollar',
+        spawnEnemyIds: ['em_parallel_dollar', 'em_wage_price_spiral'],
+        historicalHand: [
+          'curse_black_fx',
+          'gl_deficit_print',
+          'gl_fx_intervene',
+          'gl_rate_hike',
+          'ar1_indep_charter_draft',
+        ],
+        historicalEventCardIds: [
+          'curse_black_fx',
+          'gl_deficit_print',
+          'gl_fx_intervene',
+          'gl_rate_hike',
+        ],
+        milestoneCardIds: ['gl_fx_intervene'],
+      },
+      {
+        subturn: 9,
+        yearLabel: '1990',
+        until: '1990',
+        record: { en: '1990 Plan Bonex 10-year USD bond swap', zh: '1990 博内克斯计划强换十年美元债' },
+        shock: { piE: 10, md: -1, res: -3, dep: -4 },
+        headline: {
+          en: 'Plan Bonex & Hyperinflation Finale',
+          zh: '定存换债与通胀终局',
+        },
+        bossPowerIncrease: 20,
         spawnEnemyId: 'em_parallel_dollar',
         spawnEnemyIds: ['em_parallel_dollar', 'em_shadow_mint', 'em_vulture_fund'],
         historicalHand: [
@@ -336,14 +440,14 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
       targetP: 16,
       maxControlP: 27,
     },
-    // Calibrated along the scripted historical route (verified in verify.ts, Run 2)
-    historicalInflationRef: [18, 12.5, 8.6, 23.9, 121.6, 206.9],
+    // Calibrated along the scripted historical route (initial + 6 turns)
+    historicalInflationRef: [18, 12.5, 2.5, 8.6, 47.5, 236.2, 351.3],
     subturns: [
       {
         subturn: 1,
         yearLabel: '1991–1994',
         until: '1994',
-        record: { en: 'Inflation fell to 3.9% by late 1994', zh: '1994 年末通胀降至 3.9%' },
+        record: { en: '1992 Peso (13 zeros cut); 1994 CPI 3.9%', zh: '1992 换币去 13 零；通胀 3.9%' },
         shock: { slf: 1, dlf: 2 },
         headline: {
           en: 'Convertibility Law & Reserve Pool',
@@ -375,7 +479,7 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
           en: '1995 Tequila Shock & Deposit Drain',
           zh: '1995 龙舌兰冲击与挤兑考验',
         },
-        bossPowerIncrease: 16,
+        bossPowerIncrease: 14,
         spawnEnemyId: 'em_bank_run_mob',
         spawnEnemyIds: ['em_bank_run_mob', 'em_margin_call'],
         historicalHand: [
@@ -395,13 +499,13 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
         subturn: 3,
         yearLabel: '1998–2000',
         until: '2000',
-        record: { en: 'Deflation −1.2% in 1999 (−1.8% Dec-to-Dec)', zh: '1999 年通缩 −1.2%（年末 −1.8%）' },
+        record: { en: '1999 deflation −1.2%; Dec 2000 $40B Blindaje', zh: '1999 通缩 −1.2%；400 亿装甲' },
         shock: { dlf: 2, slf: -1, rp: 2 },
         headline: {
           en: 'Brazil Devaluation, Deflation & Blindaje',
           zh: '邻国贬值、通缩衰退与金融装甲',
         },
-        bossPowerIncrease: 19,
+        bossPowerIncrease: 16,
         spawnEnemyId: 'em_capital_strike',
         spawnEnemyIds: ['em_capital_strike', 'em_fiscal_deficit'],
         historicalHand: [
@@ -422,13 +526,13 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
         subturn: 4,
         yearLabel: '2001 (Q1–Q3)',
         until: '2001/9',
-        record: { en: '~20% deposit outflow in 2001; prices −1.5%', zh: '2001 年存款流失约 20%，物价 −1.5%' },
+        record: { en: '~20% deposit outflow in 2001; Megacanje swap', zh: '2001 存款流失约 20%；大型换债' },
         shock: { res: -6, dep: -6, slf: -2, rp: 3 },
         headline: {
-          en: 'Bank Run & Exchange-Rate Fork',
-          zh: '存款挤兑与汇率分叉',
+          en: 'Megacanje, Patacones & Peg Fork',
+          zh: '大型换债、代用券与汇率分叉',
         },
-        bossPowerIncrease: 22,
+        bossPowerIncrease: 18,
         spawnEnemyId: 'em_bank_run_mob',
         spawnEnemyIds: ['em_bank_run_mob', 'em_debt_spiral_core'],
         historicalHand: [
@@ -447,17 +551,17 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
       },
       {
         subturn: 5,
-        yearLabel: 'Dec 2001 – Feb 2002',
-        until: '2002/2',
-        record: { en: '2002 GDP −10.9%, CPI +41%', zh: '2002 年 GDP −10.9%，通胀 41%' },
-        shock: { slf: -2, rp: 4, piE: 4 },
+        yearLabel: '2001.12',
+        until: '2001/12',
+        record: { en: 'Dec 2001 $250/wk freeze & ~$95B–$100B default', zh: '2001.12 周限提 250 美元；千亿违约' },
+        shock: { res: -4, dep: -5, rp: 4 },
         headline: {
           en: 'Corralito Freeze & Sovereign Default',
           zh: '存款冻结与主权违约',
         },
-        bossPowerIncrease: 25,
-        spawnEnemyId: 'em_speculative_attack',
-        spawnEnemyIds: ['em_speculative_attack', 'em_vulture_fund', 'em_contagion_core'],
+        bossPowerIncrease: 20,
+        spawnEnemyId: 'em_bank_run_mob',
+        spawnEnemyIds: ['em_bank_run_mob', 'em_vulture_fund'],
         spawnEnemyRegimeIds: ['em_regime_dollar_squeeze'],
         spawnEnemyRegimeIdsRouteB: [],
         // Route A (intl_chile_float NOT active)
@@ -465,14 +569,14 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
           'curse_patacon',
           'ar2_corralito',
           'ar2_sovereign_default',
-          'ar2_pesification_shock',
-          'gl_reserve_pool',
+          'gl_capital_control',
+          'gl_fx_intervene',
         ],
         historicalEventCardIds: [
           'curse_patacon',
           'ar2_corralito',
           'ar2_sovereign_default',
-          'ar2_pesification_shock',
+          'gl_capital_control',
         ],
         // Route B (intl_chile_float replaced the fixed peg)
         historicalHandRouteB: [
@@ -483,6 +587,45 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
           'gl_capital_control',
         ],
         milestoneCardIds: ['ar2_corralito'],
+      },
+      {
+        subturn: 6,
+        yearLabel: '2002.1–2002.2',
+        until: '2002/2',
+        record: { en: '2002 GDP −10.9%, CPI +41% after Pesification', zh: '2002 年 GDP −10.9%，通胀 41%' },
+        shock: { slf: -2, rp: 4, piE: 6 },
+        headline: {
+          en: 'Peg Repeal & Asymmetric Pesification',
+          zh: '废除货币局与非对称比索化',
+        },
+        bossPowerIncrease: 22,
+        spawnEnemyId: 'em_speculative_attack',
+        spawnEnemyIds: ['em_speculative_attack', 'em_contagion_core', 'em_vulture_fund'],
+        spawnEnemyRegimeIds: ['em_regime_dollar_squeeze'],
+        spawnEnemyRegimeIdsRouteB: [],
+        // Route A (intl_chile_float NOT active)
+        historicalHand: [
+          'ar2_pesification_shock',
+          'curse_patacon',
+          'gl_reserve_pool',
+          'gl_debt_restructure',
+          'gl_fx_intervene',
+        ],
+        historicalEventCardIds: [
+          'ar2_pesification_shock',
+          'curse_patacon',
+          'gl_debt_restructure',
+          'gl_fx_intervene',
+        ],
+        // Route B (intl_chile_float replaced the fixed peg)
+        historicalHandRouteB: [
+          'gl_debt_restructure',
+          'gl_fx_intervene',
+          'intl_swiss_ela',
+          'gl_rate_hike',
+          'gl_fiscal_austerity',
+        ],
+        milestoneCardIds: ['ar2_pesification_shock'],
       },
     ],
     freeDeckBase: [
@@ -663,95 +806,67 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
       },
       targetStat: 'CT',
       baseFactor: 0,
-      power: 52,
+      power: 46,
       targetP: 14,
       maxControlP: 24,
     },
-    historicalInflationRef: [42.3, 42.3, 76.9, 82.1],
+    // Calibrated along the scripted historical route (initial + 2 turns)
+    historicalInflationRef: [42.3, 63.1, 63.1],
     subturns: [
       {
         subturn: 1,
-        yearLabel: '2023.12–2024.6',
-        until: '2024/6',
-        record: { en: 'Monthly CPI fell from 25.5% to 2.7% (2024)', zh: '单月 CPI 由 25.5% 降至 2.7%' },
-        shock: { dlf: -2, piE: -4, rp: 2 },
+        yearLabel: '2023.12–2024.12',
+        until: '2024/12',
+        record: { en: 'Monthly CPI 25.5% to 2.7%; 2024 CPI 117.8%', zh: '2024 通胀 117.8%（月度 2.7%）' },
+        shock: { dlf: -2, ms: -1, piE: -6, rp: 2 },
         headline: {
-          en: 'Zero-Deficit Anchor & Fiscal Shock',
-          zh: '零赤字休克与议会博弈',
+          en: 'Zero-Deficit Shock & LELIQ Cleanup',
+          zh: '零赤字休克与负债清理',
         },
         bossPowerIncrease: 0,
-        spawnEnemyId: 'em_policy_gridlock',
-        spawnEnemyIds: ['em_policy_gridlock', 'em_capital_strike'],
+        spawnEnemyId: 'em_capital_strike',
+        spawnEnemyIds: ['em_capital_strike', 'em_policy_gridlock'],
         spawnEnemyRegimeIds: ['em_regime_stagflation'],
         historicalHand: [
           'gl_zero_deficit_anchor',
           'gl_emergency_decree',
           'gl_fiscal_austerity',
           'intl_germany_dm_reform',
-          'intl_germany_kfw',
+          'gl_debt_restructure',
         ],
         historicalEventCardIds: [
           'gl_zero_deficit_anchor',
           'gl_emergency_decree',
           'gl_fiscal_austerity',
+          'gl_debt_restructure',
         ],
         milestoneCardIds: ['gl_zero_deficit_anchor'],
       },
       {
         subturn: 2,
-        yearLabel: '2024.7–2025.7',
-        until: '2025/7',
-        record: { en: '2024 CPI 117.8%; 2025 GDP rebound +4.4%', zh: '2024 年通胀降至 117.8%' },
-        shock: { ms: -2, piE: -8, slf: 1 },
-        headline: {
-          en: 'BCRA Liability Cleanup & Rebound',
-          zh: '央行付息负债清理与复苏',
-        },
-        bossPowerIncrease: 20,
-        spawnEnemyId: 'em_debt_spiral_core',
-        spawnEnemyIds: ['em_debt_spiral_core', 'em_supply_bottleneck'],
-        spawnEnemyRegimeIds: ['em_regime_dollar_squeeze'],
-        historicalHand: [
-          'gl_forward_guidance',
-          'gl_debt_restructure',
-          'intl_swiss_swap_line',
-          'gl_clearing_house',
-          'intl_chile_float',
-        ],
-        historicalEventCardIds: [
-          'gl_forward_guidance',
-          'gl_debt_restructure',
-          'intl_swiss_swap_line',
-          'gl_clearing_house',
-        ],
-        milestoneCardIds: ['gl_forward_guidance'],
-      },
-      {
-        subturn: 3,
-        yearLabel: '2025.4–2026',
+        yearLabel: '2025–2026',
         until: '2026',
-        record: { en: '2025 CPI 31.5% (IMF $20B EFF in Apr 2025)', zh: '2025 年通胀降至 31.5%' },
+        record: { en: '2025 GDP +4.4%, CPI 31.5%; $20B IMF EFF', zh: '2025 GDP +4.4%，通胀 31.5%' },
         shock: { res: 8, slf: 2, piE: -6 },
         headline: {
-          en: 'FX Band Release & Disinflation Anchor',
+          en: 'IMF EFF, FX Band Release & Disinflation',
           zh: '汇控松绑与去通胀重锚',
         },
-        bossPowerIncrease: 24,
+        bossPowerIncrease: 22,
         spawnEnemyId: 'em_speculative_attack',
         spawnEnemyIds: ['em_speculative_attack', 'em_flight_wave', 'em_vulture_fund'],
         historicalHand: [
           'gl_zero_deficit_anchor',
           'ar2_imf_blindaje',
-          'gl_reserve_release',
-          'gl_fx_intervene',
           'gl_forward_guidance',
+          'gl_fx_intervene',
+          'gl_reserve_release',
         ],
         historicalEventCardIds: [
           'gl_zero_deficit_anchor',
           'ar2_imf_blindaje',
-          'gl_reserve_release',
-          'gl_fx_intervene',
           'gl_forward_guidance',
+          'gl_fx_intervene',
         ],
         milestoneCardIds: ['gl_zero_deficit_anchor'],
       },
@@ -760,10 +875,50 @@ export const ARGENTINA_STAGES: Record<StageNumber, StageConfig> = {
   },
 };
 
-export const EKON_LAND_RANDOM_STAGES: Partial<Record<StageNumber, StageConfig>> = {
+interface RandomBeatTemplate {
+  headlineZh: string;
+  headlineEn: string;
+  recordZh: string;
+  recordEn: string;
+  bodyZh: string;
+  bodyEn: string;
+  shock: CardAPDelta;
+  spawnEnemyId: EnemyMinionCardId;
+  spawnEnemyIds: EnemyMinionCardId[];
+}
+
+interface RandomStageBlueprint {
+  stage: 1 | 2 | 3;
+  roman: 'I' | 'II' | 'III';
+  title: { en: string; zh: string };
+  subtitle: { en: string; zh: string };
+  initialStats: { CT: number; FS: number; RO: number };
+  boss: {
+    id: string;
+    name: { en: string; zh: string };
+    subtitle: { en: string; zh: string };
+    targetStat: 'CT' | 'FS' | 'RO';
+    powerOffset: number;
+  };
+  inflationCurve: number[];
+  opening: RandomBeatTemplate;
+  middle: RandomBeatTemplate[];
+  finale: RandomBeatTemplate;
+}
+
+const RANDOM_PRESSURE_CURVES: Record<number, { baseP: number; targetP: number; maxControlP: number; ramp: number[] }> = {
+  3: { baseP: 54, targetP: 16, maxControlP: 26, ramp: [0, 22, 26] },
+  4: { baseP: 56, targetP: 16, maxControlP: 26, ramp: [0, 24, 25, 26] },
+  5: { baseP: 60, targetP: 16, maxControlP: 26, ramp: [0, 19, 21, 23, 26] },
+  6: { baseP: 63, targetP: 17, maxControlP: 27, ramp: [0, 17, 19, 21, 23, 26] },
+  7: { baseP: 65, targetP: 17, maxControlP: 27, ramp: [0, 16, 17, 19, 20, 22, 25] },
+  8: { baseP: 68, targetP: 18, maxControlP: 28, ramp: [0, 15, 16, 18, 20, 21, 23, 26] },
+};
+
+const RANDOM_STAGE_BLUEPRINTS: Record<1 | 2 | 3, RandomStageBlueprint> = {
   1: {
     stage: 1,
-    period: 'Ekon Land · Stage I',
+    roman: 'I',
     title: {
       en: 'Stage 1: Inflation Shock & Policy Balance',
       zh: '第一阶段：通胀冲击与政策均衡',
@@ -775,81 +930,123 @@ export const EKON_LAND_RANDOM_STAGES: Partial<Record<StageNumber, StageConfig>> 
     initialStats: { CT: 46, FS: 46, RO: 44 },
     boss: {
       id: 'ekon_inflation_wave',
-      name: {
-        en: 'Runaway Inflation',
-        zh: '通胀失控',
-      },
-      subtitle: {
-        en: 'Fiscal Monetization & Expectations Drift',
-        zh: '财政货币化与预期松动',
-      },
+      name: { en: 'Runaway Inflation', zh: '通胀失控' },
+      subtitle: { en: 'Fiscal Monetization & Expectations Drift', zh: '财政货币化与预期松动' },
       targetStat: 'CT',
-      baseFactor: 0,
-      power: 56,
-      targetP: 16,
-      maxControlP: 26,
+      powerOffset: 0,
     },
-    historicalInflationRef: [18.0, 42.0, 68.0, 52.0, 24.0],
-    subturns: [
+    inflationCurve: [18.0, 34.0, 52.0, 68.0, 62.0, 48.0, 34.0, 24.0, 16.0],
+    opening: {
+      headlineZh: '赤字与印钞',
+      headlineEn: 'Fiscal Deficits and Money Creation',
+      recordZh: '财政赤字与货币供给首轮冲击',
+      recordEn: 'Opening fiscal-monetary stress window',
+      bodyZh:
+        'Ekon Land 的财政支出持续超出税收，货币当局面临直接发钞弥补缺口的压力，通胀预期开始抬头。本局全牌池已随机洗牌，请结合手牌工具稳住开局冲击。',
+      bodyEn:
+        'Across Ekon Land, public spending outruns tax revenue and monetary expansion pushes inflation expectations higher. The full policy deck has been freshly shuffled; stabilize the opening shock with the cards drawn.',
+      shock: { ms: 1, dlf: 1 },
+      spawnEnemyId: 'em_fiscal_deficit',
+      spawnEnemyIds: ['em_fiscal_deficit', 'em_credit_downgrade'],
+    },
+    middle: [
       {
-        subturn: 1,
-        yearLabel: 'Cycle I · 1',
-        until: 'T1',
-        record: { en: 'Opening fiscal-monetary stress window', zh: '财政赤字与货币供给首轮冲击' },
-        shock: { ms: 1, dlf: 1 },
-        headline: { en: 'Fiscal Deficit & Money Growth', zh: '赤字与印钞' },
-        bossPowerIncrease: 0,
-        spawnEnemyId: 'em_fiscal_deficit',
-        spawnEnemyIds: ['em_fiscal_deficit', 'em_credit_downgrade'],
-        historicalHand: [...ALL_PLAYER_DECK_CARDS.slice(0, 5)],
-        milestoneCardIds: [],
-      },
-      {
-        subturn: 2,
-        yearLabel: 'Cycle I · 2',
-        until: 'T2',
-        record: { en: 'Cost-push & expectations transmission', zh: '成本传导与物价预期扩散' },
+        headlineZh: '物价螺旋',
+        headlineEn: 'Price Spiral and Debt Strain',
+        recordZh: '成本传导与物价预期扩散',
+        recordEn: 'Cost-push & expectations transmission',
+        bodyZh:
+          '价格上涨与工资调整相互传导，通胀惯性逐步积累，主权债务与市场波动同步抬升。请留意场上敌方的阻挡与增益机制，合理安排出牌次序与三项指标成本。',
+        bodyEn:
+          'Rising prices and wage adjustments now reinforce one another while debt and market volatility mount. Watch for active blockers and amplifiers on the board as you sequence policies and protect your indicators.',
         shock: { piE: 6, md: -1, rp: 2 },
-        headline: { en: 'Price Spiral & Debt Strain', zh: '物价螺旋' },
-        bossPowerIncrease: 24,
         spawnEnemyId: 'em_wage_price_spiral',
         spawnEnemyIds: ['em_wage_price_spiral', 'em_sovereign_debt'],
-        historicalHand: [...ALL_PLAYER_DECK_CARDS.slice(5, 10)],
-        milestoneCardIds: [],
       },
       {
-        subturn: 3,
-        yearLabel: 'Cycle I · 3',
-        until: 'T3',
-        record: { en: 'Policy anchor credibility window', zh: '制度锚定与市场信心检验' },
+        headlineZh: '信用考验',
+        headlineEn: 'Credibility and Anchor Trial',
+        recordZh: '制度锚定与市场信心检验',
+        recordEn: 'Policy anchor credibility window',
+        bodyZh:
+          '市场正在检验货币与财政政策的公信力：若赤字与投机情绪得不到遏制，危机压力将不断累积。请提前部署护盾机构或推进长期体制工程，为后程留出安全余量。',
+        bodyEn:
+          'Markets are testing the credibility of your monetary and fiscal anchor: unchecked deficits and speculation compound Crisis Pressure each turn. Establish institutional shields or advance long-term reforms ahead of later waves.',
         shock: { piE: 4, res: -2, dep: -2 },
-        headline: { en: 'Credibility & Anchor Trial', zh: '信用考验' },
-        bossPowerIncrease: 25,
         spawnEnemyId: 'em_fiscal_deficit',
         spawnEnemyIds: ['em_fiscal_deficit', 'em_panic_rumor'],
-        historicalHand: [...ALL_PLAYER_DECK_CARDS.slice(10, 15)],
-        milestoneCardIds: [],
       },
       {
-        subturn: 4,
-        yearLabel: 'Cycle I · 4',
-        until: 'T4',
-        record: { en: 'Stage I pressure containment reckoning', zh: '第一阶段压力终局判定' },
-        shock: { piE: 10, md: -2, res: -3, dep: -3 },
-        headline: { en: 'Currency Confidence Reckoning', zh: '通胀决战' },
-        bossPowerIncrease: 26,
+        headlineZh: '预期松动',
+        headlineEn: 'Expectations Drift and Hoarding',
+        recordZh: '商品囤积与通胀预期再抬头',
+        recordEn: 'Inventory hoarding & expectations drift',
+        bodyZh:
+          '居民与企业对本币购买力的疑虑加深，抢购与囤货加快了货币流通速度。若只用行政手段压住表面标价而不消除赤字源头，短缺与暗市很快会反噬实体产出。',
+        bodyEn:
+          'Doubts over purchasing power accelerate hoarding and money velocity across Ekon Land. Suppressing posted prices without addressing fiscal roots quickly spills into shortages and output losses.',
+        shock: { ms: 1, piE: 5, md: -1 },
         spawnEnemyId: 'em_parallel_dollar',
-        spawnEnemyIds: ['em_parallel_dollar', 'em_shadow_mint', 'em_vulture_fund'],
-        historicalHand: [...ALL_PLAYER_DECK_CARDS.slice(15, 20)],
-        milestoneCardIds: [],
+        spawnEnemyIds: ['em_parallel_dollar', 'em_supply_bottleneck'],
+      },
+      {
+        headlineZh: '预算拉锯',
+        headlineEn: 'Budget Standoff and Debt Crowding',
+        recordZh: '财政整顿受阻与发债挤出加剧',
+        recordEn: 'Fiscal gridlock & debt crowding-out',
+        bodyZh:
+          '预算整顿方案遭遇阻力，公共举债持续推高可贷资金需求与真实利率。请在有限行动配额内优先解除制约行动力的威胁，稳住金融与产出底线。',
+        bodyEn:
+          'Fiscal consolidation stalls while government borrowing pushes loanable-funds demand and real interest rates higher. Clear quota-draining disruptors early and protect both financial and output floors.',
+        shock: { dlf: 2, slf: -1, rp: 2 },
+        spawnEnemyId: 'em_debt_spiral_core',
+        spawnEnemyIds: ['em_debt_spiral_core', 'em_policy_gridlock'],
+      },
+      {
+        headlineZh: '影子发钞',
+        headlineEn: 'Quasi-Money and Parallel Spreads',
+        recordZh: '代用票据滋生与暗市汇差扩大',
+        recordEn: 'Quasi-money leak & parallel FX gap',
+        bodyZh:
+          '非正规票据与暗市换汇开始分流正式货币体系，每次延迟处置都会把滞留负面牌塞回牌库。及时清除滋生源头与负面牌，防止二次洗牌后拖垮手牌效率。',
+        bodyEn:
+          'Informal scrip and parallel currency markets siphon liquidity away from official channels, seeding penalty cards into your deck. Neutralize spawners and purge penalties before deck reshuffles amplify the drag.',
+        shock: { ms: 2, piE: 6, res: -2 },
+        spawnEnemyId: 'em_shadow_mint',
+        spawnEnemyIds: ['em_shadow_mint', 'em_credit_downgrade'],
+      },
+      {
+        headlineZh: '收紧前夜',
+        headlineEn: 'Pre-Reckoning Tightening Test',
+        recordZh: '紧缩换锚前的信心压力测试',
+        recordEn: 'Pre-finale tightening stress test',
+        bodyZh:
+          '距离阶段收官仅剩一步之遥，前期积累的体制工程与护盾防线即将接受最终压力测试。请校准三项指标余额，避免在终局爆发窗口前被单一短板拖入绝境。',
+        bodyEn:
+          'With the stage finale approaching, your active regimes and institutional shields face a decisive stress test. Balance all three indicators carefully so no single weakness collapses before the last wave.',
+        shock: { piE: 6, rp: 3, res: -2 },
+        spawnEnemyId: 'em_wage_price_spiral',
+        spawnEnemyIds: ['em_wage_price_spiral', 'em_vulture_fund'],
       },
     ],
-    freeDeckBase: [...ALL_PLAYER_DECK_CARDS],
+    finale: {
+      headlineZh: '通胀决战',
+      headlineEn: 'Currency Confidence Reckoning',
+      recordZh: '本阶段压力与通胀终局判定',
+      recordEn: 'Stage I pressure containment reckoning',
+      bodyZh:
+        '本币储值职能迎来最终考验，非正规换汇与做空力量集中涌现。本回合为本阶段终局窗口，须守住三项指标均大于 0，并将危机压力控制在失控红线以内。',
+      bodyEn:
+        'Confidence in domestic money faces its decisive reckoning as parallel markets and short sellers converge. In this final turn of Stage 1, keep all three indicators above 0 and Crisis Pressure within the collapse line.',
+      shock: { piE: 10, md: -2, res: -3, dep: -3 },
+      spawnEnemyId: 'em_parallel_dollar',
+      spawnEnemyIds: ['em_parallel_dollar', 'em_shadow_mint', 'em_vulture_fund'],
+    },
   },
 
   2: {
     stage: 2,
-    period: 'Ekon Land · Stage II',
+    roman: 'II',
     title: {
       en: 'Stage 2: Liquidity Crisis & Credit Repair',
       zh: '第二阶段：流动性危机与信用重塑',
@@ -861,85 +1058,359 @@ export const EKON_LAND_RANDOM_STAGES: Partial<Record<StageNumber, StageConfig>> 
     initialStats: { CT: 45, FS: 45, RO: 45 },
     boss: {
       id: 'ekon_liquidity_crisis',
-      name: {
-        en: 'Systemic Bank Run',
-        zh: '系统性挤兑',
-      },
-      subtitle: {
-        en: 'Reserve Drain & Capital Flight',
-        zh: '准备金枯竭与资本外流',
-      },
+      name: { en: 'Systemic Bank Run', zh: '系统性挤兑' },
+      subtitle: { en: 'Reserve Drain & Capital Flight', zh: '准备金枯竭与资本外流' },
       targetStat: 'FS',
-      baseFactor: 0,
-      power: 59,
-      targetP: 16,
-      maxControlP: 26,
+      powerOffset: 2,
     },
-    historicalInflationRef: [20.0, 16.0, 22.0, 34.0, 18.0],
-    subturns: [
+    inflationCurve: [20.0, 16.0, 22.0, 30.0, 36.0, 28.0, 22.0, 18.0, 14.0],
+    opening: {
+      headlineZh: '储备防线',
+      headlineEn: 'Foreign Reserves and Debt Pressure',
+      recordZh: '外债滚续与储备承压开局',
+      recordEn: 'External debt & reserve pressure',
+      bodyZh:
+        '进入第二阶段后，跨境资本流动与外债滚续成为核心考验，商业银行准备金缓冲面临压力。请结合随机抽到的机构与政策牌尽早构筑防线，防止流动性缺口扩大。',
+      bodyEn:
+        'In Stage 2, cross-border capital flows and external debt rollovers become the main stress point as bank reserve buffers tighten. Use your shuffled institutions and policies to build defenses early.',
+      shock: { slf: 1, dlf: 2 },
+      spawnEnemyId: 'em_sovereign_debt',
+      spawnEnemyIds: ['em_sovereign_debt', 'em_flight_wave'],
+    },
+    middle: [
       {
-        subturn: 1,
-        yearLabel: 'Cycle II · 1',
-        until: 'T1',
-        record: { en: 'External debt & reserve pressure', zh: '外债滚续与储备承压' },
-        shock: { slf: 1, dlf: 2 },
-        headline: { en: 'Reserves & Debt Pressure', zh: '储备防线' },
-        bossPowerIncrease: 0,
-        spawnEnemyId: 'em_sovereign_debt',
-        spawnEnemyIds: ['em_sovereign_debt', 'em_flight_wave'],
-        historicalHand: [...ALL_PLAYER_DECK_CARDS.slice(0, 5)],
-        milestoneCardIds: [],
-      },
-      {
-        subturn: 2,
-        yearLabel: 'Cycle II · 2',
-        until: 'T2',
-        record: { en: 'Cross-market contagion spillover', zh: '跨市场连锁抛售传染' },
+        headlineZh: '金融传染',
+        headlineEn: 'Contagion and Credit Tightening',
+        recordZh: '跨市场连锁抛售与信贷收紧',
+        recordEn: 'Cross-market contagion spillover',
+        bodyZh:
+          '外部冲击引发资产抛售与信贷收缩，风险在银行账本与债市之间连锁扩散。优先清除会持续滋生或递增的危机源头，同时关注准备金覆盖率与主权风险溢价变化。',
+        bodyEn:
+          'External shocks spark asset fire-sales and tighter credit, transmitting risk between bank balance sheets and bond markets. Neutralize spreading or escalating threats first while watching reserves and risk premia.',
         shock: { res: -3, dep: -3, dlf: 1, rp: 2 },
-        headline: { en: 'Contagion & Credit Tightening', zh: '金融传染' },
-        bossPowerIncrease: 25,
         spawnEnemyId: 'em_contagion_core',
         spawnEnemyIds: ['em_contagion_core', 'em_fiscal_deficit'],
-        historicalHand: [...ALL_PLAYER_DECK_CARDS.slice(5, 10)],
-        milestoneCardIds: [],
       },
       {
-        subturn: 3,
-        yearLabel: 'Cycle II · 3',
-        until: 'T3',
-        record: { en: 'Depositor runs & liquidity squeeze', zh: '储户提现与流动性收紧' },
+        headlineZh: '存款挤兑',
+        headlineEn: 'Depositor Withdrawals and Liquidity',
+        recordZh: '储户提现加速与准备金吃紧',
+        recordEn: 'Depositor runs & liquidity squeeze',
+        bodyZh:
+          '储户担忧兑付能力而加快提现，部分准备金银行体系面临反向货币乘数收缩。请权衡加固准备金护盾、启用最后贷款人工具或调整汇率体制，稳住金融稳定与产出。',
+        bodyEn:
+          'Rising depositor anxiety accelerates withdrawals, straining fractional-reserve banking through a reverse money multiplier. Weigh reinforcing shields, liquidity backstops, or exchange-regime flexibility to protect stability and output.',
         shock: { res: -5, dep: -5, slf: -2, rp: 3 },
-        headline: { en: 'Depositor Withdrawals', zh: '存款挤兑' },
-        bossPowerIncrease: 26,
         spawnEnemyId: 'em_bank_run_mob',
         spawnEnemyIds: ['em_bank_run_mob', 'em_credit_downgrade'],
-        historicalHand: [...ALL_PLAYER_DECK_CARDS.slice(10, 15)],
-        milestoneCardIds: [],
       },
       {
-        subturn: 4,
-        yearLabel: 'Cycle II · 4',
-        until: 'T4',
-        record: { en: 'Stage II final stability check', zh: '第二阶段终局稳锚判定' },
-        shock: { slf: -2, rp: 4, piE: 4 },
-        headline: { en: 'Exchange Pressure & Final Check', zh: '终局稳锚' },
-        bossPowerIncrease: 26,
+        headlineZh: '追保风暴',
+        headlineEn: 'Margin Calls and Collateral Stress',
+        recordZh: '抵押品缩水与银行间追保冲击',
+        recordEn: 'Collateral drop & margin call wave',
+        bodyZh:
+          '资产价格回落触发连环追加保证金，银行护盾与不良贷款账目同步承压。在关键机构防线被击穿前及时修补或清场，防止信用冻结蔓延至实体部门。',
+        bodyEn:
+          'Falling collateral values trigger cascading margin calls across banking balance sheets, straining shields and non-performing loans. Reinforce defenses or clear threats before credit freezes spill into real output.',
+        shock: { res: -3, bad: 4, rp: 2 },
+        spawnEnemyId: 'em_margin_call',
+        spawnEnemyIds: ['em_margin_call', 'em_credit_crunch'],
+      },
+      {
+        headlineZh: '外资骤停',
+        headlineEn: 'Capital Sudden Stop and Spread Spike',
+        recordZh: '跨境资金骤停与风险溢价跃升',
+        recordEn: 'Sudden stop & sovereign spread spike',
+        bodyZh:
+          '境外融资窗口突然收窄，可贷资金供给左移推高本币与外币借贷利差。合理调配外汇干预、货币互换与债务重组，避免在汇市防守中耗尽储备底牌。',
+        bodyEn:
+          'External funding abruptly dries up as loanable-funds supply contracts and borrowing spreads widen. Coordinate FX intervention, swap lines, and debt restructuring so reserve defense does not exhaust your buffers.',
+        shock: { slf: -2, res: -4, rp: 3 },
+        spawnEnemyId: 'em_flight_wave',
+        spawnEnemyIds: ['em_flight_wave', 'em_sovereign_debt'],
+      },
+      {
+        headlineZh: '坏账剥离',
+        headlineEn: 'Balance-Sheet Repair Window',
+        recordZh: '银行坏账出清与清算体系考验',
+        recordEn: 'Bad-asset cleanup & clearing test',
+        bodyZh:
+          '长期高利率与挤兑沉淀了大量不良资产，商行惜贷拖累整体投资。这是出清坏账与加固清算防线的关键窗口，请稳妥衔接短期止损与中期信用修复。',
+        bodyEn:
+          'Prolonged stress leaves commercial banks weighed down by bad assets and reluctant to lend. Use this window to carve out distressed loans, reinforce clearing buffers, and prepare for the closing wave.',
+        shock: { bad: 5, loan: -4, dep: -2 },
+        spawnEnemyId: 'em_credit_crunch',
+        spawnEnemyIds: ['em_credit_crunch', 'em_panic_rumor'],
+      },
+      {
+        headlineZh: '汇市试压',
+        headlineEn: 'Exchange Defense Before Finale',
+        recordZh: '终局前夕的做空试探与流动性考',
+        recordEn: 'Pre-finale FX attack & liquidity check',
+        bodyZh:
+          '投机资本在阶段收官前试探央行底线，准备金与金融稳定指标进入高压区间。请预留高效率解场牌与护盾余量，准备迎接第二阶段的收官决战。',
+        bodyEn:
+          'Speculative flows probe the central bank’s reserve floor right before the finale, pushing financial stability into high stress. Reserve efficient clearing tools and shield buffers for the closing turn.',
+        shock: { res: -3, slf: -1, rp: 3 },
         spawnEnemyId: 'em_speculative_attack',
-        spawnEnemyIds: ['em_speculative_attack', 'em_contagion_core', 'em_vulture_fund'],
-        historicalHand: [...ALL_PLAYER_DECK_CARDS.slice(15, 20)],
-        milestoneCardIds: [],
+        spawnEnemyIds: ['em_speculative_attack', 'em_vulture_fund'],
       },
     ],
-    freeDeckBase: [...ALL_PLAYER_DECK_CARDS],
+    finale: {
+      headlineZh: '终局稳锚',
+      headlineEn: 'Exchange Pressure and Final Check',
+      recordZh: '第二阶段储备与挤兑终局判定',
+      recordEn: 'Stage II final stability check',
+      bodyZh:
+        '资本外流、汇率投机与债务压力在最后一轮交织爆发，Ekon Land 的流动性防线进入收官检验。请保持三项指标均高于 0，并将终局危机压力控制在失控红线以内。',
+      bodyEn:
+        'Capital outflows, currency speculation, and debt stress peak in the final window of Stage 2. Keep all three indicators above 0 and bring final Crisis Pressure within the collapse line.',
+      shock: { slf: -2, rp: 4, piE: 4 },
+      spawnEnemyId: 'em_speculative_attack',
+      spawnEnemyIds: ['em_speculative_attack', 'em_contagion_core', 'em_vulture_fund'],
+    },
   },
+
+  3: {
+    stage: 3,
+    roman: 'III',
+    title: {
+      en: 'Stage 3: Stagflation Trap & Structural Re-Anchor',
+      zh: '第三阶段：滞胀泥潭与结构重锚',
+    },
+    subtitle: {
+      en: 'Ekon Land · Supply Shocks & Output Defense',
+      zh: 'Ekon Land · 供给瓶颈与实体产出保卫战',
+    },
+    initialStats: { CT: 44, FS: 44, RO: 46 },
+    boss: {
+      id: 'ekon_stagflation_trap',
+      name: { en: 'Stagflation & Slump', zh: '滞胀与衰退' },
+      subtitle: { en: 'Supply Bottlenecks & Debt Crowding', zh: '供给断链与产出收缩' },
+      targetStat: 'RO',
+      powerOffset: 3,
+    },
+    inflationCurve: [24.0, 32.0, 44.0, 56.0, 48.0, 38.0, 28.0, 20.0, 14.0],
+    opening: {
+      headlineZh: '供给断链',
+      headlineEn: 'Supply Bottlenecks and Output Strain',
+      recordZh: '产业链承压与滞胀首轮冲击',
+      recordEn: 'Opening supply shock & output strain',
+      bodyZh:
+        '进入第三阶段后，供给瓶颈、高息紧缩与债务挤出叠加袭来，实体产出面临衰退与高物价并存的滞胀夹击。请善用全牌池工具平衡稳价与保产的艰难取舍。',
+      bodyEn:
+        'In Stage 3, supply bottlenecks, tight credit, and debt crowding converge into a stagflation trap that squeezes real output alongside stubborn prices. Balance disinflation and growth with your shuffled toolkit.',
+      shock: { piE: 4, dlf: 2, slf: -1 },
+      spawnEnemyId: 'em_supply_bottleneck',
+      spawnEnemyIds: ['em_supply_bottleneck', 'em_debt_spiral_core'],
+    },
+    middle: [
+      {
+        headlineZh: '产业停摆',
+        headlineEn: 'Investment Freeze and Project Stall',
+        recordZh: '企业缩产与长期改革推进受阻',
+        recordEn: 'Capital strike & stalled reforms',
+        bodyZh:
+          '高融资成本与政策不确定性令企业放缓投资，长期体制工程的推进速度面临停滞风险。尽快排除压制产出的阻力并激活持续修复机制，保住实体经济韧性。',
+        bodyEn:
+          'Elevated financing costs and policy uncertainty stall private investment and threaten long-term reform momentum. Clear output-draining threats promptly and activate steady recovery engines.',
+        shock: { slf: -2, rp: 3, loan: -5 },
+        spawnEnemyId: 'em_capital_strike',
+        spawnEnemyIds: ['em_capital_strike', 'em_policy_gridlock'],
+      },
+      {
+        headlineZh: '债务挤出',
+        headlineEn: 'Debt Snowball and Crowding Out',
+        recordZh: '滚债成本飙升挤压私人部门信贷',
+        recordEn: 'Debt rollover & private credit squeeze',
+        bodyZh:
+          '公共部门高息滚债持续抽干市场可贷资金，实体企业面临信贷冰封与成本高企的双重挤压。请统筹债务重组、财政纪律与流动性疏导，打破滞胀负循环。',
+        bodyEn:
+          'High-yield public rollovers drain loanable funds from productive enterprises, tightening credit even as costs stay elevated. Pair debt relief, fiscal discipline, and targeted liquidity to break the loop.',
+        shock: { dlf: 3, bad: 4, piE: 5 },
+        spawnEnemyId: 'em_debt_spiral_core',
+        spawnEnemyIds: ['em_debt_spiral_core', 'em_credit_crunch'],
+      },
+      {
+        headlineZh: '双向承压',
+        headlineEn: 'Policy Dilemma Under High Rates',
+        recordZh: '抗通胀加息与稳产出间两难抉择',
+        recordEn: 'Tightening vs. growth policy trade-off',
+        bodyZh:
+          '放松银根会点燃通胀反弹，猛踩刹车又可能击穿实体产出底线。通过机构护盾分摊伤害、借打击回流修复关键指标，是在双向挤压中稳住局面的核心方法。',
+        bodyEn:
+          'Easing policy risks reigniting inflation, while blunt tightening threatens to collapse real output. Use institutional shields and reclaim effects to survive the two-sided squeeze.',
+        shock: { piE: 6, slf: -1, rp: 2 },
+        spawnEnemyId: 'em_wage_price_spiral',
+        spawnEnemyIds: ['em_wage_price_spiral', 'em_margin_call'],
+      },
+      {
+        headlineZh: '外储紧箍',
+        headlineEn: 'External Constraint and FX Friction',
+        recordZh: '进口受限与外汇流动摩擦加剧',
+        recordEn: 'Import friction & FX reserve squeeze',
+        bodyZh:
+          '外储缓冲收窄限制了关键中间品进口，汇率摩擦与暗市溢价再次放大生产成本。妥善运用国际互换、弹性汇率或外储释放，为国内供给复苏争取呼吸空间。',
+        bodyEn:
+          'Thin external buffers restrict critical imports as FX frictions and parallel spreads lift production costs. Coordinate swap lines, flexible exchange regimes, or reserve releases to restore breathing room.',
+        shock: { res: -4, md: -1, piE: 5 },
+        spawnEnemyId: 'em_parallel_dollar',
+        spawnEnemyIds: ['em_parallel_dollar', 'em_supply_bottleneck'],
+      },
+      {
+        headlineZh: '改革破冰',
+        headlineEn: 'Structural Reform Turning Point',
+        recordZh: '制度重组与预期重锚关键拐点',
+        recordEn: 'Structural reform & expectations pivot',
+        bodyZh:
+          '旧有低效体制已难以为继，结构性改革与长期工程迎来集中兑现的窗口。抓住中后段节奏清理残余隐患，把三项指标稳定在安全线以上以备终局清算。',
+        bodyEn:
+          'Legacy distortions have reached their limit, opening a decisive window for structural reforms and long-term projects to pay off. Clear lingering threats and steady all three indicators before the climax.',
+        shock: { dlf: 1, rp: 2, piE: 4 },
+        spawnEnemyId: 'em_capital_strike',
+        spawnEnemyIds: ['em_capital_strike', 'em_vulture_fund'],
+      },
+      {
+        headlineZh: '总攻前奏',
+        headlineEn: 'Final Pressure Surge Ahead',
+        recordZh: '滞胀收官前的最后波次缓冲',
+        recordEn: 'Final stress buildup before reckoning',
+        bodyZh:
+          '全战役最终考验近在咫尺，通胀、挤兑与衰退三条战线的残余压力正在合流。请保留关键爆发牌与护盾韧性，准备在下一回合完成全盘稳锚收官。',
+        bodyEn:
+          'The campaign climax is one turn away as inflation, liquidity, and output pressures converge. Hold onto key finishers and shield durability to close out the final reckoning cleanly.',
+        shock: { piE: 5, res: -3, slf: -1, rp: 3 },
+        spawnEnemyId: 'em_debt_spiral_core',
+        spawnEnemyIds: ['em_debt_spiral_core', 'em_flight_wave'],
+      },
+    ],
+    finale: {
+      headlineZh: '结构终考',
+      headlineEn: 'Stagflation Reckoning and Re-Anchor',
+      recordZh: '第三阶段滞胀收官终局判定',
+      recordEn: 'Stage III final structural reckoning',
+      bodyZh:
+        '供给冲击、主权债务与市场投机在第三阶段终局全面合流。守住通胀控制、金融稳定与实体产出全部大于 0，并将终局危机压力压制在失控红线以内，即可完成全部随机战役考验。',
+      bodyEn:
+        'Supply bottlenecks, sovereign debt, and market speculation converge in the Stage 3 finale. Keep Inflation Control, Financial Stability, and Real Output above 0 with Crisis Pressure within the collapse line to clear the campaign.',
+      shock: { piE: 8, slf: -2, rp: 4, res: -3 },
+      spawnEnemyId: 'em_capital_strike',
+      spawnEnemyIds: ['em_capital_strike', 'em_speculative_attack', 'em_debt_spiral_core'],
+    },
+  },
+};
+
+function clampRandomStage(stage: StageNumber): 1 | 2 | 3 {
+  if (stage <= 1) return 1;
+  if (stage === 2) return 2;
+  return 3;
+}
+
+function clampRandomTurnCount(turnCount: number): number {
+  return Math.min(RANDOM_SUBTURN_COUNT_MAX, Math.max(RANDOM_SUBTURN_COUNT_MIN, Math.round(turnCount)));
+}
+
+function selectRandomBeatTemplate(
+  bp: RandomStageBlueprint,
+  subturn: number,
+  turnCount: number,
+): RandomBeatTemplate {
+  if (subturn <= 1) return bp.opening;
+  if (subturn >= turnCount) return bp.finale;
+  const midIdx = Math.min(bp.middle.length - 1, Math.max(0, subturn - 2));
+  return bp.middle[midIdx];
+}
+
+function sampleInflationRef(curve: number[], turnCount: number): number[] {
+  const out: number[] = [];
+  const lastCurveIdx = curve.length - 1;
+  for (let i = 0; i <= turnCount; i++) {
+    const pos = (i / turnCount) * lastCurveIdx;
+    const lo = Math.floor(pos);
+    const hi = Math.min(lastCurveIdx, Math.ceil(pos));
+    const frac = pos - lo;
+    const val = curve[lo] + (curve[hi] - curve[lo]) * frac;
+    out.push(Math.round(val * 10) / 10);
+  }
+  return out;
+}
+
+export function buildRandomStageConfig(
+  stage: StageNumber,
+  turnCount: number = 4,
+  totalStages?: number,
+): StageConfig {
+  const s = clampRandomStage(stage);
+  const turns = clampRandomTurnCount(turnCount);
+  const bp = RANDOM_STAGE_BLUEPRINTS[s];
+  const curve = RANDOM_PRESSURE_CURVES[turns] ?? RANDOM_PRESSURE_CURVES[4];
+  const periodSuffix =
+    totalStages && totalStages >= RANDOM_STAGE_COUNT_MIN
+      ? `Ekon Land · Stage ${bp.roman} / ${totalStages} (${turns}T)`
+      : `Ekon Land · Stage ${bp.roman}`;
+
+  const subturns: SubturnScript[] = Array.from({ length: turns }, (_, idx) => {
+    const subturn = idx + 1;
+    const tpl = selectRandomBeatTemplate(bp, subturn, turns);
+    const handStart = (idx * 5) % Math.max(5, ALL_PLAYER_DECK_CARDS.length - 5);
+    return {
+      subturn,
+      yearLabel: `Cycle ${bp.roman} · ${subturn}`,
+      until: `T${subturn}`,
+      record: { en: tpl.recordEn, zh: tpl.recordZh },
+      shock: { ...tpl.shock },
+      headline: { en: tpl.headlineEn, zh: tpl.headlineZh },
+      bossPowerIncrease: curve.ramp[idx] ?? 20,
+      spawnEnemyId: tpl.spawnEnemyId,
+      spawnEnemyIds: [...tpl.spawnEnemyIds],
+      historicalHand: [...ALL_PLAYER_DECK_CARDS.slice(handStart, handStart + 5)],
+      milestoneCardIds: [],
+    };
+  });
+
+  return {
+    stage: s,
+    period: periodSuffix,
+    title: { ...bp.title },
+    subtitle: { ...bp.subtitle },
+    initialStats: { ...bp.initialStats },
+    boss: {
+      id: bp.boss.id,
+      name: { ...bp.boss.name },
+      subtitle: { ...bp.boss.subtitle },
+      targetStat: bp.boss.targetStat,
+      baseFactor: 0,
+      power: curve.baseP + bp.boss.powerOffset,
+      targetP: curve.targetP,
+      maxControlP: curve.maxControlP,
+    },
+    historicalInflationRef: sampleInflationRef(bp.inflationCurve, turns),
+    subturns,
+    freeDeckBase: [...ALL_PLAYER_DECK_CARDS],
+  };
+}
+
+export const EKON_LAND_RANDOM_STAGES: Partial<Record<StageNumber, StageConfig>> = {
+  1: buildRandomStageConfig(1, 4),
+  2: buildRandomStageConfig(2, 4),
+  3: buildRandomStageConfig(3, 4),
 };
 
 export function getStageConfig(
   stage: StageNumber,
   country: CountryId = 'argentina',
   mode?: GameMode,
+  randomCampaign?: RandomCampaignPlan,
 ): StageConfig {
-  if (isRandomMode(mode)) return EKON_LAND_RANDOM_STAGES[stage] ?? EKON_LAND_RANDOM_STAGES[1]!;
+  if (isRandomMode(mode)) {
+    if (randomCampaign) {
+      const s = clampRandomStage(stage);
+      const turns = randomCampaign.stageTurnCounts[s - 1] ?? 4;
+      return buildRandomStageConfig(s, turns, randomCampaign.totalStages);
+    }
+    return EKON_LAND_RANDOM_STAGES[stage] ?? EKON_LAND_RANDOM_STAGES[1]!;
+  }
   if (country === 'germany') return GERMANY_STAGES[stage] ?? GERMANY_STAGES[1]!;
   if (country === 'zimbabwe') return ZIMBABWE_STAGES[stage] ?? ZIMBABWE_STAGES[1]!;
   return ARGENTINA_STAGES[stage];
@@ -1003,18 +1474,18 @@ function buildBriefing(input: {
 }
 
 export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
-  // --- HISTORICAL CAMPAIGN: STAGE 1 (1946–1990 · 6 TURNS) ---
+  // --- HISTORICAL CAMPAIGN: STAGE 1 (1946–1990 · 9 TURNS) ---
   s1_t1: buildBriefing({
     key: 's1_t1',
     stage: 1,
     subturn: 1,
     mode: 'historical',
     headlineZh: '央行国有化',
-    headlineEn: '1946–1972 · Nationalization of the Central Bank',
+    headlineEn: '1946–1955 · BCRA and Commercial Deposit Nationalization',
     bodyZh:
-      '1946 年，阿根廷政府将中央银行与商业银行存款收归国有，结束了 1935 年建立的独立治理架构。此后财政支出超出税收时，政府频繁直接向央行透支发钞，1970 年首次换币削去两个零。',
+      '1946 年 3 至 4 月，阿根廷颁布第 8503/46 与第 11554/46 号法令，将中央银行及全部商业银行存款收归国有，结束 1935 年独立治理框架。此后财政赤字可直接向央行透支发钞，通胀中枢随之抬升。',
     bodyEn:
-      'In 1946 Argentina nationalized the central bank (BCRA) and commercial bank deposits, ending its 1935 independent charter. Chronic deficit monetization steadily raised prices, prompting a 1970 currency redenomination that cut two zeros.',
+      'In March–April 1946, Decrees 8503/46 and 11554/46 nationalized the BCRA and all commercial bank deposits, ending its 1935 independent charter. Direct central-bank financing of fiscal deficits became routine and lifted baseline inflation.',
   }),
 
   s1_t2: buildBriefing({
@@ -1022,12 +1493,12 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 1,
     subturn: 2,
     mode: 'historical',
-    headlineZh: '休克调价',
-    headlineEn: '1973–1976 · El Rodrigazo and Cost-Push Stagflation',
+    headlineZh: '首轮稳价协议',
+    headlineEn: '1956–1969 · Deposit Denationalization and First IMF Plan',
     bodyZh:
-      '1975 年 6 月，经济部长罗德里戈把美元官价一次上调约 160%，燃料价格最高上调 180%，次年通胀率达到 444%。价格管制破裂后供给失衡与成本滞胀并存，工资与合同普遍转向指数化调整。',
+      '1957 年商业银行存款恢复非国有化；1958 至 1959 年阿根廷签署首个 IMF 稳定协议，一次性贬值与紧缩令 1959 年通胀冲至 113%。1967 年克里格·瓦塞纳计划一度压低物价，但工资与财政博弈令其瓦解。',
     bodyEn:
-      'In June 1975 minister Celestino Rodrigo raised the official dollar rate by ~160% and fuel tariffs by up to 180%; inflation reached 444% in 1976. Broken controls left cost-push stagflation and widespread wage-price indexation.',
+      'Commercial deposits were denationalized in 1957, and Argentina entered its first IMF stabilization program in 1958–59 as devaluation pushed 1959 CPI to 113%. The 1967 Krieger Vasena plan briefly cooled prices before wage-fiscal pressures broke it.',
   }),
 
   s1_t3: buildBriefing({
@@ -1035,12 +1506,12 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 1,
     subturn: 3,
     mode: 'historical',
-    headlineZh: '银行倒闭潮',
-    headlineEn: '1978–1981 · La Tablita and the 1980 Banking Crisis',
+    headlineZh: '换币与冻价',
+    headlineEn: '1970–1974 · Law 18,188 Peso Ley and Pacto Social Freeze',
     bodyZh:
-      '1978 年末起当局推行“汇率预表（La Tablita）”试图靠预设贬值路径压低通胀，高利率与金融自由化吸引套利资金。1980 年最大民营银行 BIR 破产，波及逾 70 家金融机构，银行坏账与挤兑压力骤升。',
+      '1970 年 1 月，第 18,188 号法律启用法律比索（Peso Ley）首次削去两个零。1973 年 5 月政府签署《社会契约》冻结物价与工资，但赤字发钞并未停止，行政标价背后迅速积累起短缺与黑市溢价。',
     bodyEn:
-      'From late 1978 authorities adopted a pre-announced crawling peg (La Tablita) alongside financial deregulation. In 1980 the collapse of Argentina’s largest private bank (BIR) spread to over 70 institutions, straining reserves and credit.',
+      'In January 1970 Law 18,188 introduced the Peso Ley, cutting two zeros from the currency. In May 1973 the Pacto Social froze prices and wages, yet ongoing deficit monetization steadily built goods shortages and parallel FX spreads behind frozen tags.',
   }),
 
   s1_t4: buildBriefing({
@@ -1048,12 +1519,12 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 1,
     subturn: 4,
     mode: 'historical',
-    headlineZh: '拉美债务潮',
-    headlineEn: '1982–1984 · Foreign Debt Shock and Redenomination',
+    headlineZh: '休克调价',
+    headlineEn: '1975–1977 · El Rodrigazo and 444% Stagflation',
     bodyZh:
-      '1982 年拉美外债危机爆发后，国际资本市场融资骤然收紧，央行接手大量私人外债担保。1983 年阿根廷再次换币削去四个零（累计去掉六个零），财政赤字与议会分歧迫使政府重新依赖发钞融资。',
+      '1975 年 6 月，经济部长罗德里戈把美元官价一次上调约 160%、燃料价格最高上调 180%，引发“罗德里加索”休克，次年通胀飙至 444%。价格管制崩裂后滞胀螺旋成形，工资与合同普遍转向指数化。',
     bodyEn:
-      'The 1982 Latin American debt shock cut off external borrowing as the state absorbed private foreign debt. In 1983 a new currency removed four more zeros (six total), while deficits and legislative gridlock renewed money creation.',
+      'In June 1975 minister Celestino Rodrigo raised the official dollar by ~160% and fuel tariffs by up to 180%—El Rodrigazo—sending 1976 inflation to 444%. Collapsed controls left entrenched cost-push stagflation and pervasive wage-price indexation.',
   }),
 
   s1_t5: buildBriefing({
@@ -1061,12 +1532,12 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 1,
     subturn: 5,
     mode: 'historical',
-    headlineZh: '奥币计划',
-    headlineEn: '1985–1988 · Plan Austral and the Price Freeze',
+    headlineZh: '银行倒闭潮',
+    headlineEn: '1978–1981 · La Tablita and the 1980 BIR Collapse',
     bodyZh:
-      '1985 年 6 月，政府以 1 奥斯特拉尔兑换 1,000 旧比索，同时冻结物价、工资与汇率，月通胀率从近 30% 降至约 2%。但财政赤字与投资停滞并未根除，守住汇率持续消耗外储，至 1988 年通胀再度抬头。',
+      '1978 年 12 月当局推行“汇率预表（La Tablita）”预设贬值路径以锚定通胀，配合金融自由化吸引套利资金。1980 年 3 月最大民营银行 BIR 破产，波及逾 70 家金融机构，银行坏账与挤兑压力骤升。',
     bodyEn:
-      'In June 1985 one austral replaced 1,000 old pesos alongside a wage, price, and exchange freeze, cutting monthly inflation from nearly 30% to ~2%. Unresolved deficits and investment freezes drained reserves, and inflation accelerated again by 1988.',
+      'In December 1978 authorities adopted La Tablita, a pre-announced crawling peg paired with financial deregulation. In March 1980 the collapse of Argentina’s largest private bank (BIR) spread across more than 70 institutions, straining reserves and credit.',
   }),
 
   s1_t6: buildBriefing({
@@ -1074,26 +1545,65 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 1,
     subturn: 6,
     mode: 'historical',
-    headlineZh: '通胀峰值',
-    headlineEn: '1989–1990 · 3,079% CPI Peak and Plan Bonex',
+    headlineZh: '拉美债务潮',
+    headlineEn: '1982–1984 · Foreign Debt Shock and Peso Argentino',
     bodyZh:
-      '1989 年阿根廷年通胀率升至 3,079%，7 月单月涨幅达 196.6%。商户频繁调整标价，居民普遍将本币兑换为美元。1990 年初政府实施博内克斯计划，将银行定期存款强制置换为十年期美元债券以收缩流动性。',
+      '1982 年拉美外债危机爆发后，国际资本市场融资骤然收紧，央行接手大量私人外债担保。1983 年 6 月第 22,707 号法律推出阿根廷比索再削四个零（累计去六零），财政赤字与议会分歧迫使发钞融资重来。',
     bodyEn:
-      'In 1989 annual inflation reached 3,079% (196.6% in July alone). Merchants repriced goods daily and households fled into US dollars—prompting 1990’s Plan Bonex to swap bank time deposits into 10-year dollar bonds to drain liquidity.',
+      'The 1982 Latin American debt shock cut off external borrowing as the state absorbed private foreign debt. In June 1983 Law 22,707 launched the Peso Argentino, removing four more zeros (six total), while deficits and gridlock renewed money creation.',
   }),
 
-  // --- HISTORICAL CAMPAIGN: STAGE 2 (1991–2002 · 5 TURNS) ---
+  s1_t7: buildBriefing({
+    key: 's1_t7',
+    stage: 1,
+    subturn: 7,
+    mode: 'historical',
+    headlineZh: '奥币计划',
+    headlineEn: '1985–1987 · Decree 1,096 Plan Austral and Price Freeze',
+    bodyZh:
+      '1985 年 6 月，第 1,096 号法令推行奥币计划，以 1 奥斯特拉尔兑换 1,000 旧比索（削去三个零）并冻结物价、工资与汇率，月通胀从近 30% 降至约 2%。但财政赤字与投资停滞仍埋下反弹隐患。',
+    bodyEn:
+      'In June 1985 Decree 1,096 launched Plan Austral, swapping 1,000 old pesos per austral (cutting three zeros) alongside a wage, price, and exchange freeze that reduced monthly inflation from ~30% to ~2%. Unresolved deficits and investment freezes persisted.',
+  }),
+
+  s1_t8: buildBriefing({
+    key: 's1_t8',
+    stage: 1,
+    subturn: 8,
+    mode: 'historical',
+    headlineZh: '通胀峰值',
+    headlineEn: '1988–1989 · Plan Primavera Collapse and 3,079% Peak',
+    bodyZh:
+      '1988 年 8 月政府推出“春季计划”试图以双轨汇率稳价，次年初外储告罄引发崩盘。1989 年阿根廷年通胀率冲至 3,079%，7 月单月高达 196.6%，商铺每日多次调价，居民普遍将本币兑换为美元。',
+    bodyEn:
+      'In August 1988 Plan Primavera tried to stabilize prices with dual exchange rates, but reserve exhaustion broke the peg in early 1989. Annual CPI hit 3,079% (196.6% in July alone) as merchants repriced daily and households fled into US dollars.',
+  }),
+
+  s1_t9: buildBriefing({
+    key: 's1_t9',
+    stage: 1,
+    subturn: 9,
+    mode: 'historical',
+    headlineZh: '定存换债',
+    headlineEn: '1990 · Plan Bonex Mandatory Deposit-to-Bond Swap',
+    bodyZh:
+      '1990 年 1 月，面对再度抬头的物价飙升与银行体系付息重负，政府实施博内克斯计划，将商业银行定期存款强制置换为十年期美元国债以收缩流动性。储户蒙受显著折价，却为次年硬汇率锚扫清旧债负担。',
+    bodyEn:
+      'In January 1990, confronting renewed price surges and unsustainable short-term bank interest bills, authorities enacted Plan Bonex, converting bank time deposits into 10-year USD bonds to drain liquidity and clear the slate for a hard exchange peg.',
+  }),
+
+  // --- HISTORICAL CAMPAIGN: STAGE 2 (1991–2002 · 6 TURNS) ---
   s2_t1: buildBriefing({
     key: 's2_t1',
     stage: 2,
     subturn: 1,
     mode: 'historical',
     headlineZh: '货币局法案',
-    headlineEn: '1991–1994 · The Convertibility Law and Dollar Debt',
+    headlineEn: '1991–1994 · Law 23,928 Convertibility and 1992 Peso',
     bodyZh:
-      '1991 年阿根廷通过《可兑换法》，立法规定 1 比索等于 1 美元且须由 100% 外汇储备背书，三年内年通胀率降至 3.9%。但央行由此丧失自主发钞与最后贷款人职能，财政缺口主要依赖美元外债弥补。',
+      '1991 年第 23,928 号《可兑换法》确立 1 比索等于 1 美元与 100% 外储背书，1992 年启用新比索（累计削去十三个零），1994 年通胀降至 3.9%。央行由此丧失发钞与最后贷款人职能，财政缺口转向美元外债。',
     bodyEn:
-      'Argentina’s 1991 Convertibility Law fixed 1 Peso = 1 USD with 100% reserve backing, lowering annual inflation to 3.9% within three years. In exchange, the central bank surrendered Lender-of-Last-Resort issuance while dollar debt grew.',
+      'Law 23,928 (Convertibility Law) locked 1 Peso = 1 USD with 100% reserve backing, followed by the 1992 Peso (13 zeros cut cumulatively), lowering 1994 CPI to 3.9%. In return, the BCRA gave up Lender-of-Last-Resort issuance while dollar debt mounted.',
   }),
 
   s2_t2: buildBriefing({
@@ -1117,7 +1627,7 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     headlineZh: '通缩与装甲',
     headlineEn: '1998–2000 · Brazil Devaluation, Deflation and Blindaje',
     bodyZh:
-      '1998 年起阿根廷陷入连续衰退，1999 年初主要贸易伙伴巴西雷亚尔大幅贬值后，1:1 汇率令出口与制造业持续失血，物价转为通缩（−1.2%）。2000 年 12 月 IMF 牵头提供约 400 亿美元“金融装甲”贷款。',
+      '1998 年起阿根廷陷入连续衰退，1999 年 1 月主要贸易伙伴巴西雷亚尔大幅贬值后，1:1 汇率令出口与制造业持续失血，物价转为通缩（−1.2%）。2000 年 12 月 IMF 牵头提供约 400 亿美元“金融装甲”贷款。',
     bodyEn:
       'Recession began in 1998 and deepened after Brazil devalued the Real in January 1999, leaving Argentina’s 1:1 peg overvalued and tipping prices into deflation (−1.2%). In December 2000 the IMF assembled a ~$40B Blindaje rescue line.',
   }),
@@ -1127,12 +1637,12 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 2,
     subturn: 4,
     mode: 'historical',
-    headlineZh: '存款挤兑',
-    headlineEn: '2001 (Q1–Q3) · Bank Run and Provincial Patacones',
+    headlineZh: '换债与挤兑',
+    headlineEn: '2001 (Q1–Q3) · Megacanje Swap and Provincial Patacones',
     bodyZh:
-      '2001 年阿根廷进入第四年经济衰退，地方省份发行“帕塔空”等地方债券支付薪资，动摇了市场对 1:1 美元承诺的信心。一年内约两成银行存款流失；此时仍可选择效仿智利转向浮动汇率，避开年底冻结。',
+      '2001 年中政府实施高息“大型换债（Megacanje）”延展外债，地方省份发行“帕塔空”等代用券支付薪资，进一步动摇 1:1 美元承诺。年内约两成银行存款外流，此时仍可选择效仿智利转向浮动汇率以避开冻结。',
     bodyEn:
-      'In its fourth year of recession in 2001, provinces issued Patacones scrip to pay wages, eroding faith in 1:1 parity as roughly 20% of bank deposits fled. Policymakers face a fork: defend the peg or exit toward a managed float.',
+      'In mid-2001 authorities executed the high-yield Megacanje debt swap while provinces issued Patacones scrip to pay wages, eroding faith in 1:1 parity as ~20% of deposits fled. Policymakers face a fork: defend the peg or pivot to a managed float.',
   }),
 
   s2_t5: buildBriefing({
@@ -1141,11 +1651,11 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     subturn: 5,
     mode: 'historical',
     headlineZh: '存款冻结令',
-    headlineEn: 'Dec 2001 – Feb 2002 · Corralito and $95B Default',
+    headlineEn: '2001.12 · Decree 1570 Corralito and $100B Default',
     bodyZh:
-      '2001 年 12 月 1 日，政府实施“围栏（Corralito）”冻结令，限制每周仅可提取 250 美元，引发全国抗议与政府更迭。12 月 23 日国会宣布停付约千亿美元外债；次年 1 月废除货币局，实际 GDP 萎缩 10.9%。',
+      '2001 年 12 月 1 日，政府颁布第 1570/2001 号法令实施“围栏（Corralito）”限制，每周仅准提取 250 美元现金，引发全国抗议与政府更迭。12 月 23 日国会宣布停付约 950 至 1,000 亿美元主权外债。',
     bodyEn:
-      'On Dec 1, 2001, authorities imposed the Corralito cap of $250/week on cash withdrawals, sparking nationwide protests and turnover. On Dec 23 Congress halted ~$95B–$100B in foreign debt; in Jan 2002 Convertibility ended and GDP fell 10.9%.',
+      'On Dec 1, 2001, Decree 1570/2001 imposed the Corralito cap of $250/week on cash withdrawals, sparking nationwide protests and political collapse. On Dec 23 Congress halted payments on ~$95B–$100B in sovereign foreign debt.',
   }),
 
   s2_t5_b: buildBriefing({
@@ -1153,12 +1663,38 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 2,
     subturn: 5,
     mode: 'historical',
-    headlineZh: '浮动汇率退出',
-    headlineEn: 'Dec 2001 · Floating Exit and Backstop Defense',
+    headlineZh: '浮动稳汇',
+    headlineEn: '2001.12 · Managed Float Avoids Deposit Freeze',
     bodyZh:
-      '1999 年智利依托财政纪律平稳退出汇率区间，1992 年瑞典通过 Securum 坏账银行集中剥离违约贷款。本局已通过浮动汇率避免存款冻结与硬通货荒，但仍需应对市场对新汇率体制的抛售检验。',
+      '由于已在挤兑全面爆发前效仿智利转向浮动汇率并剥离不良资产，银行体系成功避开 2001 年 12 月的提现冻结令与硬通货荒。本回合仍须借助外储干预与债务展期，稳住市场对新汇率机制的初步信心。',
     bodyEn:
-      'Chile exited its exchange-rate band in 1999 on fiscal discipline, and Sweden carved out defaulted loans via Securum in 1992. Having avoided a deposit freeze and dollar crunch, you now face a final market test of the new floating regime.',
+      'Having pivoted to a managed float and carved out bad bank assets before the full run struck, the banking system avoids December’s Corralito freeze and dollar squeeze. Use debt restructuring and liquidity backstops to steady the new regime.',
+  }),
+
+  s2_t6: buildBriefing({
+    key: 's2_t6',
+    stage: 2,
+    subturn: 6,
+    mode: 'historical',
+    headlineZh: '非对称比索化',
+    headlineEn: '2002.1–2002.2 · Law 25,561 and Asymmetric Pesification',
+    bodyZh:
+      '2002 年 1 月第 25,561 号法律正式废除货币局，次月第 214/2002 号法令实施“大围栏（Corralón）”与非对称比索化：美元贷款按 1:1、存款按 1:1.4 折算为比索，当年 GDP 萎缩 10.9%、通胀升至 41%。',
+    bodyEn:
+      'In Jan 2002 Law 25,561 repealed Convertibility, and Decree 214/2002 imposed Corralón asymmetric Pesification—converting dollar loans at 1:1 and deposits at 1:1.4—shattering bank balance sheets as 2002 GDP fell 10.9% and CPI hit 41%.',
+  }),
+
+  s2_t6_b: buildBriefing({
+    key: 's2_t6_b',
+    stage: 2,
+    subturn: 6,
+    mode: 'historical',
+    headlineZh: '浮动汇率收官',
+    headlineEn: '2002.1–2002.2 · Orderly Floating Exit Finale',
+    bodyZh:
+      '1999 年智利依托财政纪律平稳退出汇率区间，1992 年瑞典通过 Securum 坏账银行集中剥离违约贷款。本局已绕开强制比索化与存款冻结，如今迎来新浮动汇率体制下对汇市投机的最终收官检验。',
+    bodyEn:
+      'Chile exited its exchange-rate band in 1999 on fiscal discipline, and Sweden carved out defaulted loans via Securum in 1992. Having avoided forced Pesification and deposit freezes, you now face a final market test of the floating regime.',
   }),
 
   // --- HISTORICAL CAMPAIGN: STAGE 3 (2007–2023 · 4 TURNS) ---
@@ -1214,18 +1750,18 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
       'Pandemic monetization forced the BCRA to sterilize liquidity with high-yield short-term notes (LELIQs). As policy rates hit 133%, interest payments on BCRA liabilities themselves drove rapid money creation, pushing net reserves negative and 2023 CPI to 211.4%.',
   }),
 
-  // --- HISTORICAL CAMPAIGN: STAGE 4 (2023.12–2026 · 3 TURNS) ---
+  // --- HISTORICAL CAMPAIGN: STAGE 4 (2023.12–2026 · 2 TURNS) ---
   s4_t1: buildBriefing({
     key: 's4_t1',
     stage: 4,
     subturn: 1,
     mode: 'historical',
     headlineZh: '零赤字休克',
-    headlineEn: '2023.12–2024.6 · Zero-Deficit Anchor and Shock Disinflation',
+    headlineEn: '2023.12–2024.12 · Zero-Deficit Shock and LELIQ Cleanup',
     bodyZh:
-      '2023 年 12 月新政府上任面对 211.4% 通胀与负净外储残局，立即一次性贬值并推行零赤字硬预算平衡，停止向财政直接印钞。尽管短期产出深度收缩，单月通胀仍由 25.5% 稳步回落至 2024 年末的 2.7%。',
+      '2023 年 12 月新政府将官汇一次贬至 800 比索兑 1 美元，颁布第 70/2023 号行政法令并锁定零赤字硬预算，同步清理央行高息票据（LELIQ）与逆回购负债。单月通胀由 25.5% 降至 2.7%，2024 年全年回落至 117.8%。',
     bodyEn:
-      'Inheriting 211.4% CPI and negative net reserves in Dec 2023, authorities enacted an upfront devaluation and hard zero-deficit budget balance, halting fiscal monetization. Despite sharp short-run output pain, monthly CPI fell from 25.5% to 2.7% by Dec 2024.',
+      'In Dec 2023 authorities devalued the official peso to 800/USD, issued DNU 70/2023, locked a hard zero-deficit anchor, and cleared remunerated BCRA LELIQ/pases liabilities. Monthly CPI dropped from 25.5% to 2.7%, bringing 2024 annual CPI to 117.8%.',
   }),
 
   s4_t2: buildBriefing({
@@ -1233,25 +1769,12 @@ export const SUBTURN_BRIEFINGS: Record<string, SubturnBriefing> = {
     stage: 4,
     subturn: 2,
     mode: 'historical',
-    headlineZh: '负债清理',
-    headlineEn: '2024.7–2025.7 · BCRA Liability Cleanup and Recovery',
-    bodyZh:
-      '为切断“高息票据发钞”的准财政循环，当局将央行付息负债有序迁移至财政部并持续实现财政盈余。2024 年全年通胀回落至 117.8%，实体经济自 2024 年下半年起触底反弹，2025 年 GDP 增速恢复至 4.4%。',
-    bodyEn:
-      'To end quasi-fiscal money growth from central-bank notes, authorities migrated remunerated liabilities to the Treasury while maintaining fiscal surpluses. Full-year 2024 inflation eased to 117.8%, and real output rebounded to +4.4% GDP growth in 2025.',
-  }),
-
-  s4_t3: buildBriefing({
-    key: 's4_t3',
-    stage: 4,
-    subturn: 3,
-    mode: 'historical',
     headlineZh: '汇率松绑',
-    headlineEn: '2025.4–2026 · IMF $20B EFF and FX Band Release',
+    headlineEn: '2025–2026 · $20B IMF EFF and Wide Currency Band',
     bodyZh:
-      '2025 年 4 月阿根廷获批 200 亿美元 IMF 中期贷款（EFF）以充实外储，同时取消个人购汇限制并转向宽幅汇率区间管理。全年通胀进一步降至 31.5%，市场正在检验零赤字纪律能否守住自由汇市下的去通胀成果。',
+      '2025 年 4 月阿根廷获批 200 亿美元 IMF 中期贷款（EFF）以充实外储，随后取消个人购汇管制并转向宽幅汇率区间管理。当年 GDP 反弹 4.4%、全年通胀降至 31.5%，市场正在检验零赤字锚能否守住自由汇市。',
     bodyEn:
-      'In April 2025 a $20B IMF Extended Fund Facility bolstered reserves as authorities lifted personal FX controls and shifted to a wide currency band. Annual inflation fell to 31.5% in 2025, testing whether fiscal discipline can anchor a freer FX market.',
+      'In April 2025 a $20B IMF Extended Fund Facility replenished reserves as authorities lifted personal FX controls into a wide currency band. With 2025 GDP rebounding +4.4% and CPI easing to 31.5%, fiscal discipline faces its final market anchor test.',
   }),
 
   // --- RANDOM SIMULATION BRIEFINGS (EKON LAND · GENERIC MACRO SANDBOX) ---
@@ -1366,12 +1889,31 @@ export function getSubturnBriefing(
   mode: GameMode = 'historical',
   routeBranch: 'A' | 'B' | 'custom' = 'A',
   country: CountryId = 'argentina',
+  randomCampaign?: RandomCampaignPlan,
 ): SubturnBriefing {
   if (isRandomMode(mode)) {
-    const randKey = `random_s${stage}_t${subturn}`;
-    if (SUBTURN_BRIEFINGS[randKey]) {
-      return SUBTURN_BRIEFINGS[randKey];
-    }
+    const s = clampRandomStage(stage);
+    const turns = clampRandomTurnCount(randomCampaign?.stageTurnCounts[s - 1] ?? 4);
+    const bp = RANDOM_STAGE_BLUEPRINTS[s];
+    const curve = RANDOM_PRESSURE_CURVES[turns] ?? RANDOM_PRESSURE_CURVES[4];
+    const tpl = selectRandomBeatTemplate(bp, subturn, turns);
+    const isFinal = subturn >= turns;
+    const bodyZh = isFinal
+      ? tpl.bodyZh.replace('失控红线以内', `失控红线（${curve.maxControlP}）以内`)
+      : tpl.bodyZh;
+    const bodyEn = isFinal
+      ? tpl.bodyEn.replace('within the collapse line', `at or below ${curve.maxControlP}`)
+      : tpl.bodyEn;
+    return buildBriefing({
+      key: `random_s${s}_t${subturn}_of_${turns}`,
+      stage: s,
+      subturn,
+      mode: 'random',
+      headlineZh: tpl.headlineZh,
+      headlineEn: `Ekon Land · ${tpl.headlineEn}`,
+      bodyZh,
+      bodyEn,
+    });
   }
   if (country !== 'argentina') {
     const script = getStageConfig(stage, country, 'historical').subturns[subturn - 1];

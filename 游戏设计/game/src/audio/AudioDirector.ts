@@ -1,17 +1,22 @@
 import type { CardId, StatKey } from '../engine/types';
 import type { CardFlightStyle } from '../sequencer/types';
+import { coverIsHere, lineIsFree, tableIsHere } from '../net/delivery';
 import {
   BgmEngine,
   LOOP_PAD_SEC,
   type BgmBattlePhase,
+  type BgmCountryTrack,
   type BgmSceneMode,
   type BgmTensionLevel,
+  type BgmTrackId,
 } from './BgmEngine';
+import { FilmSound } from './FilmSound';
 
 export type AudioMode = 'FULL' | 'TABLETOP' | 'MUTE';
 export type AudioSceneMode = BgmSceneMode;
 export type AudioBattleTension = BgmTensionLevel;
 export type AudioBattlePhase = BgmBattlePhase;
+export type AudioCountryTrack = BgmCountryTrack;
 
 /** How much of the room answers: right under the lamp, across the table, elsewhere in the building */
 type Room = 'near' | 'mid' | 'far';
@@ -54,10 +59,16 @@ const CUES = {
   dealer_motor: [1, 'mid'],
   dealer_shot: [3, 'mid'],
   dealer_tick: [4, 'mid'],
+  shred_mark: [3, 'near'],
+  shred_arm: [2, 'near'],
+  shred_motor: [1, 'mid'],
+  shred_cut: [3, 'mid'],
+  shred_stop: [1, 'mid'],
   card_turned: [3, 'mid'],
   finger_tap: [4, 'mid'],
   hit: [3, 'mid'],
   kill: [3, 'mid'],
+  overkill: [2, 'mid'],
   shield: [2, 'mid'],
   chain: [1, 'mid'],
   gold: [3, 'near'],
@@ -92,10 +103,24 @@ const filesOf = (name: AudioSfxKey): string[] => {
   return takes === 1 ? [`${FX}${name}.flac`] : Array.from({ length: takes }, (_, i) => `${FX}${name}_${i + 1}.flac`);
 };
 
-/** What the menus need; the rest is fetched when a match begins */
+/** Core menu cues kept resident; the rest load lazily on demand with LRU eviction to keep audio RAM low */
 const MENU_CUES: AudioSfxKey[] = [
-  'switch', 'switch_touch', 'relay', 'tube_on', 'boom', 'card_touch', 'card_riffle', 'dealer_tick', 'dealer_shot', 'paper_lift', 'paper_land', 'lever_slam', 'locked', 'type_key',
+  'switch', 'switch_touch', 'relay', 'tube_on', 'boom', 'lever_slam', 'paper_lift', 'paper_land', 'type_key', 'locked',
 ];
+/** Core battle interaction cues warmed gently after the table & film arrive */
+const BATTLE_CORE_CUES: AudioSfxKey[] = [
+  'card_touch', 'card_lift', 'card_place', 'card_slam', 'card_riffle',
+  'stamp', 'lever_loose', 'lever_strain', 'lever_back', 'lever_up',
+  'flap', 'flap_lock', 'ratchet', 'gauge_stop', 'gauge_drop',
+  'dealer_tick', 'dealer_shot', 'card_turned',
+  'hit', 'kill', 'overkill', 'chain', 'shatter', 'shield', 'pressure', 'paper_tear', 'paper_crush',
+  'gold', 'burn', 'blow_away', 'threat', 'threat_guard', 'rebuilt', 'victory', 'defeat',
+];
+const PINNED_CUES = new Set<AudioSfxKey>([
+  ...MENU_CUES, 'card_touch', 'card_lift', 'card_place', 'card_slam', 'stamp',
+  'hit', 'kill', 'overkill', 'chain', 'shatter', 'victory', 'defeat', 'flap',
+]);
+const MAX_CACHED_CUE_GROUPS = 48;
 /** The first thing anybody hears: the lamp over the table */
 const HOUSE_LIGHTS: AudioSfxKey[] = ['relay', 'tube_on', 'boom'];
 /** Later than this after the light, its sound would only be odd */
@@ -214,6 +239,7 @@ const STORAGE_KEY = 'ar_macro_game_audio_mode_v2';
 const MASTER_GAIN = 0.92;
 const MUSIC_GAIN = 0.42;
 const SFX_GAIN = 1.25;
+const FILM_GAIN = 1.15;
 const ROOM_TONE_GAIN = 0.8;
 const ROOM_TONE_URL = './assets/audio/music/room.mp3';
 const ROOM_TONE_SEC = 24;
@@ -263,6 +289,8 @@ interface PlayOptions {
   after?: number;
   /** How far the music steps back, and for how long */
   duck?: [depth: number, seconds: number];
+  /** If the cue buffer is not decoded yet, still fire once loaded within this deadline (ms) */
+  deferMs?: number;
 }
 
 interface Voice {
@@ -314,10 +342,11 @@ function writePersistedMode(mode: AudioMode): void {
  *
  *   effects -> pan ---------------> effects bus \
  *                 \-> near/mid/far -> one echo -/ \
- *   score (BgmEngine) \                            +-> limiter -> master
- *   room tone ---------+-> cover ------------------/
+ *   opening film (FilmSound) ----------------------+-> limiter -> master
+ *   score (BgmEngine) \                            /
+ *   room tone ---------+-> cover -----------------/
  *
- * FULL plays all of it, TABLETOP only the effects, MUTE nothing.
+ * FULL plays all of it, TABLETOP only the effects and what is seen in the film, MUTE nothing.
  */
 export class AudioDirector {
   private mode: AudioMode;
@@ -336,11 +365,13 @@ export class AudioDirector {
   private roomTone: GainNode | null = null;
   private roomToneSource: AudioBufferSourceNode | null = null;
   private readonly bgm = new BgmEngine(null, null);
+  private readonly film = new FilmSound();
 
   private buffers = new Map<AudioSfxKey, AudioBuffer[]>();
   private loading = new Map<AudioSfxKey, Promise<void>>();
   private lastTake = new Map<AudioSfxKey, number>();
   private warmed = false;
+  private battleWarmed = false;
   private listeners = new Set<AudioModeListener>();
   private farTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -355,6 +386,7 @@ export class AudioDirector {
   constructor(initialMode?: AudioMode) {
     const mutedByQuery = initialMode === undefined && detectQueryMute();
     this.mode = initialMode ?? (mutedByQuery ? 'MUTE' : readPersistedMode());
+    this.film.setMusic(this.mode === 'FULL');
     // Keep Web Audio and music decoding off the critical path until an actual gesture.
     this.bindGestureUnlock();
   }
@@ -369,6 +401,7 @@ export class AudioDirector {
     if (this.mode === next) return;
     this.mode = next;
     writePersistedMode(next);
+    this.film.setMusic(next === 'FULL');
     this.stopStatueStory();
     if (next !== 'FULL') {
       this.bgm.stop(0.4);
@@ -407,9 +440,30 @@ export class AudioDirector {
     if (this.sceneMode === mode) return;
     this.sceneMode = mode;
     this.bgm.setSceneMode(mode);
-    if (mode === 'menu') this.fadeOut(this.theme, 0.22);
+    if (mode === 'menu') {
+      this.fadeOut(this.theme, 0.22);
+      this.film.leaveBed(0.4);
+      this.battleWarmed = false;
+      const menuSet = new Set<AudioSfxKey>(MENU_CUES);
+      for (const key of Array.from(this.buffers.keys())) {
+        if (!menuSet.has(key)) this.buffers.delete(key);
+      }
+    }
     if (this.ctx?.state === 'running') this.warm();
     this.scheduleFar();
+  }
+
+  /** Selects the active country's phase-locked Normal/Climax battle score. */
+  public setCountryTrack(track: BgmCountryTrack): void {
+    this.bgm.setCountryTrack(track);
+  }
+
+  public getCountryTrack(): BgmCountryTrack {
+    return this.bgm.getCountryTrack();
+  }
+
+  public getActiveBgmTrack(): BgmTrackId {
+    return this.bgm.getActiveTrackId();
   }
 
   /** The player's move, the settlement, or the end: the machines behind the table work accordingly */
@@ -539,7 +593,7 @@ export class AudioDirector {
       const echo = ctx.createConvolver();
       echo.normalize = false;
       echo.connect(gain(ECHO_RETURN, effects));
-      void this.fetchBuffer(`${FX}room.flac`, ctx).then((ir) => {
+      void coverIsHere.then(() => this.fetchBuffer(`${FX}room.flac`, ctx)).then((ir) => {
         if (ir) echo.buffer = ir;
       });
 
@@ -556,6 +610,7 @@ export class AudioDirector {
         if (this.backgroundPaused && ctx.state === 'running') void ctx.suspend().catch(() => {});
       });
       this.bgm.attach(ctx, this.music);
+      this.film.attach(ctx, gain(FILM_GAIN, limiter));
       return ctx;
     } catch {
       return null;
@@ -576,6 +631,18 @@ export class AudioDirector {
     }
   }
 
+  private touchCueLru(name: AudioSfxKey, takes: AudioBuffer[]): void {
+    this.buffers.delete(name);
+    this.buffers.set(name, takes);
+    if (this.buffers.size <= MAX_CACHED_CUE_GROUPS) return;
+    for (const key of this.buffers.keys()) {
+      if (this.buffers.size <= MAX_CACHED_CUE_GROUPS) break;
+      if (!PINNED_CUES.has(key) && key !== name) {
+        this.buffers.delete(key);
+      }
+    }
+  }
+
   private load(name: AudioSfxKey, priority?: 'low'): Promise<void> {
     const ctx = this.ctx;
     if (!ctx || typeof fetch !== 'function' || this.buffers.has(name)) return Promise.resolve();
@@ -583,7 +650,7 @@ export class AudioDirector {
     if (!request) {
       request = Promise.all(filesOf(name).map((url) => this.fetchBuffer(url, ctx, priority))).then((all) => {
         const takes = all.filter((b): b is AudioBuffer => b !== null);
-        if (takes.length === all.length) this.buffers.set(name, takes);
+        if (takes.length === all.length) this.touchCueLru(name, takes);
         this.loading.delete(name);
       });
       this.loading.set(name, request);
@@ -591,20 +658,26 @@ export class AudioDirector {
     return request;
   }
 
-  /** The menus' sounds at once; the table's quietly, a few at a time, so they never hold up what is to be seen */
+  /** Menu cues after cover arrives; only core battle cues warmed after table & film settle (long/rare cues load on demand). */
   private warm(): void {
+    const fetchAll = (names: AudioSfxKey[], atOnce: number, priority?: 'low') => {
+      const rest = names.filter((name) => !this.buffers.has(name));
+      const worker = async () => {
+        for (let name = rest.shift(); name; name = rest.shift()) await this.load(name, priority);
+      };
+      for (let i = 0; i < atOnce; i++) void worker();
+    };
     if (!this.warmed) {
       this.warmed = true;
-      for (const name of MENU_CUES) void this.load(name);
+      void coverIsHere.then(() => fetchAll(MENU_CUES, 3, 'low'));
+      if (this.mode === 'FULL') void coverIsHere.then(() => this.film.prepare());
     }
-    if (this.sceneMode !== 'battle') return;
-    const rest = (Object.keys(CUES) as AudioSfxKey[]).filter((name) => !this.buffers.has(name));
-    const worker = async () => {
-      for (let name = rest.shift(); name; name = rest.shift()) await this.load(name, 'low');
-    };
-    void worker();
-    void worker();
-    void worker();
+    if (this.sceneMode === 'battle' && !this.battleWarmed) {
+      this.battleWarmed = true;
+      void lineIsFree().then(() => {
+        if (this.sceneMode === 'battle') fetchAll(BATTLE_CORE_CUES, 3, 'low');
+      });
+    }
   }
 
   // --- the room ------------------------------------------------------------------------------------------------------
@@ -614,6 +687,7 @@ export class AudioDirector {
     if (!ctx || !roomTone || this.roomToneSource) return;
     const source = ctx.createBufferSource();
     this.roomToneSource = source;
+    await tableIsHere;
     const buffer = await this.fetchBuffer(ROOM_TONE_URL, ctx, 'low');
     if (!buffer || this.roomToneSource !== source) {
       if (this.roomToneSource === source) this.roomToneSource = null;
@@ -660,9 +734,23 @@ export class AudioDirector {
     if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
     const takes = this.buffers.get(name);
     if (!takes) {
-      void this.load(name);
+      const requestedAt = nowMs();
+      const deferMs = options.deferMs ?? 0;
+      const req = this.load(name);
+      if (deferMs > 0) {
+        void req.then(() => {
+          if (this.mode === 'MUTE' || this.backgroundPaused) return;
+          if (nowMs() - requestedAt > deferMs) return;
+          if (!this.buffers.has(name)) return;
+          const elapsedSec = Math.max(0, (nowMs() - requestedAt) / 1000);
+          const remainingAfter = Math.max(0, (options.after ?? 0) - elapsedSec);
+          this.play(name, { ...options, after: remainingAfter, deferMs: 0 });
+        });
+      }
       return null;
     }
+    this.buffers.delete(name);
+    this.buffers.set(name, takes);
     let take = options.take ?? Math.floor(Math.random() * takes.length);
     if (options.take === undefined && take === this.lastTake.get(name)) take += 1;
     take %= takes.length;
@@ -911,39 +999,57 @@ export class AudioDirector {
   }
 
   /** Beaten flat, but still on the table until the settlement */
-  public playIncapacitateImpact(x?: number): void {
+  public playIncapacitateImpact(x?: number, heavy = false): void {
     const c = this.nextInChain();
-    this.play('hit', { x, rate: 0.84 - c * 0.06, level: 1.05 + c * 0.1, duck: [0.3, 0.35] });
-    this.play('gauge_drop', { x, rate: 0.86, level: 0.7, after: 0.05 });
+    if (heavy) {
+      this.play('hit', { x, rate: 0.98 + c * 0.04, level: 1.12, duck: [0.38, 0.42] });
+      this.play('overkill', { x, rate: 1.14 + c * 0.04, level: 0.72, after: 0.012, deferMs: 700 });
+      return;
+    }
+    this.play('hit', { x, rate: 0.94 + c * 0.04, level: 1.08, duck: [0.32, 0.36] });
+    this.play('kill', { x, rate: 1.18 + c * 0.04, level: 0.62, after: 0.014, deferMs: 700 });
   }
 
   /** Cleared off the table */
   public playKillImpact(sweepStep?: number, x?: number): void {
     const c = this.nextInChain(sweepStep);
-    this.play('kill', { x, rate: 1.04 - c * 0.12, level: 0.9 + c * 0.2, duck: [0.35, 0.5] });
-    if (c >= 0.75) this.play('boom', { x, level: 0.5 });
+    this.play('kill', { x, rate: 0.98 + c * 0.09, level: 0.98 + c * 0.16, duck: [0.38, 0.55], deferMs: 800 });
+    if (c >= 0.5) this.play('boom', { x, level: 0.46 + c * 0.16, deferMs: 800 });
   }
 
   public playOverkillSlam(overkillDmg = 4, x?: number): void {
-    this.nextInChain();
-    this.play('kill', { x, rate: 0.88, level: 1.1, duck: [0.6, 0.9] });
-    this.play('boom', { x, level: clamp(0.6 + overkillDmg * 0.04, 0.6, 1.1) });
+    const c = this.nextInChain();
+    const intensity = clamp(overkillDmg / 12, 0, 1);
+    this.play('overkill', {
+      x,
+      rate: 0.98 + c * 0.07,
+      level: 1.08 + intensity * 0.14,
+      duck: [0.62, 0.95],
+      deferMs: 900,
+    });
+    this.play('boom', {
+      x,
+      rate: 1.02 - intensity * 0.08,
+      level: clamp(0.56 + overkillDmg * 0.035, 0.56, 1.05),
+      after: 0.01,
+      deferMs: 900,
+    });
   }
 
   public playChainBreak(role: 'guard' | 'booster' | 'spawner' | 'spawned' = 'guard', stepIndex = 0, x?: number): void {
     const c = this.nextInChain(stepIndex);
     if (role === 'guard') {
-      this.play('chain', { x, duck: [0.45, 0.7] });
-      this.play('kill', { x, rate: 0.95, level: 0.8 });
+      this.play('chain', { x, level: 1.08, duck: [0.48, 0.72], deferMs: 800 });
+      this.play('kill', { x, rate: 1.02, level: 0.92, deferMs: 800 });
     } else if (role === 'booster') {
-      this.play('kill', { x, level: 0.95, duck: [0.35, 0.5] });
-      this.play('lever_up', { x, rate: 0.8, after: 0.06 });
+      this.play('kill', { x, rate: 1.02 + c * 0.06, level: 1.0, duck: [0.4, 0.55], deferMs: 800 });
+      this.play('lever_up', { x, rate: 0.88, after: 0.05, deferMs: 800 });
     } else if (role === 'spawner') {
-      this.play('kill', { x, rate: 0.86, level: 1.05, duck: [0.45, 0.7] });
-      this.play('boom', { x, level: 0.5 });
+      this.play('overkill', { x, rate: 0.96, level: 1.05, duck: [0.5, 0.75], deferMs: 900 });
+      this.play('boom', { x, level: 0.55, deferMs: 900 });
     } else {
-      this.play('hit', { x, rate: 1.1 - c * 0.12, level: 0.8 + c * 0.2 });
-      this.play('paper_crush', { x, level: 0.8 });
+      this.play('kill', { x, rate: 1.12 + c * 0.08, level: 0.78 + c * 0.14, deferMs: 700 });
+      this.play('paper_crush', { x, level: 0.82, deferMs: 700 });
     }
   }
 
@@ -997,23 +1103,23 @@ export class AudioDirector {
   }
 
   public playProjectComplete(): void {
-    this.play('rebuilt', { duck: [0.45, 1.1] });
+    this.play('rebuilt', { duck: [0.45, 1.1], deferMs: 1000 });
   }
 
-  /** It strains for half a second before it breaks, as the head does */
+  /** Forced kill on the enemy boss (P=0): locked strike, taut rise, then mask shatter & bronze triumph */
   public playBossShatter(): void {
     this.setBattlePhase('over');
-    this.play('shatter', { duck: [0.9, 2.8] });
+    this.play('shatter', { level: 1.12, duck: [0.92, 2.9], deferMs: 1500 });
   }
 
   public playVictory(): void {
     this.setBattlePhase('over');
-    this.play('victory');
+    this.play('victory', { deferMs: 1200 });
   }
 
   public playDefeat(): void {
     this.setBattlePhase('over');
-    this.play('defeat');
+    this.play('defeat', { deferMs: 1200 });
   }
 
   // --- cards that burn, cards that come from over there --------------------------------------------------------------
@@ -1048,6 +1154,7 @@ export class AudioDirector {
   // --- the dealing machine -------------------------------------------------------------------------------------------
 
   private motor: Voice | null = null;
+  private shredMotor: Voice | null = null;
 
   /** Runs up and keeps humming until `stopDealerMotor`: it repeats from where it has reached its speed */
   public startDealerMotor(): void {
@@ -1105,19 +1212,79 @@ export class AudioDirector {
 
   /** Toggle shredder armed state on the right wing of the desk */
   public playShredderArm(armed: boolean): void {
-    this.play('relay', { x: SHREDDER_X, rate: armed ? 1.12 : 0.86, level: 0.95 });
-    if (armed) this.play('switch', { x: SHREDDER_X, rate: 0.92, level: 0.75, after: 0.04 });
+    if (armed) {
+      this.play('shred_arm', { x: SHREDDER_X, rate: 1.0, level: 1.0 });
+    } else {
+      this.stopShredderMotor(true);
+      this.play('relay', { x: SHREDDER_X, rate: 0.84, level: 0.9 });
+      this.play('lever_back', { x: SHREDDER_X, rate: 1.12, level: 0.55, after: 0.03 });
+    }
   }
 
-  /** A hand card arcs into the shredder blades and is permanently torn into strips */
-  public playCardShred(): void {
-    this.play('card_lift', { x: 2.0, rate: 1.06, level: 0.95 });
-    this.play('ratchet', { x: SHREDDER_X, rate: 0.76, level: 0.9, after: 0.19 });
-    this.play('paper_tear', { x: SHREDDER_X, rate: 0.92, level: 1.08, after: 0.22 });
-    this.play('paper_crush', { x: SHREDDER_X, rate: 1.06, level: 0.95, after: 0.30 });
-    this.play('ratchet', { x: SHREDDER_X, rate: 0.88, level: 0.85, after: 0.32 });
-    this.play('paper_tear', { x: SHREDDER_X, rate: 1.16, level: 0.88, after: 0.41 });
-    this.play('gauge_stop', { x: SHREDDER_X, rate: 1.04, level: 0.65, after: 0.48 });
+  /** Hovering over a hand card while the shredder is armed: crisp paper targeting whisper */
+  public playShredAimHover(slotNorm?: number): void {
+    const sinceLast = nowMs() - this.lastCardHoverAt;
+    if (!this.awake || sinceLast < CARD_HOVER_COOLDOWN_MS) return;
+    this.lastCardHoverAt = nowMs();
+    this.play('card_touch', { x: slotToX(slotNorm), rate: 1.18, level: 0.88 });
+    this.play('switch_touch', { x: slotToX(slotNorm), rate: 0.92, level: 0.55, after: 0.012 });
+  }
+
+  /** Slashing a crimson 'X' mark across a hand card queued for shredding (pitch rises slightly across multi-select) */
+  public playShredMark(queueIndex = 0, slotNorm?: number): void {
+    const stepPitch = 1.0 + Math.min(6, Math.max(0, queueIndex)) * 0.028;
+    this.play('shred_mark', { x: slotToX(slotNorm), rate: stepPitch, level: 1.05 });
+  }
+
+  /** Unmarking a previously crossed hand card */
+  public playShredUnmark(slotNorm?: number): void {
+    this.play('card_touch', { x: slotToX(slotNorm), rate: 0.82, level: 0.85 });
+    this.play('switch', { x: slotToX(slotNorm), rate: 0.86, level: 0.55, after: 0.015 });
+  }
+
+  /** Starts the heavy 0.75 HP coaxial shredder motor loop for the close-up shredding sequence */
+  public startShredderMotor(closeup = true): void {
+    if (this.shredMotor) return;
+    const xPos = closeup ? 0.6 : SHREDDER_X;
+    const voice = this.play('shred_motor', { x: xPos, level: closeup ? 1.08 : 0.85 });
+    if (!voice) return;
+    voice.source.loop = true;
+    voice.source.loopStart = 0.45;
+    voice.source.loopEnd = 1.95;
+    this.shredMotor = voice;
+  }
+
+  /** Cuts current to the shredder motor and plays the turbine wind-down & relay release */
+  public stopShredderMotor(silent = false, closeup = true): void {
+    const { shredMotor, ctx } = this;
+    this.shredMotor = null;
+    if (shredMotor && ctx) {
+      const now = ctx.currentTime;
+      shredMotor.source.playbackRate.setTargetAtTime(0.36, now, 0.16);
+      shredMotor.gain.gain.setTargetAtTime(0, now + 0.05, 0.11);
+      try {
+        shredMotor.source.stop(now + 0.52);
+      } catch {
+        // Already stopped
+      }
+    }
+    if (!silent) {
+      this.play('shred_stop', { x: closeup ? 0.6 : SHREDDER_X, level: 0.96 });
+    }
+  }
+
+  /** One card feeds into the steel hopper in close-up and is chewed into 30 strips + ticks the odometer drum */
+  public playCardShred(stepIndex = 0, closeup = true): void {
+    const xPos = closeup ? 0.45 : SHREDDER_X;
+    const rate = 0.98 + Math.min(5, stepIndex) * 0.022;
+    this.play('shred_cut', {
+      x: xPos,
+      rate,
+      level: 1.05,
+      duck: [0.32, 0.55],
+    });
+    // Mechanical rolling-drum counter click (`06 -> 05`) as the card clears the blades
+    this.play('flap', { x: xPos + 0.25, rate: 1.08, level: 0.72, after: 0.31 });
   }
 
   public playTelegramLift(): void {
@@ -1129,11 +1296,47 @@ export class AudioDirector {
     this.play('paper_land', { x: -3, after: Math.max(0, seconds) });
   }
 
-  /** The film is over in `seconds`, after a beat of silence: the score comes in on the next one */
-  public playFilmEnd(seconds: number): void {
-    this.play('boom', { level: 0.7, after: seconds });
-    this.bgm.restart(seconds);
+  /** The screen goes black, and the date is typed on it */
+  public beginFilm(): void {
+    this.bgm.onHeard = null;
+    void this.film.begin();
+  }
+
+  /** What is heard with the film has come. Resolves when it can be played. */
+  public threadFilm(score: Blob | null, sounds: Blob | null): Promise<void> {
+    return this.film.thread(score, sounds);
+  }
+
+  /** A film that begins in so many seconds falls in with the beat */
+  public secondsToFilmBeat(): number {
+    return this.film.toBeat();
+  }
+
+  /** Called with every picture of the film */
+  public followFilm(t: number): void {
+    if (this.mode !== 'MUTE' && !this.backgroundPaused) this.film.follow(t);
+  }
+
+  public holdFilm(): void {
+    this.film.hold();
+  }
+
+  public leaveFilm(): void {
+    this.film.end();
+  }
+
+  /**
+   * The film is over in `seconds`, after a beat of silence: the score comes in on the next one. Returns when that is by the
+   * clock of what is heard, which nobody could tell from the picture's, and which decides whether the two scores meet.
+   */
+  public playFilmEnd(seconds: number): number {
+    const left = this.film.close(seconds);
+    this.play('boom', { level: 0.7, after: left });
+    this.bgm.restart(left);
+    if (this.mode !== 'FULL' || this.bgm.isPlaying()) this.film.leaveBed(0.25);
+    else this.bgm.onHeard = () => this.film.leaveBed(1.5);
     this.setCoverSilence(false, 0.02);
+    return left;
   }
 
   /** The main switch: a relay, and the lamp over the table catches (scene/houseLights.ts) */
@@ -1145,7 +1348,7 @@ export class AudioDirector {
     };
     if (HOUSE_LIGHTS.every((name) => this.buffers.has(name))) return strike();
     const asked = nowMs();
-    void Promise.all(HOUSE_LIGHTS.map((name) => this.load(name))).then(() => {
+    void coverIsHere.then(() => Promise.all(HOUSE_LIGHTS.map((name) => this.load(name)))).then(() => {
       if (nowMs() - asked < HOUSE_LIGHTS_LATE_MS) strike();
     });
   }
@@ -1153,7 +1356,8 @@ export class AudioDirector {
   /** On the cover nothing may sound yet, but what comes with the first click can be here already */
   public fetchHouseLights(): void {
     if (this.mode === 'MUTE' || typeof fetch !== 'function') return;
-    for (const url of HOUSE_LIGHTS.flatMap(filesOf)) {
+    const asked = (name: AudioSfxKey) => this.buffers.has(name) || this.loading.has(name);
+    for (const url of HOUSE_LIGHTS.filter((name) => !asked(name)).flatMap(filesOf)) {
       if (!this.early.has(url)) this.early.set(url, fetch(url).then((res) => (res.ok ? res.arrayBuffer() : null)).catch(() => null));
     }
   }

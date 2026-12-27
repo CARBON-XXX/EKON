@@ -6,6 +6,7 @@ import type { CatalogCardId, CountryId, EnemyMinionCardId, GameState, PlayTarget
 import {
   COUNTRY_SCENARIOS, getScenarioOutcome, getStageBannedCardTooltips, getStageSignatureCardTooltips,
 } from '../data/scenarios';
+import { getInterludeNewspaper } from '../data/interludeNewspapers';
 
 function check(ok: unknown, label: string): asserts ok {
   if (!ok) throw new Error(label);
@@ -48,8 +49,7 @@ function play(state: GameState, order: Play[]): GameState {
     state = gameReducer(state, { type: 'PLAY_CARD', cardUid, targets });
     check(JSON.stringify(preview.apPreview?.after) === JSON.stringify(state.macro), 'Card preview mismatch ' + card);
   }
-  for (const card of state.hand.filter((c, i) => i < state.hand.length - 3 ||
-    (state.stage === 2 && CARD_CATALOG[c.cardId].category === 'curse'))) {
+  for (const card of state.hand.filter((c, i) => i < state.hand.length - 3 && CARD_CATALOG[c.cardId].category !== 'curse')) {
     state = gameReducer(state, { type: 'DISCARD_CARD', cardUid: card.uid });
   }
   return endTurn(state);
@@ -133,9 +133,9 @@ for (const country of countries) {
 }
 
 const finale: Record<CountryId, Play[]> = {
-  argentina: ['intl_germany_dm_reform', 'ar1_plan_bonex', 'ar1_indep_charter_draft'],
-  germany: [['gl_deficit_print', 'em_speculative_attack'], ['gl_debt_restructure', 'em_parallel_dollar'], ['curse_black_fx', 'em_shadow_mint']],
-  zimbabwe: [['gl_price_control', 'em_credit_downgrade'], ['intl_swiss_ela', 'em_panic_rumor']],
+  argentina: [['gl_rate_hike', 'em_policy_gridlock'], 'ar1_plan_bonex', 'intl_germany_dm_reform'],
+  germany: [['gl_debt_restructure', 'em_vulture_fund'], ['gl_fx_intervene', 'em_credit_downgrade'], ['gl_rate_hike', 'em_debt_spiral_core']],
+  zimbabwe: [['intl_swiss_ela', 'em_credit_downgrade'], ['gl_fiscal_austerity', 'em_credit_downgrade'], ['gl_fiscal_austerity', 'BOSS']],
 };
 
 for (const country of countries) {
@@ -150,33 +150,37 @@ for (const country of countries) {
   }
   let final = buildDemoJumpState(2, lastTurn(2), 'B', country);
   const plans: Record<CountryId, Play[]> = {
-    argentina: [['gl_debt_restructure', 'em_vulture_fund'], ['gl_rate_hike', 'em_speculative_attack'], ['intl_swiss_ela', 'em_fiscal_deficit']],
-    germany: ['intl_germany_dm_reform', ['gl_fiscal_austerity', 'em_vulture_fund'], ['gl_rate_hike', 'em_wage_price_spiral']],
-    zimbabwe: ['intl_sweden_securum', ['gl_fx_intervene', 'em_parallel_dollar'], ['gl_rate_hike', 'em_speculative_attack'], ['gl_debt_restructure', 'em_vulture_fund']],
+    argentina: [['gl_debt_restructure', 'em_vulture_fund'], ['gl_fx_intervene', 'BOSS'], 'gl_emergency_decree'],
+    germany: [['gl_rate_hike', 'em_panic_rumor'], ['gl_fx_intervene', 'em_vulture_fund'], 'gl_ela_window'],
+    zimbabwe: ['intl_germany_dm_reform', ['intl_swiss_ela', 'em_speculative_attack'], ['gl_rate_hike', 'em_contagion_core']],
   };
   final = play(final, plans[country]);
   check(final.outcome === 'clean_victory', country + ' stage two clean victory (got ' + final.outcome + ' P=' + final.boss.power + ')');
   check(getScenarioOutcome(final).zh.length > 20, 'Outcome summary');
 }
 
-// Carry-over branches exercise resource-constrained lines through FULL multi-stage campaigns
-// (Argentina S1->S2->S3->S4 = 18 turns; Germany S1->S2 = 7 turns; Zimbabwe S1->S2 = 7 turns).
+// Carry-over and multi-stage branches exercise ALL 11 stages & 58 turns across AR, DE, ZW
+// (Argentina 9+6+4+2 = 21T; Germany 6+5+5+7 = 23T; Zimbabwe 5+3+6 = 14T).
 const carryPlans: Record<CountryId, Play[][][]> = {
   argentina: [
     [
-      ['ar1_price_commission', 'intl_germany_rentenmark', ['gl_deficit_print', 'em_credit_downgrade']],
-      ['ar1_rodrigazo_adjust', 'intl_brazil_urv'],
-      ['gl_clearing_house', ['gl_fx_intervene', 'em_margin_call'], 'gl_ela_window'],
-      [['gl_fiscal_austerity', 'em_policy_gridlock'], ['gl_debt_restructure', 'em_debt_spiral_core'], 'intl_germany_kfw'],
-      ['ar1_austral_plan', ['gl_fx_intervene', 'em_capital_strike'], ['gl_rate_hike', 'em_fiscal_deficit']],
-      ['ar1_plan_bonex', 'ar1_indep_charter_draft'],
+      ['ar1_bcra_nationalize', 'ar1_price_commission', ['gl_deficit_print', 'em_credit_downgrade']],
+      [['gl_fiscal_austerity', 'em_sovereign_debt'], 'gl_tax_bureau', ['gl_rate_hike', 'em_panic_rumor']],
+      [['gl_price_control', 'em_fiscal_deficit'], ['gl_deficit_print', 'em_fiscal_deficit'], 'ar1_price_commission', 'intl_brazil_urv'],
+      ['ar1_rodrigazo_adjust', ['gl_price_control', 'em_wage_price_spiral'], 'intl_brazil_urv'],
+      ['gl_forward_guidance', ['gl_fx_intervene', 'em_credit_crunch'], 'gl_ela_window'],
+      [['gl_reserve_release', 'em_margin_call'], ['gl_debt_restructure', 'em_debt_spiral_core']],
+      ['intl_germany_kfw', 'ar1_austral_plan', ['ar1_indep_charter_draft', 'em_fiscal_deficit']],
+      [['gl_rate_hike', 'em_wage_price_spiral'], 'curse_black_fx'],
+      [['gl_rate_hike', 'em_policy_gridlock'], 'ar1_plan_bonex'],
     ],
     [
-      ['gl_reserve_pool', ['gl_deficit_print', 'em_sovereign_debt'], 'ar2_currency_board', 'intl_brazil_urv'],
-      ['gl_forward_guidance', ['gl_fx_intervene', 'em_bank_run_mob']],
-      ['intl_chile_copper_fund', ['gl_debt_restructure', 'em_capital_strike'], ['gl_fiscal_austerity', 'em_capital_strike']],
-      ['intl_chile_float', 'intl_sweden_securum', ['gl_debt_restructure', 'em_debt_spiral_core']],
-      [['gl_debt_restructure', 'em_vulture_fund'], ['gl_rate_hike', 'em_speculative_attack'], ['intl_swiss_ela', 'em_fiscal_deficit']],
+      ['gl_reserve_pool', 'intl_brazil_urv', ['gl_deficit_print', 'em_flight_wave'], 'ar2_currency_board'],
+      ['gl_forward_guidance', ['gl_fx_intervene', 'em_sovereign_debt'], ['gl_reserve_release', 'em_margin_call'], 'gl_clearing_house'],
+      [['gl_debt_restructure', 'em_fiscal_deficit'], 'intl_swiss_swap_line'],
+      [['gl_debt_restructure', 'em_debt_spiral_core'], ['gl_fiscal_austerity', 'em_capital_strike'], 'intl_sweden_securum', 'intl_chile_float'],
+      [['gl_fx_intervene', 'em_bank_run_mob'], ['gl_rate_hike', 'em_bank_run_mob'], ['intl_swiss_ela', 'em_vulture_fund']],
+      [['gl_debt_restructure', 'em_vulture_fund'], ['gl_fx_intervene', 'BOSS'], 'gl_emergency_decree'],
     ],
     [
       ['gl_tax_bureau', ['gl_deficit_print', 'em_fiscal_deficit'], ['gl_price_control', 'em_panic_rumor'], 'curse_black_fx'],
@@ -185,51 +189,81 @@ const carryPlans: Record<CountryId, Play[][][]> = {
       ['intl_germany_dm_reform', ['gl_debt_restructure', 'em_debt_spiral_core'], ['gl_fiscal_austerity', 'em_shadow_mint'], 'curse_black_fx'],
     ],
     [
-      ['intl_germany_dm_reform', ['gl_fiscal_austerity', 'em_policy_gridlock'], 'gl_emergency_decree', ['gl_zero_deficit_anchor', 'em_capital_strike']],
-      ['intl_chile_float', 'gl_forward_guidance', ['gl_debt_restructure', 'em_debt_spiral_core']],
-      ['gl_forward_guidance', 'gl_clearing_house', ['gl_zero_deficit_anchor', 'em_vulture_fund'], ['gl_fx_intervene', 'em_speculative_attack'], ['gl_reserve_release', 'em_speculative_attack']],
+      ['intl_germany_dm_reform', ['gl_fiscal_austerity', 'em_policy_gridlock'], ['gl_zero_deficit_anchor', 'em_capital_strike']],
+      ['gl_emergency_decree', ['gl_debt_restructure', 'em_vulture_fund'], ['gl_zero_deficit_anchor', 'em_speculative_attack'], ['gl_fx_intervene', 'BOSS']],
     ],
   ],
   germany: [
     [
-      ['gl_tax_bureau', ['gl_rate_hike', 'em_fiscal_deficit'], ['gl_debt_restructure', 'em_panic_rumor']],
-      [['gl_fiscal_austerity', 'em_credit_downgrade'], ['gl_debt_restructure', 'em_wage_price_spiral'], 'intl_brazil_urv'],
-      [['gl_fx_intervene', 'em_fiscal_deficit'], 'intl_germany_rentenmark', ['gl_deficit_print', 'em_shadow_mint']],
-      [['gl_deficit_print', 'em_speculative_attack'], ['gl_debt_restructure', 'em_parallel_dollar'], ['curse_black_fx', 'em_shadow_mint']],
+      [['gl_rate_hike', 'em_fiscal_deficit'], ['gl_deficit_print', 'em_panic_rumor']],
+      [['gl_fiscal_austerity', 'em_policy_gridlock'], ['gl_debt_restructure', 'em_sovereign_debt'], 'gl_tax_bureau'],
+      [['gl_fx_intervene', 'em_credit_downgrade'], 'intl_brazil_urv', ['gl_debt_restructure', 'em_wage_price_spiral']],
+      [['gl_deficit_print', 'em_fiscal_deficit'], ['gl_rate_hike', 'em_fiscal_deficit'], ['gl_fx_intervene', 'em_shadow_mint']],
+      [['gl_rate_hike', 'em_speculative_attack'], 'gl_clearing_house', 'intl_germany_rentenmark'],
+      [['gl_debt_restructure', 'em_vulture_fund'], ['gl_fx_intervene', 'em_credit_downgrade'], ['gl_rate_hike', 'em_debt_spiral_core']],
     ],
     [
-      [['gl_debt_restructure', 'em_supply_bottleneck'], ['gl_fx_intervene', 'em_supply_bottleneck'], ['gl_deficit_print', 'em_shadow_mint']],
-      ['intl_germany_kfw', ['gl_rate_hike', 'em_shadow_mint'], 'gl_ela_window', ['curse_black_fx', 'em_credit_downgrade']],
-      ['intl_germany_dm_reform', ['gl_fiscal_austerity', 'em_vulture_fund'], ['gl_rate_hike', 'em_wage_price_spiral']],
+      [['gl_debt_restructure', 'em_shadow_mint'], ['gl_deficit_print', 'em_shadow_mint'], ['gl_fx_intervene', 'BOSS']],
+      [['gl_debt_restructure', 'em_fiscal_deficit'], ['gl_deficit_print', 'em_fiscal_deficit']],
+      [['gl_fx_intervene', 'em_credit_downgrade'], ['gl_rate_hike', 'em_parallel_dollar'], 'curse_black_fx'],
+      ['intl_germany_dm_reform', ['gl_fx_intervene', 'em_capital_strike'], ['gl_fiscal_austerity', 'em_supply_bottleneck']],
+      [['gl_rate_hike', 'em_panic_rumor'], ['gl_fx_intervene', 'em_vulture_fund'], 'gl_ela_window'],
+    ],
+    [
+      [['gl_fx_intervene', 'em_flight_wave'], ['gl_rate_hike', 'em_flight_wave']],
+      [['gl_rate_hike', 'em_speculative_attack'], 'gl_clearing_house', ['gl_fx_intervene', 'BOSS'], 'intl_chile_float'],
+      [['gl_rate_hike', 'em_fiscal_deficit'], ['gl_fiscal_austerity', 'em_parallel_dollar'], 'gl_forward_guidance', 'intl_germany_kfw'],
+      ['intl_swiss_swap_line', ['gl_reserve_release', 'em_capital_strike'], 'curse_black_fx'],
+      [['gl_zero_deficit_anchor', 'em_speculative_attack'], ['gl_debt_restructure', 'em_debt_spiral_core'], ['gl_rate_hike', 'em_credit_crunch'], ['gl_fx_intervene', 'BOSS']],
+    ],
+    [
+      [['gl_fiscal_austerity', 'em_policy_gridlock'], 'gl_clearing_house', 'gl_forward_guidance', 'gl_policy_committee'],
+      [['gl_debt_restructure', 'em_capital_strike'], ['gl_rate_hike', 'em_fiscal_deficit'], ['gl_fiscal_austerity', 'em_credit_crunch']],
+      [['gl_debt_restructure', 'em_sovereign_debt'], 'gl_forward_guidance', ['intl_swiss_ela', 'em_contagion_core']],
+      ['gl_forward_guidance', ['gl_fx_intervene', 'em_panic_rumor']],
+      [['gl_deficit_print', 'em_fiscal_deficit'], ['gl_zero_deficit_anchor', 'em_fiscal_deficit'], 'gl_ela_window'],
+      ['intl_germany_dm_reform', ['gl_rate_hike', 'em_capital_strike'], ['gl_fiscal_austerity', 'em_margin_call'], ['gl_zero_deficit_anchor', 'em_supply_bottleneck']],
+      [['gl_debt_restructure', 'em_vulture_fund'], ['gl_rate_hike', 'em_speculative_attack'], ['intl_swiss_ela', 'em_wage_price_spiral'], ['gl_zero_deficit_anchor', 'BOSS']],
     ],
   ],
   zimbabwe: [
     [
-      [['gl_fiscal_austerity', 'em_fiscal_deficit'], 'gl_tax_bureau', ['gl_fx_intervene', 'em_shadow_mint']],
-      [['gl_rate_hike', 'em_parallel_dollar'], 'gl_capital_control', ['gl_debt_restructure', 'em_vulture_fund']],
-      [['gl_price_control', 'BOSS'], ['gl_fx_intervene', 'em_shadow_mint'], ['gl_debt_restructure', 'em_shadow_mint']],
-      [['gl_price_control', 'em_credit_downgrade'], ['intl_swiss_ela', 'em_panic_rumor']],
+      [['gl_fiscal_austerity', 'em_fiscal_deficit'], ['gl_fx_intervene', 'em_fiscal_deficit'], 'gl_tax_bureau', ['gl_deficit_print', 'em_shadow_mint']],
+      [['gl_debt_restructure', 'em_vulture_fund'], ['gl_rate_hike', 'em_bank_run_mob']],
+      ['intl_brazil_urv', ['gl_fx_intervene', 'em_parallel_dollar']],
+      [['gl_debt_restructure', 'em_panic_rumor'], ['gl_rate_hike', 'em_supply_bottleneck']],
+      [['intl_swiss_ela', 'em_credit_downgrade'], ['gl_fiscal_austerity', 'em_credit_downgrade'], ['gl_fiscal_austerity', 'BOSS']],
     ],
     [
-      [['gl_fx_intervene', 'em_bank_run_mob'], ['gl_debt_restructure', 'em_bank_run_mob'], 'intl_germany_rentenmark'],
-      [['intl_swiss_ela', 'em_parallel_dollar']],
-      ['intl_swiss_swap_line', ['gl_debt_restructure', 'em_vulture_fund'], ['gl_rate_hike', 'em_contagion_core']],
+      ['gl_reserve_pool', ['gl_fx_intervene', 'em_flight_wave'], ['gl_debt_restructure', 'em_bank_run_mob'], 'curse_black_fx'],
+      [['gl_fx_intervene', 'em_credit_crunch'], ['gl_reserve_release', 'em_credit_crunch'], ['gl_fiscal_austerity', 'BOSS'], 'gl_clearing_house'],
+      [['gl_rate_hike', 'em_speculative_attack'], 'curse_black_fx', ['intl_swiss_ela', 'em_parallel_dollar']],
+    ],
+    [
+      [['gl_debt_restructure', 'em_speculative_attack'], ['gl_fx_intervene', 'em_speculative_attack'], ['gl_rate_hike', 'em_parallel_dollar']],
+      ['intl_sweden_securum', ['gl_fx_intervene', 'em_panic_rumor'], 'intl_brazil_urv'],
+      ['gl_forward_guidance', ['gl_reserve_release', 'em_capital_strike'], ['gl_rate_hike', 'em_credit_crunch'], 'gl_clearing_house'],
+      ['intl_germany_dm_reform', ['gl_fiscal_austerity', 'em_fiscal_deficit'], ['gl_fiscal_austerity', 'em_shadow_mint']],
+      [['gl_debt_restructure', 'em_vulture_fund'], ['gl_rate_hike', 'em_speculative_attack'], 'intl_brazil_urv'],
+      [['gl_rate_hike', 'em_wage_price_spiral'], ['gl_fx_intervene', 'em_policy_gridlock'], 'gl_clearing_house', ['gl_zero_deficit_anchor', 'BOSS']],
     ],
   ],
 };
 let windows = 0;
+let totalStagesCleared = 0;
 for (const country of countries) {
   let state = createInitialState(1, 'historical', 42, country);
   for (const stage of getAvailableStages(country)) {
     if (stage > 1) {
       check(state.outcome.endsWith('victory'), country + ' cannot continue from stage ' + (stage - 1));
-      // Use historical_reset when previous stage left a non-compatible carry-over regime/low-stat edge in scripted plans, carry_over on S1->S2
-      const transitionType = stage === 2 ? 'carry_over' : 'historical_reset';
-      if (stage === 3) {
-        // Also assert carry_over preview & transition work cleanly for S2 -> S3
-        const s3CarryTest = transitionToNextStage(state, { type: 'carry_over' });
-        check(s3CarryTest.stage === 3 && s3CarryTest.subturn === 1, 'AR S2->S3 carry_over transition');
-      }
+      // Always verify carry_over transition contract on every historical transition
+      const carryProbe = transitionToNextStage(state, { type: 'carry_over' });
+      check(
+        carryProbe.country === country && carryProbe.stage === stage && carryProbe.subturn === 1,
+        `${country} S${stage - 1}->S${stage} carry_over transition`,
+      );
+      // Exercise live carry_over playthrough on ZW S1->S2; use historical_reset where previous scripted end left distinct era baseline
+      const transitionType = country === 'zimbabwe' && stage === 2 ? 'carry_over' : 'historical_reset';
       state = gameReducer(state, { type: 'TRANSITION_TO_NEXT_STAGE', choice: { type: transitionType } });
     }
     const turns = getStageConfig(stage, country).subturns.length;
@@ -239,9 +273,54 @@ for (const country of countries) {
       if (state.outcome !== 'ongoing') continue;
       state = play(state, plan);
     }
+    check(
+      state.country === country && state.outcome.endsWith('victory'),
+      `${country} S${stage} (${state.outcome} ${state.defeatReason} P=${state.boss.power}/${state.boss.maxControlP} ${JSON.stringify(state.stats)})`,
+    );
+    check(getScenarioOutcome(state).zh.length > 20 && getScenarioOutcome(state).en.length > 30, `Outcome summary ${country} S${stage}`);
+    totalStagesCleared += 1;
   }
-  check(state.country === country && state.outcome.endsWith('victory'), `${country} full campaign (${state.outcome} ${state.defeatReason} P=${state.boss.power}/${state.boss.maxControlP} ${JSON.stringify(state.stats)})`);
   console.log('[PASS] ' + country + ' full campaign (' + getAvailableStages(country).length + ' stages) ' + state.outcome + ' at P=' + state.boss.power);
+}
+check(totalStagesCleared === 11, `Expected 11 stages cleared across AR/DE/ZW, got ${totalStagesCleared}`);
+check(windows === 58, `Expected 58 total historical turns across AR/DE/ZW, got ${windows}`);
+
+// Verify all 8 historical interlude newspapers map cleanly and invalid transitions return null
+const expectedInterludes: Array<[CountryId, StageNumber, StageNumber]> = [
+  ['argentina', 1, 2],
+  ['argentina', 2, 3],
+  ['argentina', 3, 4],
+  ['germany', 1, 2],
+  ['germany', 2, 3],
+  ['germany', 3, 4],
+  ['zimbabwe', 1, 2],
+  ['zimbabwe', 2, 3],
+];
+for (const [country, fromStage, toStage] of expectedInterludes) {
+  const paper = getInterludeNewspaper(country, fromStage, toStage);
+  check(paper !== null, `Expected interlude newspaper for ${country} S${fromStage}->S${toStage}`);
+  check(
+    paper.country === country && paper.fromStage === fromStage && paper.toStage === toStage,
+    `Interlude newspaper metadata mismatch for ${country} S${fromStage}->S${toStage}`,
+  );
+  check(
+    paper.heroImagePath.endsWith('_hero.webp') && paper.flatImagePath.endsWith('_flat.webp') && paper.summaryPoints.length === 5,
+    `Interlude newspaper assets/summary check for ${paper.id}`,
+  );
+}
+const nonExistentInterludes: Array<[CountryId, StageNumber, StageNumber]> = [
+  ['argentina', 1, 3],
+  ['argentina', 4, 1],
+  ['germany', 2, 4],
+  ['germany', 4, 1],
+  ['zimbabwe', 3, 4],
+  ['zimbabwe', 1, 3],
+];
+for (const [country, fromStage, toStage] of nonExistentInterludes) {
+  check(
+    getInterludeNewspaper(country, fromStage, toStage) === null,
+    `Expected null interlude newspaper for non-existent ${country} S${fromStage}->S${toStage}`,
+  );
 }
 
 // Every stage follows the dates of its own history: the turns run on without a gap, and each has its record.
@@ -250,7 +329,7 @@ for (const country of countries) {
   for (const stage of getAvailableStages(country)) {
     const cfg = getStageConfig(stage, country);
     check(cfg.historicalInflationRef.length === cfg.subturns.length + 1, 'One reference value per turn ' + country + stage);
-    check(cfg.subturns.length >= 3, 'Too few turns ' + country + stage);
+    check(cfg.subturns.length >= 2, 'Too few turns ' + country + stage);
     cfg.subturns.forEach((turn, i) => {
       check(turn.subturn === i + 1, 'Turn numbers run on ' + country + stage);
       const until = Number(turn.until.slice(0, 4));
@@ -260,4 +339,4 @@ for (const country of countries) {
     });
   }
 }
-console.log('[PASS] ' + windows + ' historical windows, 240 seeded runs, 4-stage transitions, previews, and ledgers');
+console.log('[PASS] ' + windows + ' historical windows across ' + totalStagesCleared + ' stages, 8 interlude newspapers, 240 seeded runs, previews, and ledgers');

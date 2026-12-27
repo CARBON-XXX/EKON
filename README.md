@@ -26,6 +26,7 @@ An interactive 3D macroeconomic policy card game and AP Macroeconomics Unit 4 (M
 │   │   └── 战役模型与史料.md    # Campaign model & historical source notes
 │   └── 游戏性设计/              # Rules, design specifications & V4.2 blueprint
 ├── 研究档案/                    # 4-nation economic history dossiers (AR/DE/CL/CH)
+├── 展示内容/                    # Presentation drafts & showcase deliverables
 └── 【2026】AP Macroeconomics Unit 4 Project(3).pdf
 ```
 

@@ -51,6 +51,16 @@ const RATIONING_MAPPER: CountryMapper = {
   mapInflationPct: ct => round1(0.6 * (10 ** (Math.max(0, 85 - Math.max(0, ct)) / 48) - 1)),
   isHyperinflation: () => false,
 };
+export const BUNDESBANK_MAPPER: CountryMapper = {
+  ...GERMANY_MAPPER,
+  mapInflationPct: ct => round1(0.55 * (10 ** (Math.max(0, 85 - Math.max(0, ct)) / 52) - 1)),
+  isHyperinflation: () => false,
+};
+export const EUROZONE_MAPPER: CountryMapper = {
+  ...GERMANY_MAPPER,
+  mapInflationPct: ct => round1(0.5 * (10 ** (Math.max(0, 85 - Math.max(0, ct)) / 50) - 1)),
+  isHyperinflation: () => false,
+};
 const ZIMBABWE_MAPPER: CountryMapper = {
   ...ARGENTINA_MAPPER, code: 'ZW', name: { en: 'Zimbabwe', zh: '津巴布韦' },
   mapInflationPct: ct => round1(1.8 * (10 ** (Math.max(0, 85 - Math.max(0, ct)) / 27) - 1)),
@@ -59,6 +69,11 @@ const ZIMBABWE_MAPPER: CountryMapper = {
 const MULTICURRENCY_MAPPER: CountryMapper = {
   ...ZIMBABWE_MAPPER,
   mapInflationPct: ct => round1(1.8 * (10 ** (Math.max(0, 85 - Math.max(0, ct)) / 42) - 1)),
+};
+export const ZIMBABWE_MODERN_MAPPER: CountryMapper = {
+  ...ZIMBABWE_MAPPER,
+  mapInflationPct: ct => round1(1.8 * (10 ** (Math.max(0, 85 - Math.max(0, ct)) / 31) - 1)),
+  isHyperinflation: ct => ct <= 15,
 };
 
 export const ARGENTINA_MODERN_MAPPER: CountryMapper = {
@@ -95,8 +110,17 @@ export function getCountryMapper(
   mode?: GameMode,
 ): CountryMapper {
   if (mode === 'random' || mode === 'free') return EKON_LAND_MAPPER;
-  if (country === 'germany') return stage === 1 ? GERMANY_MAPPER : RATIONING_MAPPER;
-  if (country === 'zimbabwe') return stage === 1 ? ZIMBABWE_MAPPER : MULTICURRENCY_MAPPER;
+  if (country === 'germany') {
+    if (stage === 1) return GERMANY_MAPPER;
+    if (stage === 2) return RATIONING_MAPPER;
+    if (stage === 3) return BUNDESBANK_MAPPER;
+    return EUROZONE_MAPPER;
+  }
+  if (country === 'zimbabwe') {
+    if (stage === 1) return ZIMBABWE_MAPPER;
+    if (stage === 2) return MULTICURRENCY_MAPPER;
+    return ZIMBABWE_MODERN_MAPPER;
+  }
   if (stage === 3) return ARGENTINA_MODERN_MAPPER;
   if (stage === 4) return ARGENTINA_DISINFLATION_MAPPER;
   return ARGENTINA_MAPPER;
@@ -251,7 +275,8 @@ export function applyAPDelta(
     0,
     Math.min(120, round1(prev.tAccount.centralBankLoans + (delta?.cbl ?? 0))),
   );
-  const depositsFrozen = delta?.depositsFrozen ? true : prev.tAccount.depositsFrozen;
+  const depositsFrozen =
+    delta?.depositsFrozen !== undefined ? delta.depositsFrozen : prev.tAccount.depositsFrozen;
 
   return {
     inflationPct,

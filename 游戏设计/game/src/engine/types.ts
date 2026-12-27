@@ -497,6 +497,8 @@ export interface MinionInstance {
   killVariant?: KillVariant;
   /** Mother spawner instanceId if this spawned token collapsed via mother-collapse */
   collapsedByMotherId?: string;
+  /** Exact spawner instanceId that summoned this token (prevents cross-host collapse when 2 hosts share a token id) */
+  spawnedByInstanceId?: string;
 }
 
 export interface OngoingInstance {
@@ -833,12 +835,25 @@ export interface TurnWardFlags {
   tempPolicyDmgBonus?: number;
   /** Emergency Decree wager active for turn-end P -5 (kill) vs CT -4 (no kill) */
   emergencyDecreeActive?: boolean;
+  /** Number of Emergency Decrees played this turn (stacks turn-end wager triggers) */
+  emergencyDecreeCount?: number;
   /** Whether at least 1 enemy minion was incapacitated/cleared this turn */
   killedEnemyThisTurn?: boolean;
+  /** Actual policy quota deducted by em_policy_gridlock at turn start (caps total refund so min-1 floor cannot mint extra quota) */
+  gridlockQuotaTaxed?: number;
+  /** Total policy quota already refunded by killing em_policy_gridlock this turn */
+  gridlockQuotaRefunded?: number;
   /** Whether a deficit/quasi-money card was played this turn (gates Chile Copper Fund scaling) */
   playedDeficitOrQuasi?: boolean;
   /** Whether Clearing House already advanced a project this turn (max 1/turn) */
   clearingHouseAdvancedThisTurn?: boolean;
+}
+
+export interface RandomCampaignPlan {
+  /** Rolled total number of major chapters (stages) for this random run: 1, 2, or 3 */
+  totalStages: 1 | 2 | 3;
+  /** Rolled subturn count for each major chapter (length === totalStages), each independently in 3..8 */
+  stageTurnCounts: number[];
 }
 
 export interface GameState {
@@ -884,8 +899,10 @@ export interface GameState {
   enemyOngoing: OngoingInstance[];
   /** Tags of 2-step long-term projects that completed and left the board this stage (e.g. 'fixed_fx' for Route B Chile Float acceleration) */
   completedProjectTags?: string[];
-  /** Card IDs of 2-step long-term projects that completed and left the board this stage */
+  /** Card IDs of 2-step long-term projects that completed and left the board this stage (allows duplicates for repeat completions) */
   completedProjectIds?: CatalogCardId[];
+  /** True once ar2_pesification_shock has already consumed a completed ar2_currency_board exit bonus this stage */
+  pesificationUsedCompletedPeg?: boolean;
   macro: APMacroModelState;
   historyTrace: HistorySnapshot[];
   lastEvents: GameEvent[];
@@ -896,10 +913,16 @@ export interface GameState {
   routeBranch: 'A' | 'B' | 'custom';
   turnHeadline: BilingualText;
   turnYearLabel: string;
-  /** Concrete 2-3 enemy cards incoming on the next subturn wave (empty on subturn 3) */
+  /** Concrete 2-3 enemy cards incoming on the next subturn wave (empty on last turn) */
   nextEnemyWavePreview: EnemyWavePreviewItem[];
+  /** Seeded random-mode campaign blueprint (1..3 major chapters, each 3..8 subturns) */
+  randomCampaign?: RandomCampaignPlan;
   /** Seeded per-turn random enemy waves for Ekon Land random mode (1 entry per subturn) */
   randomEnemyWaves?: EnemyMinionCardId[][];
+  /** Optional per-turn Boss Crisis Pressure increase overrides (used by the 4-turn scripted tutorial) */
+  tutorialBossPowerRamps?: number[];
+  /** Prevents early P=0 CRISIS_SHATTERED victory (and clamps P floor to 1) before this subturn (used by 4-turn tutorial) */
+  lockEarlyCrisisShatterUntilTurn?: number;
   /** Always-fresh enemy attack & next-turn wave preview */
   enemyNextAction: EnemyNextActionPreview;
 }
@@ -978,6 +1001,12 @@ export interface PlayValidation {
   validEnemyTargetIds: string[];
   canTargetBoss: boolean;
   validShieldTargetIds: string[];
+  /** Active non-stalled projects eligible to be advanced by gl_forward_guidance / intl_germany_kfw */
+  validProjectTargetIds?: string[];
+  /** Active enemy macro regimes eligible to be dismantled by ar1_rodrigazo_adjust / intl_germany_dm_reform */
+  validEnemyOngoingTargetIds?: string[];
+  /** False when gl_policy_committee locks Unit Deployment quota to 0 */
+  canChooseForwardUnitQuota?: boolean;
   /** Best matching AP economic chart tab for auto-popping the clipboard on hover/play */
   recommendedChartTab: APChartTab;
   /** Exact dashed-line AP model projection before -> after playing this card */
@@ -1063,6 +1092,7 @@ export type GameAction =
       stage: StageNumber;
       mode: GameMode;
       seed?: number;
+      randomCampaign?: RandomCampaignPlan;
     }
   | {
       type: 'PLAY_CARD';

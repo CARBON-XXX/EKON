@@ -63,7 +63,8 @@ export interface FilmScript {
 }
 
 const line = (at: number, zh: string, en: string) => ({ at, text: { zh, en } });
-const COIN_TURNS = 4.1;
+/** The eighth of the eleven beats that the coin's music has (scripts/build_film_sound.py) */
+const COIN_TURNS = (FILM.vault * 8) / 11;
 const DOOR = FILM.vault + 0.4;
 /** The door stands open and the gold comes into view */
 const GOLD = FILM.vault + 3.7;
@@ -134,6 +135,26 @@ const SCRIPTS: Record<CountryId, Partial<Record<StageNumber, FilmScript>>> = {
         line(PRESS, '钱有了，货却买不到。', 'There is money, and nothing to buy.'),
       ],
     },
+    3: {
+      from: COIN_TURNS,
+      year: { zh: '1957 年', en: '1957' },
+      place: { zh: '法兰克福，德意志联邦银行', en: 'Frankfurt, Deutsche Bundesbank' },
+      lines: [
+        line(FILM.vault + 0.7, '新法确立央行独立，以保卫币值为首要职责。', 'Law grants the central bank independence to guard the mark.'),
+        line(GOLD, '外部美元涌入与石油冲击，接连考验固定汇率。', 'Dollar inflows and oil shocks test fixed exchange rates.'),
+        line(PRESS, '转向浮动并坚守利率纪律，德国马克立起信用锚。', 'Floating the mark and holding firm on rates anchor stability.'),
+      ],
+    },
+    4: {
+      from: COIN_TURNS,
+      year: { zh: '1999 年', en: '1999' },
+      place: { zh: '法兰克福，欧洲中央银行', en: 'Frankfurt, European Central Bank' },
+      lines: [
+        line(FILM.vault + 0.7, '马克汇价永久锁定，十一国汇入同一枚欧元。', 'The mark locks irrevocably as eleven nations join the euro.'),
+        line(GOLD, '利率主权移交欧洲央行，南北经济周期从此共用一把尺。', 'Rate authority moves to the ECB while regional cycles diverge.'),
+        line(PRESS, '从欧债救助、负利率到能源通胀，单一货币直面大考。', 'From debt crises and negative rates to energy shocks, unity is tested.'),
+      ],
+    },
   },
   zimbabwe: {
     1: {
@@ -154,6 +175,16 @@ const SCRIPTS: Record<CountryId, Partial<Record<StageNumber, FilmScript>>> = {
         line(FILM.vault + 0.7, '多种外币可以合法流通。', 'Foreign currencies become legal tender.'),
         line(GOLD, '物价稳住了。', 'Prices settle.'),
         line(PRESS, '可是储户要提美元，央行印不出来。', 'But savers want dollars, and the bank cannot print them.'),
+      ],
+    },
+    3: {
+      from: COIN_TURNS,
+      year: { zh: '2019 年', en: '2019' },
+      place: { zh: '哈拉雷，津巴布韦储备银行', en: 'Harare, Reserve Bank of Zimbabwe' },
+      lines: [
+        line(FILM.vault + 0.7, '第 142 号令叫停多币制，新津元恢复唯一法偿。', 'SI 142 ends multicurrency as the local dollar returns.'),
+        line(GOLD, '双轨汇差与准财政支出再度推高物价，交易重回美元。', 'Dual FX spreads and quasi-fiscal leaks push trade back to dollars.'),
+        line(PRESS, '加息至两百并启用黄金背书的 ZiG，本币信用再次闯关。', 'A 200% hike and gold-backed ZiG launch a new anchor trial.'),
       ],
     },
   },
@@ -178,6 +209,16 @@ const RANDOM_SCRIPTS: Partial<Record<StageNumber, FilmScript>> = {
       line(FILM.vault + 0.7, '外债滚续压力与跨境资金波动同时抬头。', 'Debt rollovers and cross-border outflows rise together.'),
       line(GOLD, '储户挤兑与市场传染逼近银行准备金防线。', 'Depositor runs and contagion press against bank reserves.'),
       line(PRESS, '组合全牌池随机手牌，化解系统性流动性危机。', 'Combine each shuffled hand to contain the liquidity crisis.'),
+    ],
+  },
+  3: {
+    from: COIN_TURNS,
+    year: { zh: '第三阶段 · 随机推演', en: 'Stage III · Random' },
+    place: { zh: 'Ekon Land，中央银行总署', en: 'Ekon Land, Central Bank' },
+    lines: [
+      line(FILM.vault + 0.7, '供给瓶颈与债务挤出叠加，滞胀风险席卷全局。', 'Supply bottlenecks and debt crowding converge into stagflation.'),
+      line(GOLD, '紧缩过高伤及产出，放松过度又燃起通胀。', 'Tightening too hard hurts output; easing too fast reignites inflation.'),
+      line(PRESS, '驾驭随机洗牌的政策组合，完成结构重锚收官。', 'Master the shuffled policy deck to re-anchor the economy.'),
     ],
   },
 };

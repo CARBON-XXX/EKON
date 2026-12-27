@@ -1,47 +1,150 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { audioDirector } from '../audio/AudioDirector';
-import { getStageConfig, hasNextStage } from '../engine/argentinaCampaign';
-import type { CountryId, CarryOverPreview, GameMode, LanguageMode, StageNumber, TransitionChoice } from '../engine/types';
+import { getInterludeNewspaper } from '../data/interludeNewspapers';
+import { getStageConfig, hasNextStage, isRandomMode } from '../engine/argentinaCampaign';
+import type {
+  CountryId,
+  CarryOverPreview,
+  GameMode,
+  LanguageMode,
+  RandomCampaignPlan,
+  StageNumber,
+  TransitionChoice,
+} from '../engine/types';
 import { Held, Print } from './Held';
+import { InterludeNewspaperView } from './InterludeNewspaperView';
 
 export interface PhaseTransitionModalProps {
   open: boolean;
   country: CountryId;
   currentStage?: StageNumber;
   mode?: GameMode;
+  randomCampaign?: RandomCampaignPlan;
   preview: CarryOverPreview | null;
   lang: LanguageMode;
   onConfirm: (choice: TransitionChoice) => void;
 }
+
+type TransitionStep = 'newspaper' | 'forms';
 
 const ZH_ORDINAL: Record<StageNumber, string> = { 1: '一', 2: '二', 3: '三', 4: '四' };
 
 /** The stamp is seen on the form before the form goes away */
 const STAMPED_MS = 420;
 
-/** Two forms for how the next stage begins; the one that is stamped is carried out */
-export const PhaseTransitionModal: React.FC<PhaseTransitionModalProps> = ({ open, country, currentStage = 1, mode, preview, lang, onConfirm }) => {
+/** Two carry-over forms first; after stamping, historical transitions present the 3D interlude newspaper before entering the next stage directly */
+export const PhaseTransitionModal: React.FC<PhaseTransitionModalProps> = ({
+  open,
+  country,
+  currentStage = 1,
+  mode,
+  randomCampaign,
+  preview,
+  lang,
+  onConfirm,
+}) => {
   const shown = open && preview !== null;
-  const nextStage: StageNumber = hasNextStage(country, currentStage, mode)
+  const nextStage: StageNumber = hasNextStage(country, currentStage, mode, randomCampaign)
     ? ((currentStage + 1) as StageNumber)
     : currentStage;
+
+  const newspaper = useMemo(() => {
+    if (!shown || isRandomMode(mode) || nextStage === currentStage) return null;
+    return getInterludeNewspaper(country, currentStage, nextStage);
+  }, [shown, mode, country, currentStage, nextStage]);
+
+  const resetKey = `${shown ? 1 : 0}:${country}:${currentStage}:${nextStage}:${isRandomMode(mode) ? 'r' : 'h'}`;
+  const [flowState, setFlowState] = useState<{
+    key: string;
+    step: TransitionStep;
+    pendingChoice: TransitionChoice | null;
+    formNonce: number;
+  }>({
+    key: resetKey,
+    step: 'forms',
+    pendingChoice: null,
+    formNonce: 0,
+  });
+
+  const active =
+    flowState.key === resetKey
+      ? flowState
+      : { key: resetKey, step: 'forms' as TransitionStep, pendingChoice: null, formNonce: 0 };
+
+  const showingNewspaper =
+    shown && active.step === 'newspaper' && newspaper !== null && active.pendingChoice !== null;
+  const showingForms = shown && !showingNewspaper;
+
+  const handleFormChoice = (choice: TransitionChoice) => {
+    if (newspaper !== null) {
+      setFlowState({
+        key: resetKey,
+        step: 'newspaper',
+        pendingChoice: choice,
+        formNonce: active.formNonce,
+      });
+    } else {
+      onConfirm(choice);
+    }
+  };
+
+  const handleNewspaperProceed = () => {
+    if (!active.pendingChoice) return;
+    onConfirm(active.pendingChoice);
+  };
+
+  const handleBackToForms = () => {
+    setFlowState({
+      key: resetKey,
+      step: 'forms',
+      pendingChoice: null,
+      formNonce: active.formNonce + 1,
+    });
+  };
+
   return (
-    <Held
-      open={shown}
-      label={lang === 'en' ? `On to Stage ${nextStage}` : `进入第${ZH_ORDINAL[nextStage]}阶段`}
-      picture="forms"
-      testId="phase-transition-modal"
-      paper
-    >
-      {shown && <Forms country={country} nextStage={nextStage} mode={mode} preview={preview} lang={lang} onConfirm={onConfirm} />}
-    </Held>
+    <>
+      {showingNewspaper && (
+        <InterludeNewspaperView
+          newspaper={newspaper}
+          lang={lang}
+          onProceed={handleNewspaperProceed}
+          onBack={handleBackToForms}
+        />
+      )}
+      <Held
+        open={showingForms}
+        label={lang === 'en' ? `On to Stage ${nextStage}` : `进入第${ZH_ORDINAL[nextStage]}阶段`}
+        picture="forms"
+        testId="phase-transition-modal"
+        paper
+      >
+        {showingForms && preview && (
+          <Forms
+            key={active.formNonce}
+            country={country}
+            nextStage={nextStage}
+            mode={mode}
+            randomCampaign={randomCampaign}
+            preview={preview}
+            lang={lang}
+            onConfirm={handleFormChoice}
+          />
+        )}
+      </Held>
+    </>
   );
 };
 
-const Forms: React.FC<Omit<PhaseTransitionModalProps, 'open' | 'preview' | 'currentStage'> & { nextStage: StageNumber; preview: CarryOverPreview }> = ({ country, nextStage, mode, preview, lang, onConfirm }) => {
+const Forms: React.FC<
+  Omit<PhaseTransitionModalProps, 'open' | 'preview' | 'currentStage'> & {
+    nextStage: StageNumber;
+    preview: CarryOverPreview;
+  }
+> = ({ country, nextStage, mode, randomCampaign, preview, lang, onConfirm }) => {
   const en = lang === 'en';
   const say = (zh: string, english: string) => (en ? english : zh);
-  const next = getStageConfig(nextStage, country, mode);
+  const next = getStageConfig(nextStage, country, mode, randomCampaign);
   const title = next.title[en ? 'en' : 'zh'];
   const { option1HistoricalReset: afresh, option2CarryOver: carried } = preview;
   const regimes = carried.retainedRegimes;

@@ -13,6 +13,10 @@ export interface TargetingArc3DProps {
   originPos?: [number, number, number];
   hoveredTargetRef: React.MutableRefObject<HoveredTargetInfo | null>;
   defaultHostile?: boolean;
+  /** True while choosing an allied target (renders warm sovereign-gold & emerald-teal arc instead of crimson) */
+  allyTheme?: boolean;
+  /** Optional world position of the locked first-step target during two-step dual-target selection */
+  lockedAnchorPos?: [number, number, number] | null;
   reducedMotion?: boolean;
 }
 
@@ -40,12 +44,15 @@ const CLAW_SPRING_DAMP = 21;
 
 // Pre-allocated static color palettes (zero per-frame hex parsing)
 const PALETTE = {
-  // Unlocked searching state: low-saturation warm vintage brass
+  // Unlocked searching state: hostile vintage copper vs allied luminous amber-gold & emerald-teal
   unlockedArcHostile: new THREE.Color('#B57652'),
-  unlockedArcFriendly: new THREE.Color('#BCA06A'),
-  unlockedHot: new THREE.Color('#E8CFA0'),
-  unlockedReticle: new THREE.Color('#BDA06C'),
-  unlockedClaw: new THREE.Color('#CCB17E'),
+  unlockedArcFriendly: new THREE.Color('#D8B355'),
+  unlockedHotHostile: new THREE.Color('#E8CFA0'),
+  unlockedHotFriendly: new THREE.Color('#D2FBE6'),
+  unlockedReticleHostile: new THREE.Color('#BDA06C'),
+  unlockedReticleFriendly: new THREE.Color('#70CF9F'),
+  unlockedClawHostile: new THREE.Color('#CCB17E'),
+  unlockedClawFriendly: new THREE.Color('#EAC768'),
 
   // Locked hostile state: vivid danger crimson
   lockedHostileArc: new THREE.Color('#DF3A2E'),
@@ -53,11 +60,15 @@ const PALETTE = {
   lockedHostileReticle: new THREE.Color('#E33F32'),
   lockedHostileClaw: new THREE.Color('#F25444'),
 
-  // Locked friendly reinforcement state: warm sovereign gold
-  lockedFriendlyArc: new THREE.Color('#E5B954'),
-  lockedFriendlyHot: new THREE.Color('#FFF0BC'),
-  lockedFriendlyReticle: new THREE.Color('#E6BC5C'),
-  lockedFriendlyClaw: new THREE.Color('#F7D682'),
+  // Locked friendly reinforcement state: luminous sovereign amber-gold with emerald-jade resonance core
+  lockedFriendlyArc: new THREE.Color('#F0C351'),
+  lockedFriendlyHot: new THREE.Color('#D6FDE9'),
+  lockedFriendlyReticle: new THREE.Color('#6AD6A3'),
+  lockedFriendlyClaw: new THREE.Color('#FAD97A'),
+
+  // Locked step-1 anchor beacon color
+  stepLockedRing: new THREE.Color('#F2C85B'),
+  stepLockedHot: new THREE.Color('#D6FBE8'),
 } as const;
 
 /** Deterministic PRNG for stratified particle stream attributes */
@@ -171,7 +182,7 @@ function createRibbonMaterial(): THREE.ShaderMaterial {
       uLocked: { value: 0 },
       uReducedMotion: { value: 0 },
       uColorPrimary: { value: PALETTE.unlockedArcHostile.clone() },
-      uColorHot: { value: PALETTE.unlockedHot.clone() },
+      uColorHot: { value: PALETTE.unlockedHotHostile.clone() },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -242,7 +253,7 @@ function createParticleMaterial(): THREE.ShaderMaterial {
       uReducedMotion: { value: 0 },
       uPixelRatio: { value: 1 },
       uColorPrimary: { value: PALETTE.unlockedArcHostile.clone() },
-      uColorHot: { value: PALETTE.unlockedHot.clone() },
+      uColorHot: { value: PALETTE.unlockedHotHostile.clone() },
     },
     vertexShader: /* glsl */ `
       attribute float aPhase;
@@ -339,8 +350,8 @@ function createVernierRingMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
-      uColorRing: { value: PALETTE.unlockedReticle.clone() },
-      uColorHot: { value: PALETTE.unlockedHot.clone() },
+      uColorRing: { value: PALETTE.unlockedReticleHostile.clone() },
+      uColorHot: { value: PALETTE.unlockedHotHostile.clone() },
       uLocked: { value: 0 },
       uPulse: { value: 0 },
     },
@@ -429,8 +440,8 @@ function createClawMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
-      uColorClaw: { value: PALETTE.unlockedClaw.clone() },
-      uColorHot: { value: PALETTE.unlockedHot.clone() },
+      uColorClaw: { value: PALETTE.unlockedClawHostile.clone() },
+      uColorHot: { value: PALETTE.unlockedHotHostile.clone() },
       uLocked: { value: 0 },
     },
     vertexShader: /* glsl */ `
@@ -479,8 +490,8 @@ function createCrosshairMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
-      uColorRing: { value: PALETTE.unlockedReticle.clone() },
-      uColorHot: { value: PALETTE.unlockedHot.clone() },
+      uColorRing: { value: PALETTE.unlockedReticleHostile.clone() },
+      uColorHot: { value: PALETTE.unlockedHotHostile.clone() },
       uLocked: { value: 0 },
       uPulse: { value: 0 },
     },
@@ -552,6 +563,8 @@ export const TargetingArc3D: React.FC<TargetingArc3DProps> = ({
   originPos = DEFAULT_ORIGIN,
   hoveredTargetRef,
   defaultHostile = true,
+  allyTheme = false,
+  lockedAnchorPos = null,
   reducedMotion = false,
 }) => {
   const { camera, pointer } = useThree();
@@ -560,6 +573,8 @@ export const TargetingArc3D: React.FC<TargetingArc3DProps> = ({
   const reticleGroupRef = useRef<THREE.Group>(null);
   const reticleSpinRef = useRef<THREE.Group>(null);
   const clawMeshRef = useRef<THREE.InstancedMesh>(null);
+  const lockedBeaconRef = useRef<THREE.Group>(null);
+  const lockedBeaconSpinRef = useRef<THREE.Mesh>(null);
 
   // Pre-allocated scratch math (strictly zero GC churn inside useFrame)
   const raycaster = useMemo(() => new THREE.Raycaster(), []);
@@ -579,9 +594,9 @@ export const TargetingArc3D: React.FC<TargetingArc3DProps> = ({
 
   // Pre-allocated live color accumulators
   const arcColorCurrent = useMemo(() => PALETTE.unlockedArcHostile.clone(), []);
-  const hotColorCurrent = useMemo(() => PALETTE.unlockedHot.clone(), []);
-  const ringColorCurrent = useMemo(() => PALETTE.unlockedReticle.clone(), []);
-  const clawColorCurrent = useMemo(() => PALETTE.unlockedClaw.clone(), []);
+  const hotColorCurrent = useMemo(() => PALETTE.unlockedHotHostile.clone(), []);
+  const ringColorCurrent = useMemo(() => PALETTE.unlockedReticleHostile.clone(), []);
+  const clawColorCurrent = useMemo(() => PALETTE.unlockedClawHostile.clone(), []);
 
   // Mutable animation state refs (zero allocations per frame)
   const lastLockRef = useRef({ active: false, x: 0, z: 0, hostile: false });
@@ -612,6 +627,12 @@ export const TargetingArc3D: React.FC<TargetingArc3DProps> = ({
     crosshairGeo.rotateX(-Math.PI / 2);
     const crosshairMat = createCrosshairMaterial();
 
+    // Steady step-1 locked target beacon ring (shown on desk during step 2 of dual-target selection)
+    const lockedBeaconMat = createVernierRingMaterial();
+    (lockedBeaconMat.uniforms.uColorRing.value as THREE.Color).copy(PALETTE.stepLockedRing);
+    (lockedBeaconMat.uniforms.uColorHot.value as THREE.Color).copy(PALETTE.stepLockedHot);
+    lockedBeaconMat.uniforms.uLocked.value = 1;
+
     return {
       ribbonGeo: ribbon.geometry,
       ribbonPositions: ribbon.positions,
@@ -625,6 +646,7 @@ export const TargetingArc3D: React.FC<TargetingArc3DProps> = ({
       clawMat,
       crosshairGeo,
       crosshairMat,
+      lockedBeaconMat,
     };
   }, []);
 
@@ -640,6 +662,7 @@ export const TargetingArc3D: React.FC<TargetingArc3DProps> = ({
       resources.clawMat.dispose();
       resources.crosshairGeo.dispose();
       resources.crosshairMat.dispose();
+      resources.lockedBeaconMat.dispose();
     };
   }, [resources]);
 
@@ -726,7 +749,7 @@ export const TargetingArc3D: React.FC<TargetingArc3DProps> = ({
     );
     const lockBlend = lockBlendRef.current;
 
-    const isHostile = locked ? locked.hostile : defaultHostile;
+    const isHostile = locked ? locked.hostile : allyTheme ? false : defaultHostile;
     const targetArcCol = locked
       ? isHostile
         ? PALETTE.lockedHostileArc
@@ -738,17 +761,23 @@ export const TargetingArc3D: React.FC<TargetingArc3DProps> = ({
       ? isHostile
         ? PALETTE.lockedHostileHot
         : PALETTE.lockedFriendlyHot
-      : PALETTE.unlockedHot;
+      : isHostile
+        ? PALETTE.unlockedHotHostile
+        : PALETTE.unlockedHotFriendly;
     const targetRingCol = locked
       ? isHostile
         ? PALETTE.lockedHostileReticle
         : PALETTE.lockedFriendlyReticle
-      : PALETTE.unlockedReticle;
+      : isHostile
+        ? PALETTE.unlockedReticleHostile
+        : PALETTE.unlockedReticleFriendly;
     const targetClawCol = locked
       ? isHostile
         ? PALETTE.lockedHostileClaw
         : PALETTE.lockedFriendlyClaw
-      : PALETTE.unlockedClaw;
+      : isHostile
+        ? PALETTE.unlockedClawHostile
+        : PALETTE.unlockedClawFriendly;
 
     const colorK = 1 - Math.exp(-(reducedMotion ? 50 : 18) * dt);
     arcColorCurrent.lerp(targetArcCol, colorK);
@@ -913,6 +942,28 @@ export const TargetingArc3D: React.FC<TargetingArc3DProps> = ({
     (xUniforms.uColorHot.value as THREE.Color).copy(hotColorCurrent);
     xUniforms.uLocked.value = lockBlend;
     xUniforms.uPulse.value = pulse;
+
+    // 4. Optional steady step-1 locked target beacon during two-step dual-target selection
+    if (lockedBeaconRef.current) {
+      if (lockedAnchorPos) {
+        const isBossBeacon = lockedAnchorPos[2] <= BOSS_Z_THRESHOLD;
+        lockedBeaconRef.current.visible = true;
+        lockedBeaconRef.current.position.set(
+          lockedAnchorPos[0],
+          isBossBeacon ? BOSS_HQ_TARGET_Y : CARD_TARGET_Y,
+          lockedAnchorPos[2],
+        );
+        lockedBeaconRef.current.rotation.set(isBossBeacon ? 0.32 : 0, 0, 0);
+        const bPulse = reducedMotion ? 1 : 1 + 0.035 * Math.sin(t * 4.5);
+        lockedBeaconRef.current.scale.setScalar((isBossBeacon ? 1.18 : 1.04) * bPulse);
+        resources.lockedBeaconMat.uniforms.uPulse.value = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(t * 4.5);
+        if (lockedBeaconSpinRef.current && !reducedMotion) {
+          lockedBeaconSpinRef.current.rotation.y = -t * 0.42;
+        }
+      } else {
+        lockedBeaconRef.current.visible = false;
+      }
+    }
   });
 
   return (
@@ -964,6 +1015,18 @@ export const TargetingArc3D: React.FC<TargetingArc3DProps> = ({
           frustumCulled={false}
           raycast={NOOP_RAYCAST}
           renderOrder={24}
+        />
+      </group>
+
+      {/* Step-1 locked target anchor beacon during two-step dual-target selection */}
+      <group ref={lockedBeaconRef} visible={false}>
+        <mesh
+          ref={lockedBeaconSpinRef}
+          geometry={resources.vernierGeo}
+          material={resources.lockedBeaconMat}
+          frustumCulled={false}
+          raycast={NOOP_RAYCAST}
+          renderOrder={22}
         />
       </group>
     </group>

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BANKER_ALPHA } from './fx/FilmGrade';
+import { BANKER_ALPHA, SCENERY_ALPHA } from './fx/FilmGrade';
+import type { VisualStyle } from '../settings/graphicsSettings';
 import { getOrCreateMistNoiseTexture } from './shaders/blackMistShader';
 
 /** Baked light per source, see scripts/build_banker.py: the pendant over the table, everything red, and his own eyes */
@@ -14,6 +15,9 @@ export const BANKER_GLOVE_LIGHT = { across: 0.92, above: 0.62 } as const;
 
 /** Resting share of each light on him. Red climbs when he strikes. */
 export const BANKER_MIX = { main: 1.5, red: 0.42, eyes: 0.9 } as const;
+
+export const bankerAlphaForStyle = (style: VisualStyle): number =>
+  style === 'gritty' ? SCENERY_ALPHA : BANKER_ALPHA;
 
 /** Undoes the encoding of the bakes (GAIN = 3), and the curve that turns the light into a colour */
 const BAKED = /* glsl */ `
@@ -32,16 +36,17 @@ const BANKER_FRAGMENT = /* glsl */ `
   uniform float uMain;
   uniform float uRed;
   uniform vec3 uEyes;
+  uniform float uAlpha;
   varying vec2 vUv;
   ${BAKED}
   void main() {
-    gl_FragColor = vec4(develop(light(uMainMap, vUv) * uMain + light(uRedMap, vUv) * uRed + light(uEyesMap, vUv) * uEyes), ${BANKER_ALPHA.toFixed(2)});
+    gl_FragColor = vec4(develop(light(uMainMap, vUv) * uMain + light(uRedMap, vUv) * uRed + light(uEyesMap, vUv) * uEyes), uAlpha);
     #include <colorspace_fragment>
   }
 `;
 
 /** Face, hat and coat are path-traced offline, so they cost no real-time light: this only mixes the baked passes. */
-export function createBankerMaterial([main, red, eyes]: THREE.Texture[]): THREE.ShaderMaterial {
+export function createBankerMaterial([main, red, eyes]: THREE.Texture[], style: VisualStyle = 'clean'): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uMainMap: { value: main },
@@ -50,6 +55,7 @@ export function createBankerMaterial([main, red, eyes]: THREE.Texture[]): THREE.
       uMain: { value: BANKER_MIX.main },
       uRed: { value: BANKER_MIX.red },
       uEyes: { value: new THREE.Color(0, 0, 0) },
+      uAlpha: { value: bankerAlphaForStyle(style) },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -117,14 +123,12 @@ export const BANKER_ARM_URLS = [
 ];
 
 /**
- * One material per sleeve, his right one first, in the light of `like`. The light was baked with his arms at rest; as they
- * move it changes with the distance and the angle to the lamp over the table (LAMP and lamp_light in the script; `uv1` holds
- * what each point got there).
+ * One material per sleeve, his right one first, in the light of `like`.
  */
 export function createBankerSleeves([main, red]: THREE.Texture[], like: THREE.ShaderMaterial): THREE.ShaderMaterial[] {
   const maps = { uMainMap: { value: main }, uRedMap: { value: red } };
   return [0, 1].map((half) => new THREE.ShaderMaterial({
-    uniforms: { ...maps, uMain: like.uniforms.uMain, uRed: like.uniforms.uRed, uHalf: { value: half } },
+    uniforms: { ...maps, uMain: like.uniforms.uMain, uRed: like.uniforms.uRed, uAlpha: like.uniforms.uAlpha, uHalf: { value: half } },
     side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       #include <common>
@@ -153,12 +157,13 @@ export function createBankerSleeves([main, red]: THREE.Texture[], like: THREE.Sh
       uniform sampler2D uRedMap;
       uniform float uMain;
       uniform float uRed;
+      uniform float uAlpha;
       varying vec2 vUv;
       varying float vGain;
       ${BAKED}
       void main() {
         vec3 col = light(uMainMap, vUv) * uMain * vGain + light(uRedMap, vUv) * uRed;
-        gl_FragColor = vec4(develop(gl_FrontFacing ? col : col * 0.1), ${BANKER_ALPHA.toFixed(2)});
+        gl_FragColor = vec4(develop(gl_FrontFacing ? col : col * 0.1), uAlpha);
         #include <colorspace_fragment>
       }
     `,
@@ -178,9 +183,12 @@ function overScenery<T extends THREE.Material>(material: T, dst: THREE.BlendingD
 }
 
 /** Light through the holes of the mask. Coarse like the face it sits in. */
-export function createBankerEye(): THREE.ShaderMaterial {
+export function createBankerEye(style: VisualStyle = 'clean'): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { uGlow: { value: new THREE.Color(1, 1, 1) } },
+    uniforms: {
+      uGlow: { value: new THREE.Color(1, 1, 1) },
+      uAlpha: { value: bankerAlphaForStyle(style) },
+    },
     vertexShader: /* glsl */ `
       varying float vFacing;
       void main() {
@@ -191,12 +199,13 @@ export function createBankerEye(): THREE.ShaderMaterial {
     `,
     fragmentShader: /* glsl */ `
       uniform vec3 uGlow;
+      uniform float uAlpha;
       varying float vFacing;
       void main() {
         float hot = smoothstep(0.30, 0.95, vFacing);
         float power = max(uGlow.r, max(uGlow.g, uGlow.b));
         vec3 col = uGlow * (0.20 + 1.25 * hot) + mix(vec3(power), uGlow, 0.55) * 0.55 * hot * hot;
-        gl_FragColor = vec4(1.0 - exp(-col * 1.5), ${BANKER_ALPHA.toFixed(2)});
+        gl_FragColor = vec4(1.0 - exp(-col * 1.5), uAlpha);
         #include <colorspace_fragment>
       }
     `,

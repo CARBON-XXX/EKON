@@ -119,7 +119,24 @@ function lampGlow() {
   });
 }
 
-const SIGN_FONT = '"Arial Narrow", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+const SIGN_FONT = '"Avenir Next Condensed", "DIN Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+
+function fitConsoleFont(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  startPx: number,
+  minPx: number,
+  weight = '800',
+): number {
+  let px = startPx;
+  ctx.font = `${weight} ${px}px ${SIGN_FONT}`;
+  while (px > minPx && ctx.measureText(text).width > maxWidth) {
+    px -= 1;
+    ctx.font = `${weight} ${px}px ${SIGN_FONT}`;
+  }
+  return px;
+}
 
 function signTexture(width: number, height: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) {
   const canvas = document.createElement('canvas');
@@ -154,12 +171,14 @@ function weather(ctx: CanvasRenderingContext2D, w: number, h: number, ink: strin
   ctx.globalAlpha = 1;
 }
 
-function consoleSigns(lang: LanguageMode) {
+function consoleSigns(lang: LanguageMode, unitsLeft: number, policiesLeft: number) {
   const en = lang === 'en';
   const plate = (ctx: CanvasRenderingContext2D, w: number, h: number, paint: string) => {
     ctx.fillStyle = paint;
     ctx.fillRect(0, 0, w, h);
   };
+  const extraUnits = unitsLeft > 1;
+  const extraPolicies = policiesLeft > 3;
   return {
     sign: signTexture(480, 200, (ctx, w, h) => {
       plate(ctx, w, h, '#c9bd9f');
@@ -168,8 +187,8 @@ function consoleSigns(lang: LanguageMode) {
       ctx.strokeRect(13, 13, w - 26, h - 26);
       ctx.fillStyle = '#8a1f16';
       if (en) {
-        ctx.font = `900 84px ${SIGN_FONT}`;
-        ctx.fillText('END TURN', w / 2, h / 2 + 4, w - 64);
+        fitConsoleFont(ctx, 'END TURN', w - 68, 78, 36, '900');
+        ctx.fillText('END TURN', w / 2, h / 2 + 4);
       } else {
         ctx.font = `900 112px ${SIGN_FONT}`;
         ctx.fillText('结', w * 0.32, h / 2 + 5);
@@ -178,18 +197,42 @@ function consoleSigns(lang: LanguageMode) {
       weather(ctx, w, h, '#4b3a28', 7);
     }),
     labels: signTexture(280, 96, (ctx, w, h) => {
-      plate(ctx, w, h, '#17191a');
-      ctx.fillStyle = '#d8ceb8';
-      ctx.font = `800 ${en ? 44 : 56}px ${SIGN_FONT}`;
+      plate(ctx, w, h, extraUnits ? '#102438' : '#17191a');
+      if (extraUnits) {
+        ctx.strokeStyle = '#5caeff';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(4, 4, w - 8, h - 8);
+      }
+      ctx.fillStyle = extraUnits ? '#bfe0ff' : '#d8ceb8';
+      const labelText = extraUnits
+        ? en
+          ? `UNIT ×${unitsLeft}`
+          : `机构 ×${unitsLeft}`
+        : en
+          ? 'INSTITUTION'
+          : '机构';
+      fitConsoleFont(ctx, labelText, w - 24, en ? 40 : 54, 20, '800');
       ctx.textAlign = 'left';
-      ctx.fillText(en ? 'INSTITUTION' : '机构', 10, h / 2 + 3, w - 20);
+      ctx.fillText(labelText, 14, h / 2 + 3);
       weather(ctx, w, h, '#050505', 11);
     }),
     policy: signTexture(500, 70, (ctx, w, h) => {
-      plate(ctx, w, h, '#17191a');
-      ctx.fillStyle = '#d8ceb8';
-      ctx.font = `800 ${en ? 44 : 52}px ${SIGN_FONT}`;
-      ctx.fillText(en ? 'POLICY' : '政 策', w / 2, h / 2 + 3, w - 20);
+      plate(ctx, w, h, extraPolicies ? '#2d1a08' : '#17191a');
+      if (extraPolicies) {
+        ctx.strokeStyle = '#ff9c38';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(4, 4, w - 8, h - 8);
+      }
+      ctx.fillStyle = extraPolicies ? '#ffd79a' : '#d8ceb8';
+      const policyText = extraPolicies
+        ? en
+          ? `POLICY ×${policiesLeft}`
+          : `政 策 ×${policiesLeft}`
+        : en
+          ? 'POLICY'
+          : '政 策';
+      fitConsoleFont(ctx, policyText, w - 36, en ? 42 : 52, 22, '800');
+      ctx.fillText(policyText, w / 2, h / 2 + 3);
       weather(ctx, w, h, '#050505', 23);
     }),
   };
@@ -234,7 +277,20 @@ export const SettleConsole3D: React.FC<SettleConsole3DProps> = ({
     hovered: false,
     level: LAMPS.map(() => 0),
     relight: 0,
+    unitSurge: 0,
+    policySurge: 0,
   });
+
+  const prevQuotaRef = useRef({ unitsLeft, policiesLeft });
+  useEffect(() => {
+    if (unitsLeft > prevQuotaRef.current.unitsLeft) {
+      motion.current.unitSurge = 1;
+    }
+    if (policiesLeft > prevQuotaRef.current.policiesLeft) {
+      motion.current.policySurge = 1;
+    }
+    prevQuotaRef.current = { unitsLeft, policiesLeft };
+  }, [unitsLeft, policiesLeft]);
 
   // Under the pointer the lever warms up a little, so it needs a material of its own
   const leverMaterial = useMemo(() => {
@@ -246,11 +302,22 @@ export const SettleConsole3D: React.FC<SettleConsole3DProps> = ({
   }, [material]);
   useEffect(() => () => leverMaterial.dispose(), [leverMaterial]);
 
+  const unitLabelKey = unitsLeft > 1 ? unitsLeft : 0;
+  const policyLabelKey = policiesLeft > 3 ? policiesLeft : 0;
   const signs = useMemo(() => {
-    const maps = consoleSigns(lang);
-    const made = Object.values(maps).map((map) => new THREE.MeshStandardMaterial({ map, roughness: 0.62, metalness: 0.05, emissive: '#fff1dc', emissiveMap: map, emissiveIntensity: 0.3 }));
+    const maps = consoleSigns(lang, unitLabelKey, policyLabelKey);
+    const made = Object.values(maps).map((map, idx) =>
+      new THREE.MeshStandardMaterial({
+        map,
+        roughness: 0.62,
+        metalness: 0.05,
+        emissive: idx === 1 && unitLabelKey > 1 ? '#8ecaff' : idx === 2 && policyLabelKey > 3 ? '#ffbe6b' : '#fff1dc',
+        emissiveMap: map,
+        emissiveIntensity: (idx === 1 && unitLabelKey > 1) || (idx === 2 && policyLabelKey > 3) ? 0.68 : 0.3,
+      }),
+    );
     return { sign: made[0], labels: made[1], policy: made[2] };
-  }, [lang]);
+  }, [lang, unitLabelKey, policyLabelKey]);
   useEffect(
     () => () => {
       for (const m of Object.values(signs)) {
@@ -452,6 +519,8 @@ export const SettleConsole3D: React.FC<SettleConsole3DProps> = ({
 
     // Lamps come back one after another when the lever goes up
     m.relight = m.shut ? 0 : m.relight + dt;
+    m.unitSurge = Math.max(0, m.unitSurge - dt * 1.45);
+    m.policySurge = Math.max(0, m.policySurge - dt * 1.45);
     const t = clock.elapsedTime;
     LAMPS.forEach((_, i) => {
       let want: number;
@@ -460,7 +529,9 @@ export const SettleConsole3D: React.FC<SettleConsole3DProps> = ({
       } else {
         const lit = !m.shut && m.relight > 0.1 + i * 0.09 && (i === 0 ? unitsLeft > 0 : i - 1 < policiesLeft);
         const next = i === 0 ? spends === 'unit' : spends === 'policy' && i === policiesLeft;
-        want = lit ? (next && !reducedMotion ? 0.7 + 0.5 * Math.sin(t * 9) : 0.92) : 0;
+        const extraGlow = i === 0 && unitsLeft > 1 ? 0.36 + (reducedMotion ? 0 : 0.14 * Math.sin(t * 4.5)) : i > 0 && policiesLeft > 3 ? 0.25 : 0;
+        const surgeBoost = i === 0 ? m.unitSurge * 0.95 : m.policySurge * 0.7;
+        want = lit ? (next && !reducedMotion ? 0.7 + 0.5 * Math.sin(t * 9) : 0.92 + extraGlow + surgeBoost) : 0;
       }
       m.level[i] = THREE.MathUtils.damp(m.level[i], want, want > m.level[i] ? 30 : 11, dt);
       const c = m.level[i] < 0.004 ? UNLIT : lamps.colors[i];
