@@ -1,0 +1,415 @@
+/*
+ * Multi-effect & multi-target card dispatch sheet:
+ * Uses the same hanging archival paper (Hung of="page", held_page.webp), printer's ink,
+ * typewriter figures (--typed) and red wax pencil ring (<Ring />) as TutorialOverlay & PauseMenu,
+ * suspended dead-center over the desk to guide the player cleanly through every decision.
+ */
+.choice-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: radial-gradient(
+    ellipse at 50% 48%,
+    rgba(6, 4, 3, 0.7) 0%,
+    rgba(5, 3, 3, 0.52) 55%,
+    rgba(4, 2, 2, 0.36) 100%
+  );
+  outline: none;
+  user-select: none;
+  animation: choiceBackdropIn 150ms ease-out both;
+}
+
+.choice-backdrop[data-leaving] {
+  pointer-events: none;
+  animation: choiceBackdropOut 120ms linear 40ms both;
+}
+
+.choice-backdrop[data-leaving] > .choice-sheet {
+  animation: choicePullUp 170ms cubic-bezier(0.6, 0, 1, 0.7) both;
+}
+
+@keyframes choiceBackdropIn {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes choiceBackdropOut {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes choicePullUp {
+  to {
+    transform: translateY(calc(var(--u) * -90));
+  }
+}
+
+.choice-sheet {
+  --u: max(min(1.14vh, 0.7vw), 7.2px);
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin-left: calc(var(--u) * var(--w) / -2);
+  margin-top: calc(var(--u) * var(--h) / -2 + var(--u) * 2.2);
+  animation-duration: 920ms;
+}
+
+/* Match gritty darkroom warmth via safe CSS filter on the paper photo alone (no Chromium SVG filter-on-scroll glitch) */
+:root[data-visual-style='gritty'] .choice-sheet > .held-part {
+  filter: contrast(1.06) sepia(0.08) brightness(0.95);
+}
+
+.choice-words {
+  font-size: calc(var(--u) * 2.25);
+  font-weight: 600;
+  line-height: 1.46;
+  color: var(--print-ink);
+}
+
+.choice-words:lang(en) {
+  font-size: calc(var(--u) * 2.08);
+  line-height: 1.36;
+}
+
+.choice-words > .print-ink {
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--u) * 4.8) calc(var(--u) * 4.2) calc(var(--u) * 3.2);
+}
+
+/* Top letterhead rule */
+.choice-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.8em;
+  padding-bottom: 0.28em;
+  font-size: 0.86em;
+  line-height: 1.2;
+  white-space: nowrap;
+  border-bottom: calc(var(--u) * 0.56) double;
+}
+
+.choice-kicker {
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--print-red);
+}
+
+.choice-words:lang(en) .choice-kicker {
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.choice-step-tag {
+  font-family: var(--typed);
+  font-size: 0.94em;
+  font-weight: 700;
+  color: #171b2c;
+}
+
+/* Card title & instruction lead */
+.choice-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6em;
+  margin-top: 0.42em;
+}
+
+.choice-title-row h2 {
+  font-size: 1.62em;
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: 0.05em;
+}
+
+.choice-words:lang(en) .choice-title-row h2 {
+  font-size: 1.42em;
+  letter-spacing: 0;
+}
+
+.choice-subtitle {
+  font-family: var(--typed);
+  font-size: 0.78em;
+  font-weight: 700;
+  opacity: 0.74;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.choice-lead {
+  margin-top: 0.28em;
+  padding-bottom: 0.42em;
+  font-size: 0.94em;
+  line-height: 1.42;
+  border-bottom: calc(var(--u) * 0.12) solid rgba(27, 19, 12, 0.55);
+}
+
+/* Status banner / step ledger */
+.choice-ledger {
+  margin-top: 0.45em;
+  padding: 0.34em 0.55em;
+  font-size: 0.88em;
+  line-height: 1.35;
+  border: calc(var(--u) * 0.14) dashed rgba(27, 19, 12, 0.55);
+}
+
+.choice-ledger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+}
+
+.choice-ledger-row + .choice-ledger-row {
+  margin-top: 0.24em;
+  padding-top: 0.24em;
+  border-top: calc(var(--u) * 0.1) dotted rgba(27, 19, 12, 0.38);
+}
+
+.choice-ledger-done {
+  color: #174d28;
+  font-weight: 800;
+}
+
+.choice-ledger-pending {
+  color: var(--print-red);
+  font-weight: 800;
+}
+
+.choice-inline-link {
+  padding: 0.05em 0.25em;
+  font-family: var(--print);
+  font-size: 0.9em;
+  font-weight: 700;
+  color: var(--print-red);
+  text-decoration: underline 0.08em;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.choice-inline-link:is(:hover, :focus-visible) {
+  color: #b4160b;
+  outline: none;
+}
+
+/* Scrollable body containing the archival choice items */
+.choice-body {
+  flex: 1;
+  min-height: 0;
+  margin-top: 0.36em;
+  padding-right: 0.18em;
+  overflow-y: auto;
+  pointer-events: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(88, 64, 42, 0.55) transparent;
+}
+
+.choice-section + .choice-section {
+  margin-top: 0.62em;
+  padding-top: 0.48em;
+  border-top: calc(var(--u) * 0.18) solid rgba(27, 19, 12, 0.45);
+}
+
+.choice-section-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 0.2em;
+  font-size: 0.86em;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: var(--print-red);
+}
+
+.choice-words:lang(en) .choice-section-label {
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+/* Individual paper ledger option button */
+.choice-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.choice-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.16em;
+  width: 100%;
+  padding: 0.52em 0.45em 0.5em 0.35em;
+  text-align: left;
+  color: var(--print-ink);
+  cursor: pointer;
+  outline: none;
+  border-bottom: calc(var(--u) * 0.12) dotted rgba(27, 19, 12, 0.55);
+  transition: background-color 100ms ease;
+}
+
+.choice-item:last-child {
+  border-bottom: none;
+}
+
+.choice-item:is(:hover, :focus-visible):not(:disabled) {
+  background: rgba(142, 28, 20, 0.04);
+}
+
+.choice-item:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.choice-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+}
+
+.choice-item-left {
+  display: flex;
+  align-items: baseline;
+  gap: 0.38em;
+  min-width: 0;
+}
+
+.choice-item-num {
+  flex: none;
+  font-family: var(--typed);
+  font-size: 0.92em;
+  font-weight: 700;
+  color: var(--print-red);
+}
+
+.choice-item-label {
+  position: relative;
+  display: inline-block;
+  padding: 0.08em 0.45em 0.08em 0.25em;
+  margin-left: -0.22em;
+  font-size: 1.1em;
+  font-weight: 900;
+  line-height: 1.24;
+  color: var(--print-ink);
+}
+
+.choice-item-label .red-ring {
+  visibility: hidden;
+  inset: -12% -6% -12% -4%;
+  width: 110%;
+  height: 124%;
+}
+
+.choice-item:is(:hover, :focus-visible):not(:disabled) .choice-item-label {
+  color: var(--print-red);
+}
+
+.choice-item:is(:hover, :focus-visible):not(:disabled) .choice-item-label .red-ring {
+  visibility: visible;
+}
+
+.choice-item-badge {
+  flex: none;
+  padding: 0.06em 0.42em;
+  font-family: var(--typed);
+  font-size: 0.88em;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  color: #171b2c;
+  border: calc(var(--u) * 0.13) solid rgba(23, 27, 44, 0.52);
+  border-radius: calc(var(--u) * 0.32);
+}
+
+.choice-item-badge[data-tone='hot'] {
+  color: var(--print-red);
+  border-color: rgba(142, 28, 20, 0.65);
+}
+
+.choice-item-badge[data-tone='ok'] {
+  color: #174d28;
+  border-color: rgba(23, 77, 40, 0.62);
+}
+
+.choice-item-desc {
+  padding-left: 1.55em;
+  font-size: 0.88em;
+  font-weight: 600;
+  line-height: 1.38;
+  color: #36271c;
+}
+
+.choice-item-desc[data-emphasis='true'] {
+  font-weight: 800;
+  color: var(--print-red);
+}
+
+/* Selected shield card strip in swap step 2 */
+.choice-picked-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+  padding: 0.36em 0.52em;
+  margin-bottom: 0.38em;
+  border: calc(var(--u) * 0.16) solid rgba(27, 19, 12, 0.6);
+}
+
+.choice-picked-box strong {
+  font-size: 1.02em;
+  font-weight: 900;
+}
+
+/* Footer navigation */
+.choice-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8em;
+  margin-top: auto;
+  padding-top: 0.42em;
+  border-top: calc(var(--u) * 0.16) solid rgba(27, 19, 12, 0.68);
+}
+
+.choice-foot-btn {
+  padding: 0.25em 0.3em;
+  font-family: var(--print);
+  font-size: 0.94em;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--print-ink);
+  text-decoration: underline 0.08em transparent;
+  text-underline-offset: 0.28em;
+  cursor: pointer;
+}
+
+.choice-foot-btn:is(:hover, :focus-visible) {
+  color: var(--print-red);
+  text-decoration-color: currentColor;
+  outline: none;
+}
+
+.choice-foot-btn kbd {
+  margin-left: 0.22em;
+  font-family: var(--typed);
+  font-size: 0.86em;
+  opacity: 0.8;
+}
+
+.choice-foot-hint {
+  font-family: var(--typed);
+  font-size: 0.78em;
+  font-weight: 700;
+  opacity: 0.68;
+}
+
+:root[data-reduced-motion='true'] .choice-backdrop,
+:root[data-reduced-motion='true'] .choice-sheet {
+  animation: none !important;
+}
