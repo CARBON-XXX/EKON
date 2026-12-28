@@ -35,10 +35,10 @@ interface Key {
 }
 
 /** The middle of each row of keys, and the bank that they lie in; the same numbers as in scripts/build_held_things.py */
-const ROWS = [-26.6, -15.2, -3.8, 7.6, 19.0];
+const ROWS = [-28.0, -18.4, -8.8, 0.8, 10.4, 20.0];
 const BANK = [-19.0, 47.5] as const;
 const GAP = 0.9;
-const HIGH = 8.0;
+const HIGH = 7.0;
 
 /** An iron panel with a bank of keys for each setting: one key of a bank is always down, and it is lit */
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -59,7 +59,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const en = lang === 'en';
   const say = (zh: string, english: string) => (en ? english : zh);
 
-  const styleKeys: Key[] = (['clean', 'gritty'] as const).map((style) => {
+  const styles: Key[] = (['gritty', 'clean'] as const).map((style) => {
     const meta = getVisualStyleMeta(style);
     return {
       testId: `settings-style-${style}`,
@@ -139,48 +139,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }),
   );
   const banks = [
+    { name: say('画风', 'Art style'), keys: styles },
     { name: say('画面品质', 'Graphics'), keys: quality },
     { name: say('帧率上限', 'Frame rate'), keys: frames },
     { name: say('声音', 'Sound'), keys: sound },
     { name: say('语言', 'Language'), keys: language },
     { name: say('动态效果', 'Motion'), keys: motion },
   ];
-  const allKeys = [...styleKeys, ...banks.flatMap((b) => b.keys)];
-  const note = allKeys.find((k) => k.testId === asked) ?? styleKeys.find((k) => k.down) ?? quality.find((k) => k.down);
+  const note = banks.flatMap((b) => b.keys).find((k) => k.testId === asked) ?? styles.find((k) => k.down);
 
   return (
     <Held open={open} label={say('系统设置', 'System Settings')} picture="panel" testId="settings-modal" className="held-over" onClose={onClose}>
       <Print on="title" ink="flat" className="panel-title">
-        <div className="panel-title-head">
-          <h2>{say('系统设置', 'Settings')}</h2>
-          {!en && <small>Settings</small>}
-        </div>
-        <div className="panel-style-bank" role="radiogroup" aria-label={say('画面风格', 'Visual style')}>
-          <span className="panel-style-label">{say('风格', 'Style')}</span>
-          <div className="panel-style-switch">
-            {styleKeys.map((k) => (
-              <button
-                key={k.testId}
-                type="button"
-                role="radio"
-                aria-checked={k.down}
-                data-down={k.down || undefined}
-                className="panel-style-key"
-                data-testid={k.testId}
-                onPointerEnter={() => setAsked(k.testId)}
-                onPointerLeave={() => setAsked(null)}
-                onFocus={() => setAsked(k.testId)}
-                onClick={k.press}
-              >
-                {k.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <h2>{say('系统设置', 'Settings')}</h2>
+        {!en && <small>Settings</small>}
       </Print>
       <Print on="face" ink="flat" className="panel-face">
         {banks.map(({ name }, row) => (
-          <span key={row} className="held-place panel-label" style={place(-46.3, ROWS[row] - 3.3, 24.6, 6.6)}>
+          <span key={row} className="held-place panel-label" style={place(-46.3, ROWS[row] - 2.95, 24.6, 5.9)}>
             {name}
           </span>
         ))}

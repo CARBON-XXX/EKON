@@ -74,8 +74,8 @@ export const ALL_PLAYER_DECK_CARDS: CatalogCardId[] = [
 
 export const RANDOM_STAGE_COUNT_MIN = 1;
 export const RANDOM_STAGE_COUNT_MAX = 3;
-export const RANDOM_SUBTURN_COUNT_MIN = 3;
-export const RANDOM_SUBTURN_COUNT_MAX = 8;
+export const RANDOM_SUBTURN_COUNT_MIN = 2;
+export const RANDOM_SUBTURN_COUNT_MAX = 9;
 
 export function isRandomMode(mode?: GameMode): boolean {
   return mode === 'random' || mode === 'free';
@@ -85,7 +85,7 @@ export function isRandomMode(mode?: GameMode): boolean {
  * Returns the ordered playable stages for a country & mode.
  * Argentina runs the expanded 4-stage historical campaign (9T+6T+4T+2T);
  * Germany runs 4 stages (6T+5T+5T+7T); Zimbabwe runs 3 stages (5T+3T+6T);
- * Ekon Land random mode rolls 1–3 stages (each with 3–8 subturns) per run when `randomCampaign` is provided.
+ * Ekon Land random mode rolls 1–3 stages (each with 2–9 subturns) per run when `randomCampaign` is provided.
  */
 export function getAvailableStages(
   country: CountryId,
@@ -902,17 +902,20 @@ interface RandomStageBlueprint {
   };
   inflationCurve: number[];
   opening: RandomBeatTemplate;
+  /** Seven beats for the longest stage; the last one always leads into the finale from 8 turns on */
   middle: RandomBeatTemplate[];
   finale: RandomBeatTemplate;
 }
 
 const RANDOM_PRESSURE_CURVES: Record<number, { baseP: number; targetP: number; maxControlP: number; ramp: number[] }> = {
+  2: { baseP: 42, targetP: 16, maxControlP: 26, ramp: [0, 21] },
   3: { baseP: 54, targetP: 16, maxControlP: 26, ramp: [0, 22, 26] },
   4: { baseP: 56, targetP: 16, maxControlP: 26, ramp: [0, 24, 25, 26] },
   5: { baseP: 60, targetP: 16, maxControlP: 26, ramp: [0, 19, 21, 23, 26] },
   6: { baseP: 63, targetP: 17, maxControlP: 27, ramp: [0, 17, 19, 21, 23, 26] },
-  7: { baseP: 65, targetP: 17, maxControlP: 27, ramp: [0, 16, 17, 19, 20, 22, 25] },
-  8: { baseP: 68, targetP: 18, maxControlP: 28, ramp: [0, 15, 16, 18, 20, 21, 23, 26] },
+  7: { baseP: 67, targetP: 17, maxControlP: 27, ramp: [0, 17, 18, 20, 22, 24, 27] },
+  8: { baseP: 71, targetP: 18, maxControlP: 28, ramp: [0, 17, 18, 20, 22, 23, 25, 28] },
+  9: { baseP: 74, targetP: 18, maxControlP: 28, ramp: [0, 17, 18, 20, 22, 24, 25, 27, 30] },
 };
 
 const RANDOM_STAGE_BLUEPRINTS: Record<1 | 2 | 3, RandomStageBlueprint> = {
@@ -1014,6 +1017,19 @@ const RANDOM_STAGE_BLUEPRINTS: Record<1 | 2 | 3, RandomStageBlueprint> = {
         shock: { ms: 2, piE: 6, res: -2 },
         spawnEnemyId: 'em_shadow_mint',
         spawnEnemyIds: ['em_shadow_mint', 'em_credit_downgrade'],
+      },
+      {
+        headlineZh: '工资谈判',
+        headlineEn: 'Wage Talks Under Index Pressure',
+        recordZh: '指数化工资条款带动成本再定价',
+        recordEn: 'Indexed wage deals reprice costs',
+        bodyZh:
+          '工会要求工资随物价逐月调整，企业把新增成本写进下一轮报价，通胀惯性由此固化。请在稳定预期与保住就业之间取舍，别让一次让步变成长期的指数化条款。',
+        bodyEn:
+          'Unions press for monthly indexation and firms fold the added cost into their next price lists, hardening inflation inertia. Weigh credible expectations against jobs before a single concession becomes permanent indexation.',
+        shock: { piE: 5, ms: 1 },
+        spawnEnemyId: 'em_wage_price_spiral',
+        spawnEnemyIds: ['em_wage_price_spiral', 'em_policy_gridlock'],
       },
       {
         headlineZh: '收紧前夜',
@@ -1144,6 +1160,19 @@ const RANDOM_STAGE_BLUEPRINTS: Record<1 | 2 | 3, RandomStageBlueprint> = {
         spawnEnemyIds: ['em_credit_crunch', 'em_panic_rumor'],
       },
       {
+        headlineZh: '评级下调',
+        headlineEn: 'Rating Cut and Refinancing Gap',
+        recordZh: '主权评级下调与再融资缺口',
+        recordEn: 'Sovereign downgrade & refinancing gap',
+        bodyZh:
+          '评级机构下调主权评级，到期债务的续借成本随之抬升，银行持有的国债账面缩水。请安排好债务重组与准备金补充的先后，避免财政缺口与银行缺口相互拖累。',
+        bodyEn:
+          'A sovereign downgrade lifts the cost of rolling over maturing debt and marks down the bonds banks hold. Sequence restructuring and reserve top-ups carefully so the fiscal gap and the banking gap do not drag each other down.',
+        shock: { rp: 3, slf: -1, dep: -2 },
+        spawnEnemyId: 'em_credit_downgrade',
+        spawnEnemyIds: ['em_credit_downgrade', 'em_margin_call'],
+      },
+      {
         headlineZh: '汇市试压',
         headlineEn: 'Exchange Defense Before Finale',
         recordZh: '终局前夕的做空试探与流动性考',
@@ -1272,6 +1301,19 @@ const RANDOM_STAGE_BLUEPRINTS: Record<1 | 2 | 3, RandomStageBlueprint> = {
         spawnEnemyIds: ['em_capital_strike', 'em_vulture_fund'],
       },
       {
+        headlineZh: '库存见底',
+        headlineEn: 'Depleted Inventories and Idle Lines',
+        recordZh: '库存耗尽与产线减班同步出现',
+        recordEn: 'Depleted stocks & idle production lines',
+        bodyZh:
+          '前期囤积的原料消耗殆尽，补库又受制于信贷与外汇，工厂开始减班。此时单靠压低需求只会加深衰退，请兼顾供给修复与物价锚点，为收官回合留出产出余量。',
+        bodyEn:
+          'Stockpiled inputs run out while credit and foreign exchange limit restocking, so factories cut shifts. Squeezing demand alone would only deepen the slump; repair supply alongside the price anchor and keep output in reserve for the finale.',
+        shock: { piE: 4, res: -2, dlf: 1 },
+        spawnEnemyId: 'em_supply_bottleneck',
+        spawnEnemyIds: ['em_supply_bottleneck', 'em_credit_crunch'],
+      },
+      {
         headlineZh: '总攻前奏',
         headlineEn: 'Final Pressure Surge Ahead',
         recordZh: '滞胀收官前的最后波次缓冲',
@@ -1318,8 +1360,9 @@ function selectRandomBeatTemplate(
 ): RandomBeatTemplate {
   if (subturn <= 1) return bp.opening;
   if (subturn >= turnCount) return bp.finale;
-  const midIdx = Math.min(bp.middle.length - 1, Math.max(0, subturn - 2));
-  return bp.middle[midIdx];
+  const eve = bp.middle.length - 1;
+  if (turnCount >= eve + 2 && subturn === turnCount - 1) return bp.middle[eve];
+  return bp.middle[Math.min(eve, Math.max(0, subturn - 2))];
 }
 
 function sampleInflationRef(curve: number[], turnCount: number): number[] {

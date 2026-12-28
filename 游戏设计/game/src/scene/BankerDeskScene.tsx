@@ -39,6 +39,7 @@ import { Shredder3D } from './Shredder3D';
 import type { ActiveShredSequence } from './useShredderController';
 import type { TelegramText } from '../components/telegramFace';
 import { Telegram3D } from './Telegram3D';
+import { HeldCard3D } from './HeldCard3D';
 import { VitalPedestals } from './VitalPedestals';
 import { BattlefieldSlots } from './BattlefieldSlots';
 import { HandArc3D } from './HandArc3D';
@@ -202,6 +203,8 @@ export interface BankerDeskSceneProps {
   /** Bent over the telegram, to read it */
   leaning?: boolean;
   onPickTelegram?: () => void;
+  /** Card of the table under the pointer. In the full version a copy of it is held up to be read */
+  boardCard?: { cardId: CardId; instanceId: string | null } | null;
   canDiscard?: boolean;
   onToggleDiscard?: () => void;
   discarding?: boolean;
@@ -607,6 +610,7 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
   telegram = null,
   leaning = false,
   onPickTelegram,
+  boardCard = null,
   canDiscard = false,
   onToggleDiscard,
   discarding = false,
@@ -1289,6 +1293,18 @@ export const BankerDeskScene: React.FC<BankerDeskSceneProps> = ({
                 lang={lang}
                 reducedMotion={reducedMotion}
                 onPick={isAnimating || leaning ? undefined : onPickTelegram}
+              />
+            )}
+
+            {!attractMode && graphicsSettings.visualStyle === 'gritty' && (
+              <HeldCard3D
+                state={state}
+                cardId={boardCard?.cardId ?? null}
+                instanceId={boardCard?.instanceId ?? null}
+                lang={lang}
+                practice={practice}
+                reducedMotion={reducedMotion}
+                besideCharts={clipboardOpen}
               />
             )}
 

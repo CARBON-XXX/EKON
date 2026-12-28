@@ -56,6 +56,7 @@ import {
   type AllyTargetModalMode,
   type TargetDraftState,
 } from './components/AllyTargetModal';
+import { ChartZoomModal } from './components/ChartZoomModal';
 import { RegimeReplaceModal } from './components/RegimeReplaceModal';
 import { PhaseTransitionModal } from './components/PhaseTransitionModal';
 import { OutcomeModal } from './components/OutcomeModal';
@@ -280,6 +281,7 @@ export const App: React.FC = () => {
   const [clipboardTab, setClipboardTab] = useState<ClipboardTab>('macro_dual');
   const [macroFocus, setMacroFocus] = useState<MacroDualFocus>('money_market');
   const [pinnedByUser, setPinnedByUser] = useState<boolean>(false);
+  const [zoomOpen, setZoomOpen] = useState<boolean>(false);
   const pinnedByUserRef = useRef<boolean>(false);
   pinnedByUserRef.current = pinnedByUser;
   const [isHoveringPaper, setIsHoveringPaper] = useState<boolean>(false);
@@ -1189,7 +1191,7 @@ export const App: React.FC = () => {
       return;
     }
 
-    if (effectiveClipboardOpen || isHoveringPaper) {
+    if (effectiveClipboardOpen || isHoveringPaper || zoomOpen) {
       if (hoverCloseTimerRef.current !== null) {
         window.clearTimeout(hoverCloseTimerRef.current);
         hoverCloseTimerRef.current = null;
@@ -1221,6 +1223,7 @@ export const App: React.FC = () => {
     liveBoardCardId,
     liveBoardInstanceId,
     isHoveringPaper,
+    zoomOpen,
     validations,
     clearRetainedInspect,
   ]);
@@ -2329,7 +2332,8 @@ export const App: React.FC = () => {
   /** Esc and the right mouse button take back the last thing that was opened. False when there is nothing left to close. */
   const handleStepBack = useCallback((): boolean => {
     if (shredder.shredding) return true;
-    if (discarding) shredder.cancelDiscard();
+    if (zoomOpen) setZoomOpen(false);
+    else if (discarding) shredder.cancelDiscard();
     else if (undoSelecting) handleCancelUndo();
     else if (selectedCardUid) {
       const canRollBackDraft =
@@ -2351,6 +2355,7 @@ export const App: React.FC = () => {
     else return false;
     return true;
   }, [
+    zoomOpen,
     discarding,
     undoSelecting,
     handleCancelUndo,
@@ -2379,6 +2384,7 @@ export const App: React.FC = () => {
       }
 
       if (briefingOpen || settingsOpen || menuOpen || (view === 'battle' && !sceneReady)) return;
+      if (zoomOpen && e.key !== 'Escape') return;
 
       if (e.key === 'Escape') {
         if (e.defaultPrevented || e.repeat || view !== 'battle') return;
@@ -2493,6 +2499,7 @@ export const App: React.FC = () => {
     canDiscard,
     shredder,
     handleClickHandCard,
+    zoomOpen,
   ]);
 
   const carryOverPreview = useMemo(() => {
@@ -2720,6 +2727,7 @@ export const App: React.FC = () => {
             telegram={telegramText}
             leaning={readingTelegram}
             onPickTelegram={openBriefing}
+            boardCard={liveBoardCardId ? { cardId: liveBoardCardId, instanceId: liveBoardInstanceId } : null}
             canDiscard={canDiscard}
             onToggleDiscard={canDiscard || discarding ? toggleDiscard : undefined}
             discarding={discarding}
@@ -2853,6 +2861,7 @@ export const App: React.FC = () => {
             onClose={handleCloseClipboard}
             onTabChange={handleClipboardTabChange}
             onMacroFocusChange={handleMacroFocusChange}
+            onOpenZoom={() => setZoomOpen(true)}
             onBoardPointerEnter={handlePaperPointerEnter}
             onBoardPointerLeave={handlePaperPointerLeave}
             historicalRef={stageHistoricalRef}
@@ -2901,6 +2910,16 @@ export const App: React.FC = () => {
             onToggleSpeed={() => sequencer.setSpeed(sequencer.speed === 1 ? 2 : 1)}
             onOpenSettings={handleOpenSettings}
             onReturnHome={handleReturnHome}
+          />
+
+          {/* All the charts at once */}
+          <ChartZoomModal
+            open={zoomOpen}
+            onClose={() => setZoomOpen(false)}
+            state={presentedState}
+            lang={lang}
+            apPreview={activeApPreview}
+            historicalRef={stageHistoricalRef}
           />
 
           {/* Unified 5/5 Persistent Board Slot Replacement Modal (Institutions + Regimes/Projects) */}

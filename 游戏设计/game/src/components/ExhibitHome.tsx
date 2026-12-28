@@ -52,7 +52,7 @@ const MODES: Record<'tutorial' | 'historical' | 'random', Mode> = {
     hold: [-22, -4, 44, 46],
     plate: 0,
     title: { zh: '史实模拟', en: 'Historical Simulation' },
-    line: { zh: '按历史时期选择国家剧本', en: 'Country scenarios, 1914–2019' },
+    line: { zh: '按历史时期选择国家剧本', en: 'Country scenarios, 1914–2026' },
     touch: () => audioDirector.playCardHover(0),
     take: () => audioDirector.playPageFlip(),
   },
@@ -62,7 +62,7 @@ const MODES: Record<'tutorial' | 'historical' | 'random', Mode> = {
     hold: [35, -7, 44, 49],
     plate: 57.55,
     title: { zh: '随机模拟', en: 'Random Simulation' },
-    line: { zh: 'Ekon Land 全牌池真随机推演', en: 'Ekon Land · Shuffled full-deck sandbox' },
+    line: { zh: '1–3 大回合，每个 2–9 小回合', en: '1–3 rounds of 2–9 turns each' },
     touch: () => audioDirector.playDealerTick(),
     take: () => audioDirector.playDealerShot(),
   },
@@ -129,10 +129,7 @@ export const ExhibitHome: React.FC<ExhibitHomeProps> = ({
           })}
         </nav>
         <footer className="site-foot">
-          <p className="site-name">
-            {en ? 'Economic Kinetics of Nations' : '国家经济动力学'}
-            <span>{en ? 'Offline edition' : '离线版'}</span>
-          </p>
+          <p className="site-name">{en ? 'Economic Kinetics of Nations' : '国家经济动力学'}</p>
           <SiteTools page="home" {...{ lang, audioMode, onToggleLang, onCycleAudio, onOpenSettings }}>
             <button type="button" className="site-word" onClick={() => setDialog('library')} data-testid="menu-btn-library" data-sound="off">
               {en ? 'Card library' : '卡牌库'}
@@ -167,8 +164,8 @@ export const ExhibitHome: React.FC<ExhibitHomeProps> = ({
               <h2>{en ? 'How to Play' : '玩法说明'}</h2>
               <p>
                 {en
-                  ? 'Each stage follows the history of the country, one turn for every period. Playing a policy card spends the indicator shown on its seal while updating the live Money Market, Bank T-Account, and Loanable Funds models.'
-                  : '每个阶段照着这个国家的历史往下走，一段时期就是一个回合。打出政策牌会直接扣减对应指标，同时实时更新货币市场、银行资产负债表与可贷资金模型。'}
+                  ? 'Each stage follows the history of the country, one turn for every period: from 2 turns to 9. Cards with a gold edge are what the country really did, and always come to your hand in their turn. Playing a policy card spends the indicator shown on its seal while updating the live Money Market, Bank T-Account, and Loanable Funds models.'
+                  : '每个阶段照着这个国家的历史往下走，一段时期就是一个回合，短的 2 回合，长的 9 回合。金边的牌是当年真正用过的政策，到了那个回合必定抽到。打出政策牌会直接扣减对应指标，同时实时更新货币市场、银行资产负债表与可贷资金模型。'}
               </p>
               <h3>{en ? 'Core rules' : '核心规则'}</h3>
               <ul>

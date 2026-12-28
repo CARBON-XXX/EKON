@@ -1,6 +1,6 @@
 import type { PracticeView } from '../data/practiceDesk';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import type {
   CardInstance,
@@ -18,17 +18,18 @@ import { CARD_CATALOG } from '../engine/cards';
 import { isHistoricalEventCard } from '../engine/argentinaCampaign';
 import { audioDirector } from '../audio/AudioDirector';
 import { Card3D } from './Card3D';
+import { handReadLimitX } from './chartRoom';
 import { getOrCreateUndoCardTexture, releaseCardTexture, retainCardTexture } from './CardTextureCache';
 import { useHandDeal } from './handDeal';
 import { getShredderThroatWorldPos, SHREDDER_ROT_Y } from './Shredder3D';
 import {
   getHandReadPose,
+  getHandSize,
   getHandSlotPose,
   getHandSlotSpacing,
-  HAND_READ_SCALE,
-  HAND_REST_SCALE,
   type ManualCameraView,
 } from './spatialAnchors';
+import { useTableVisualStyle } from './tablePictures';
 
 export interface HandArc3DProps {
   practice?: PracticeView;
@@ -126,6 +127,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
   speed = 1,
   lang,
   cameraMode,
+  clipboardOpen = false,
   isAnimating,
   hoveredUid,
   selectedUid,
@@ -144,6 +146,8 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
 }) => {
   const [rejectMap, setRejectMap] = useState<Record<string, number>>({});
   const [dragVisual, setDragVisual] = useState<ActiveDragVisual | null>(null);
+  /** The full version holds the card up to be read; the simple one enlarges it in a panel */
+  const heldUp = useTableVisualStyle() === 'gritty';
   const [undoHovered, setUndoHovered] = useState(false);
 
   const previewTap = useRef<string | null>(null);
@@ -357,6 +361,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
     uids,
     newUids: turnDeal?.uids,
     overflow,
+    displaced: turnDeal?.displaced,
     slotCount: totalCount,
     handKey,
     open: !isAnimating && !isHandHidden && !dealHold,
@@ -374,6 +379,13 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
       : hand.findIndex((c) => c.uid === (dragVisual?.uid ?? hoveredUid ?? selectedUid));
 
   const spacing = getHandSlotSpacing(totalCount);
+  const size = getHandSize();
+  // The charts hang on the right: a card held up makes room for them
+  const view = useThree((s) => s.size);
+  const readLimit = useMemo(
+    () => (heldUp && clipboardOpen ? handReadLimitX(view.width, view.height) : Infinity),
+    [heldUp, clipboardOpen, view.width, view.height],
+  );
 
   const computeDraggedWorldPos = (
     base: [number, number, number],
@@ -385,7 +397,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
     const downward = Math.min(0, dyPx);
     const liftY = THREE.MathUtils.clamp(upward * 0.0082 + downward * 0.002, -0.18, 1.55);
     const fwdZ = THREE.MathUtils.clamp(upward * 0.0115, 0, 2.35);
-    return [base[0] + worldDx, base[1] + 0.48 + liftY, base[2] - 0.32 - fwdZ];
+    return [base[0] + worldDx, base[1] + (heldUp ? 0.74 : 0.48) + liftY, base[2] + (heldUp ? 0.1 : -0.32) - fwdZ];
   };
 
   return (
@@ -400,7 +412,7 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
             disableRaycast
             position={[0, -6, 7.8]}
             rotation={[0, 0, 0]}
-            scale={HAND_REST_SCALE}
+            scale={size.rest}
             flight={deal.flightOf(card.uid)}
           />
         ) : null,
@@ -490,22 +502,22 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
           } else {
             const read = getHandReadPose(idx, totalCount);
             if (active) {
-              visualPos = [visualX, read.position[1], read.position[2]];
+              visualPos = [heldUp ? Math.min(read.position[0], readLimit) : visualX, read.position[1], read.position[2]];
               visualRot = read.rotation;
-              cardScale = HAND_READ_SCALE;
+              cardScale = size.read;
             } else if (isMarkedForShred) {
               // Marked cards stay visibly stepped forward out of the fan with their crimson 'X' clearly readable
               visualPos = [visualX, restY + 0.28, restZ - 0.16];
               visualRot = [rest.rotation[0] * 0.65, rest.rotation[1] * 0.5, rest.rotation[2] * 0.45];
-              cardScale = HAND_REST_SCALE * 1.045;
+              cardScale = size.rest * 1.045;
             } else {
               visualPos = [visualX, restY, restZ];
               visualRot = rest.rotation;
-              cardScale = HAND_REST_SCALE;
+              cardScale = size.rest;
             }
           }
-          // Stationary column matching GitHub EKON hit area so hover/click stays effortless
-          hitPos = [staticX, restY + 0.22, restZ + 0.06];
+          // Its column stands still; while the card is held up the column reaches up to it, so that moving onto it does not drop it
+          hitPos = [staticX, restY + (heldUp ? (active ? 0.52 : 0.12) : 0.22), restZ + 0.06];
           hitRot = [-0.28, 0, 0];
         }
 
@@ -719,8 +731,8 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
           window.addEventListener('contextmenu', onWinCancel);
         };
 
-        const hitWidth = Math.max(0.76, spacing * 0.96);
-        const hitHeight = 1.74;
+        const hitWidth = heldUp ? spacing * 0.98 : Math.max(0.76, spacing * 0.96);
+        const hitHeight = heldUp ? (active ? 2.3 : 1.5) : 1.74;
         const hitboxDisabled = isAnimating || isHandHidden || isWaiting || practice?.guiding;
         const cardSmoothLambda = isDraggingThis
           ? DRAG_FOLLOW_LAMBDA
@@ -855,13 +867,15 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
             cardScale = dragVisual.ready ? 1.02 : 0.96;
           } else {
             const read = getHandReadPose(idx, totalCount);
-            visualPos = activeUndo
-              ? [visualX, read.position[1], read.position[2]]
-              : [visualX, restY, restZ];
-            visualRot = activeUndo ? read.rotation : rest.rotation;
-            cardScale = activeUndo ? HAND_READ_SCALE : HAND_REST_SCALE;
+            // It says one word: a short lift is enough
+            const lifted: [number, number, number] = heldUp
+              ? [visualX, restY + 0.4, restZ + 0.1]
+              : [visualX, read.position[1], read.position[2]];
+            visualPos = activeUndo ? lifted : [visualX, restY, restZ];
+            visualRot = activeUndo ? [-0.26, 0, 0] : rest.rotation;
+            cardScale = activeUndo ? (heldUp ? 0.74 : size.read) : size.rest;
           }
-          hitPos = [staticX, restY + 0.22, restZ + 0.06];
+          hitPos = [staticX, restY + (heldUp ? 0.12 : 0.22), restZ + 0.06];
           hitRot = [-0.28, 0, 0];
         }
 
@@ -1028,8 +1042,8 @@ export const HandArc3D: React.FC<HandArc3DProps> = ({
           window.addEventListener('contextmenu', onWinCancel);
         };
 
-        const hitWidth = Math.max(0.76, spacing * 0.96) + 0.1;
-        const hitHeight = 1.74;
+        const hitWidth = heldUp ? spacing * 0.98 : Math.max(0.76, spacing * 0.96) + 0.1;
+        const hitHeight = heldUp ? 1.5 : 1.74;
         const hitboxDisabled = discarding || isAnimating || isHandHidden || deal.dealing;
 
         return (
@@ -1125,6 +1139,7 @@ function DiscardDrop({
   lang: LanguageMode;
 }) {
   const start = getHandReadPose(event.source?.slotIndex ?? 0, slotCount).position;
+  const size = getHandSize().read;
   const above = getShredderThroatWorldPos(1.36);
   const mouth = getShredderThroatWorldPos(0.76);
   const elapsed = useRef(0);
@@ -1146,7 +1161,7 @@ function DiscardDrop({
       disableRaycast
       position={start}
       rotation={[-0.26, 0, 0]}
-      scale={HAND_READ_SCALE}
+      scale={size}
       flight={(mesh) => {
         const t = elapsed.current;
         if (t <= 0.24) {
@@ -1162,7 +1177,7 @@ function DiscardDrop({
             THREE.MathUtils.lerp(0, SHREDDER_ROT_Y, u),
             -0.22 * Math.sin(u * Math.PI),
           );
-          mesh.scale.setScalar(THREE.MathUtils.lerp(HAND_READ_SCALE, 0.56, u));
+          mesh.scale.setScalar(THREE.MathUtils.lerp(size, 0.56, u));
         } else {
           const feed = THREE.MathUtils.clamp((t - 0.24) / 0.38, 0, 1);
           // Stepped mechanical roller-bite intake with crisp blade jitter

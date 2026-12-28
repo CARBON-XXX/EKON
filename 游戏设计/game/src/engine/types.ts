@@ -852,7 +852,7 @@ export interface TurnWardFlags {
 export interface RandomCampaignPlan {
   /** Rolled total number of major chapters (stages) for this random run: 1, 2, or 3 */
   totalStages: 1 | 2 | 3;
-  /** Rolled subturn count for each major chapter (length === totalStages), each independently in 3..8 */
+  /** Rolled subturn count for each major chapter (length === totalStages), each independently in 2..9 */
   stageTurnCounts: number[];
 }
 
@@ -888,7 +888,12 @@ export interface GameState {
   policyPlaysLeft: number;
   hand: CardInstance[];
   /** Only this batch travels from the dealer. Overflow cards are never playable. */
-  turnDeal?: { uids: string[]; overflow: CardInstance[] };
+  turnDeal?: {
+    uids: string[];
+    overflow: CardInstance[];
+    /** Those in `overflow` that were already in the hand and made room for a guaranteed history card */
+    displaced?: string[];
+  };
   turnDiscards?: { uid: string; afterPlays: number }[];
   drawPile: CatalogCardId[];
   discardPile: CatalogCardId[];
@@ -915,7 +920,7 @@ export interface GameState {
   turnYearLabel: string;
   /** Concrete 2-3 enemy cards incoming on the next subturn wave (empty on last turn) */
   nextEnemyWavePreview: EnemyWavePreviewItem[];
-  /** Seeded random-mode campaign blueprint (1..3 major chapters, each 3..8 subturns) */
+  /** Seeded random-mode campaign blueprint (1..3 major chapters, each 2..9 subturns) */
   randomCampaign?: RandomCampaignPlan;
   /** Seeded per-turn random enemy waves for Ekon Land random mode (1 entry per subturn) */
   randomEnemyWaves?: EnemyMinionCardId[][];

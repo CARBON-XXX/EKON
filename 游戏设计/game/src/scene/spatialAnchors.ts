@@ -1,4 +1,5 @@
 import type { EventEntityRef, GameState, StatKey } from '../engine/types';
+import { getActiveVisualStyle, type VisualStyle } from '../settings/graphicsSettings';
 
 export type ManualCameraView = 'overview' | 'tabletop' | 'statues' | 'enemy_hq';
 
@@ -736,14 +737,25 @@ export function resolveEntityWorldPos(
 }
 
 // =============================================================================
-// HAND FAN LAYOUT (2x panel area, balanced for both 5-card and 10-card hands)
+// HAND FAN LAYOUT (shared by the live hand, the deal, in-place curse incineration and curse entry close-up)
 // =============================================================================
 
-export const HAND_REST_SCALE = 0.6;
-/** The fan sits low and left of the middle for <=6 slots so lever/telegram/gauges stay clear. */
+export interface HandSize {
+  /** A card in the fan */
+  rest: number;
+  /** A card that is looked at */
+  read: number;
+}
+const HAND_SIZES: Record<VisualStyle, HandSize> = {
+  // Held up before the eyes and read there: there is no panel beside it
+  gritty: { rest: 0.66, read: 1.02 },
+  // Lifted a little out of the fan, clear below the panel that enlarges it
+  clean: { rest: 0.6, read: 0.72 },
+};
+export const getHandSize = (): HandSize => HAND_SIZES[getActiveVisualStyle()];
+
+/** The fan sits low and left of the middle: the lever, the telegram and the gauges stay in view beside it */
 export const HAND_CENTER_X = -0.35;
-/** Enlarged hover card lifts cleanly above the rest fan while staying clear below the central inspector. */
-export const HAND_READ_SCALE = 0.72;
 
 export interface HandSlotPose {
   position: [number, number, number];
@@ -752,26 +764,37 @@ export interface HandSlotPose {
 
 /** `slotCount` includes the permanent undo card when it is on screen. */
 export function getHandSlotSpacing(slotCount: number): number {
-  return Math.min(0.62, 3.65 / Math.max(1, slotCount - 1));
+  const gaps = Math.max(1, slotCount - 1);
+  if (getActiveVisualStyle() === 'clean') return Math.min(0.62, 3.65 / gaps);
+  return slotCount > 7 ? 3.6 / gaps : slotCount === 7 ? 0.53 : slotCount === 6 ? 0.6 : slotCount === 5 ? 0.68 : 0.76;
 }
 
 export function getHandSlotPose(index: number, slotCount: number): HandSlotPose {
   const offset = index - (slotCount - 1) / 2;
-  const arc = offset * Math.min(1, 5 / Math.max(1, slotCount - 1));
-  const centerX = HAND_CENTER_X + (slotCount > 6 ? Math.min(1, (slotCount - 6) / 4) * 0.28 : 0);
+  const spacing = getHandSlotSpacing(slotCount);
+  if (getActiveVisualStyle() === 'clean') {
+    const arc = offset * Math.min(1, 5 / Math.max(1, slotCount - 1));
+    const centerX = HAND_CENTER_X + (slotCount > 6 ? Math.min(1, (slotCount - 6) / 4) * 0.28 : 0);
+    return {
+      position: [centerX + offset * spacing, 1.1 - arc * arc * 0.016, 5.75 + Math.abs(arc) * 0.025],
+      rotation: [-0.29, -arc * 0.028, -arc * 0.05],
+    };
+  }
+  // A full hand is held closer together, not in a deeper arc
+  const arc = offset * Math.min(1, 6 / Math.max(1, slotCount - 1));
+  const centerX = HAND_CENTER_X + Math.min(1, Math.max(0, slotCount - 7) / 4) * 0.2;
   return {
-    position: [
-      centerX + offset * getHandSlotSpacing(slotCount),
-      1.1 - arc * arc * 0.016,
-      5.75 + Math.abs(arc) * 0.025,
-    ],
-    rotation: [-0.29, -arc * 0.028, -arc * 0.05],
+    position: [centerX + offset * spacing, 0.98 - arc * arc * 0.034, 5.75 + Math.abs(arc) * 0.05],
+    rotation: [-0.29, -arc * 0.028, -arc * 0.056],
   };
 }
 
+/** Where a card goes that is looked at */
 export function getHandReadPose(index: number, slotCount: number): HandSlotPose {
   const rest = getHandSlotPose(index, slotCount).position;
-  return { position: [rest[0], rest[1] + 0.09, rest[2] - 0.09], rotation: [-0.26, 0, 0] };
+  return getActiveVisualStyle() === 'clean'
+    ? { position: [rest[0], rest[1] + 0.09, rest[2] - 0.09], rotation: [-0.26, 0, 0] }
+    : { position: [rest[0], 2.27, 6.62], rotation: [-0.22, 0, 0] };
 }
 
 // =============================================================================

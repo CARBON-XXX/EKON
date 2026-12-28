@@ -16,6 +16,7 @@ import { HoldConfirmButton } from './HoldConfirmButton';
 import { VitalReadout } from './BattleHudParts';
 import { CardInspectorLeft } from './CardInspectorLeft';
 import { PointerLabel } from './PointerLabel';
+import { useVisualStyle } from '../settings/useVisualStyle';
 
 export type BattleCameraView = ManualCameraView;
 
@@ -153,6 +154,7 @@ export const BattleHudOverlay: React.FC<BattleHudOverlayProps> = ({
   onTargetShield,
 }) => {
   const isEn = lang === 'en';
+  const heldUp = useVisualStyle() === 'gritty';
   const nameOf = (id: CardId) => {
     const def = CARD_CATALOG[id as CatalogCardId];
     return def ? (isEn ? def.name.en : def.name.zh) : id;
@@ -233,7 +235,8 @@ export const BattleHudOverlay: React.FC<BattleHudOverlayProps> = ({
 
   return (
     <div className="hud-root pointer-events-none fixed inset-0 z-20 select-none" data-away={away || undefined}>
-      <CardInspectorLeft
+      {/* In the full version the card itself is held up instead: scene/HeldCard3D.tsx and the raised card of the hand */}
+      {(flat || !heldUp) && <CardInspectorLeft
         cardId={inspectId}
         hidden={away || isAnimating || Boolean(selectedCardUid || undoSelecting || enemySpotlight)}
         lang={lang}
@@ -258,7 +261,7 @@ export const BattleHudOverlay: React.FC<BattleHudOverlayProps> = ({
         onToggleApClipboard={interactive && !discarding ? onToggleCharts : undefined}
         onInspectorPointerEnter={onInspectorPointerEnter}
         onInspectorPointerLeave={onInspectorPointerLeave}
-      />
+      />}
       {activeUid && !selectedCardUid && !discarding && activeValidation?.playable && !isAnimating && !hint && (
         <div className="hud-ui hud-hint hud-tap">
           <p>{isEn ? 'Tap the card again to play' : '再点一次手牌打出'}</p>

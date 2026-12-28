@@ -22,6 +22,7 @@ import {
 import type { HandPose } from './bankerDeal';
 import { cardDealer } from './cardDealer';
 import { houseLights } from './houseLights';
+import type { VisualStyle } from '../settings/graphicsSettings';
 import { preloadPictures, usePictures, useStyledGLTF, useTableVisualStyle } from './tablePictures';
 import { audioDirector } from '../audio/AudioDirector';
 import {
@@ -97,15 +98,44 @@ const DEFAULT_MESH_RAYCAST: THREE.Object3D['raycast'] = THREE.Mesh.prototype.ray
  * Everything hangs from `shadowEnemyRoot`; the scaled group keeps its V3.4 units so slams and flings land where they did.
  */
 const BOSS_V34_SCALE = 4.0;
-const HEAD_LOCAL_SCALE = 1.21;
-const HAT_LOCAL_SCALE: readonly [number, number, number] = [0.835, 0.77, 0.835];
-const HAT_LOCAL_OFFSET: readonly [number, number, number] = [0, 0.012, 0];
 const COAT_MODEL_SCALE = 1.42;
-const COAT_LOCAL_SCALE: [number, number, number] = [1.26, 1.70, 1.27];
 const HAND_LOCAL_SCALE = 2.58;
 
-const HEAD_REST: [number, number, number] = [0, 1.425, 0.012];
-const COAT_REST: [number, number, number] = [0, 1.005, 0];
+type Vec3 = [number, number, number];
+interface BankerBuild {
+  head: number;
+  headRest: Vec3;
+  hat: Vec3;
+  hatRest: Vec3;
+  coat: Vec3;
+  coatRest: Vec3;
+  /** Half the width, the height and the spread of the smoke at the collar and at the hat; see buildSmoke */
+  collar: Vec3;
+  crown: [x: number, wide: number, y: number, high: number, size: number];
+}
+/** The same man in two builds: broad under a wide brim and bent over the table, or slim and upright */
+const BUILDS: Record<VisualStyle, BankerBuild> = {
+  gritty: {
+    head: 1.38,
+    headRest: [0, 1.24, 0],
+    hat: [1, 1, 1],
+    hatRest: [0, 0, 0],
+    coat: [COAT_MODEL_SCALE, COAT_MODEL_SCALE, COAT_MODEL_SCALE],
+    coatRest: [0, 0.85, 0],
+    collar: [0.17, 0.80, 0.16],
+    crown: [0.17, 0.16, 1.20, 0.26, 0.17],
+  },
+  clean: {
+    head: 1.21,
+    headRest: [0, 1.425, 0.012],
+    hat: [0.835, 0.77, 0.835],
+    hatRest: [0, 0.012, 0],
+    coat: [1.26, 1.70, 1.27],
+    coatRest: [0, 1.005, 0],
+    collar: [0.15, 0.98, 0.20],
+    crown: [0.13, 0.13, 1.36, 0.24, 0.15],
+  },
+};
 
 /**
  * How he sits: both forearms on the table, elbows out, his clock between his hands. His right hand (on the screen's left) lies
@@ -689,6 +719,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   onInspectWave,
 }) => {
   const visualStyle = useTableVisualStyle();
+  const build = BUILDS[visualStyle];
   const isShattered = shattered ?? bossPower <= 0;
   // Contained: he concedes with a nod. Shattered (P = 0): he comes apart instead.
   const isVictory = !isShattered && (outcome === 'clean_victory' || outcome === 'pyrrhic_victory');
@@ -736,15 +767,17 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
       // Between the lapels and up past the jaw, on either side of the face
       collar: buildSmoke(22, 224737, (rng) => {
         const side = rng() * 2 - 1;
-        return [side * 0.15, 0.98 + rng() * 0.20, 0.04 + rng() * 0.10, side * (0.04 + rng() * 0.11), 0.16 + rng() * 0.26, -0.05 * rng(), 0.14 + rng() * 0.14];
+        const [x, y, high] = build.collar;
+        return [side * x, y + rng() * high, 0.03 + rng() * 0.10, side * (0.05 + rng() * 0.12), 0.16 + rng() * 0.26, -0.05 * rng(), 0.15 + rng() * 0.15];
       }),
       // Off the crown and from under the brim
       hat: buildSmoke(12, 104729, (rng) => {
         const side = rng() > 0.5 ? 1 : -1;
-        return [side * (0.13 + rng() * 0.13), 1.36 + rng() * 0.24, -0.08 - rng() * 0.11, side * (0.04 + rng() * 0.12), 0.12 + rng() * 0.22, -0.05, 0.15 + rng() * 0.15];
+        const [x, wide, y, high, size] = build.crown;
+        return [side * (x + rng() * wide), y + rng() * high, -0.10 - rng() * 0.12, side * (0.05 + rng() * 0.14), 0.12 + rng() * 0.22, -0.06, size + rng() * size];
       }),
     };
-  }, []);
+  }, [build]);
 
   // Anatomical pairing across the table: viewer-left (`leftHandRef`) is the Boss's RIGHT hand; viewer-right is Boss's LEFT hand
   const screenLeftHandRig = useMemo(
@@ -757,8 +790,8 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
   );
   const arms = useMemo(() => {
     const coat = new THREE.Object3D();
-    coat.position.set(...COAT_REST);
-    coat.scale.set(...COAT_LOCAL_SCALE);
+    coat.position.set(...build.coatRest);
+    coat.scale.set(...build.coat);
     const restingHand = (at: [number, number, number], turn: typeof LEFT_HAND_REST_ROT) => {
       const hand = new THREE.Object3D();
       hand.position.set(...at);
@@ -772,7 +805,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
       settleBankerArm(right, coat, COAT_MODEL_SCALE, restingHand(LEFT_HAND_REST, LEFT_HAND_REST_ROT)),
       settleBankerArm(left, coat, COAT_MODEL_SCALE, restingHand(RIGHT_HAND_REST, RIGHT_HAND_REST_ROT)),
     ];
-  }, [armGltf.scene, screenLeftHandRig, screenRightHandRig, sleeveMaterials]);
+  }, [armGltf.scene, build, screenLeftHandRig, screenRightHandRig, sleeveMaterials]);
 
   const rootRef = useRef<THREE.Group>(null);
   const dealtCardRefs = useRef<Array<THREE.Group | null>>([]);
@@ -1288,7 +1321,7 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
         shatterShardsRef.current.visible = true;
         shardAssets.mat.opacity = 1 - THREE.MathUtils.smoothstep(shProg, 0.7, 0.98);
         const burstT = (shProg - SHATTER_BREAK) * SHATTER_SEC;
-        const originY = HEAD_REST[1] * BOSS_V34_SCALE;
+        const originY = build.headRest[1] * BOSS_V34_SCALE;
         for (let i = 0; i < shardSeeds.length; i++) {
           const s = shardSeeds[i];
           shardDummy.position.set(
@@ -1321,9 +1354,9 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
 
     if (headRef.current) {
       headRef.current.position.set(
-        HEAD_REST[0] + recoilX,
-        HEAD_REST[1] + bobLocal + attackWave * 0.012 + loomWave * 0.01 - shRetreat * 0.58,
-        HEAD_REST[2] + leanZ,
+        build.headRest[0] + recoilX,
+        build.headRest[1] + bobLocal + attackWave * 0.012 + loomWave * 0.01 - shRetreat * 0.58,
+        build.headRest[2] + leanZ,
       );
       headRef.current.rotation.set(
         0.045 +
@@ -1342,17 +1375,17 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
     if (hatRef.current) {
       // Nothing left to sit on
       hatRef.current.position.set(
-        HAT_LOCAL_OFFSET[0],
-        HAT_LOCAL_OFFSET[1] - 0.30 * shRetreat,
-        HAT_LOCAL_OFFSET[2] + 0.05 * shRetreat,
+        build.hatRest[0],
+        build.hatRest[1] - 0.30 * shRetreat,
+        build.hatRest[2] + 0.05 * shRetreat,
       );
       hatRef.current.rotation.set(0.95 * shRetreat, 0, -0.35 * shRetreat);
     }
     if (coatRef.current) {
       coatRef.current.position.set(
-        COAT_REST[0] + recoilX * 0.5,
-        COAT_REST[1] + bobLocal * 0.5 - shRetreat * 0.52,
-        COAT_REST[2] + leanZ * 0.6,
+        build.coatRest[0] + recoilX * 0.5,
+        build.coatRest[1] + bobLocal * 0.5 - shRetreat * 0.52,
+        build.coatRest[2] + leanZ * 0.6,
       );
       coatRef.current.rotation.set(
         attackWave * 0.06 + loomWave * 0.04 + dealLean * 0.045 - shRetreat * 0.24 + coatBow,
@@ -1360,9 +1393,9 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
         tiltZ * 0.4,
       );
       coatRef.current.scale.set(
-        COAT_LOCAL_SCALE[0],
-        COAT_LOCAL_SCALE[1] * (1 - 0.3 * shRetreat),
-        COAT_LOCAL_SCALE[2],
+        build.coat[0],
+        build.coat[1] * (1 - 0.3 * shRetreat),
+        build.coat[2],
       );
     }
 
@@ -1618,14 +1651,14 @@ export const BlackMistBoss: React.FC<BlackMistBossProps> = ({
         </mesh>
 
         <group scale={BOSS_V34_SCALE}>
-          <group ref={coatRef} position={COAT_REST} scale={COAT_LOCAL_SCALE}>
+          <group ref={coatRef} position={build.coatRest} scale={build.coat}>
             <mesh geometry={nodes.banker_coat.geometry} material={coatMaterial} raycast={NOOP_RAYCAST} />
           </group>
-          <group ref={headRef} position={HEAD_REST} scale={HEAD_LOCAL_SCALE}>
+          <group ref={headRef} position={build.headRest} scale={build.head}>
             <mesh
               ref={hatRef}
-              position={HAT_LOCAL_OFFSET}
-              scale={HAT_LOCAL_SCALE}
+              position={build.hatRest}
+              scale={build.hat}
               geometry={nodes.banker_hat.geometry}
               material={bankerMaterial}
               raycast={NOOP_RAYCAST}

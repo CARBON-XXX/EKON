@@ -966,6 +966,7 @@ export function TrainingGround({
           discardMarkedCount={shredder.markedUids.length}
           shredSequence={shredder.activeSequence}
           onFlat={setFlat}
+          boardCard={!blocked && !discarding && !hover && inspected ? { cardId: inspected, instanceId: inspectedInstanceId } : null}
         />
 
         <BattleHudOverlay

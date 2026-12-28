@@ -5,7 +5,7 @@ import { BEAT } from '../audio/BgmEngine';
 import { ARRIVAL, CARD, FILM, type FilmAct, type FilmScript } from '../data/openingFilm';
 import { callOffFilm, fetchFilm, filmSecondsLeft, releaseFilm } from '../net/delivery';
 import { useShare } from '../net/useShare';
-import type { VisualStyle } from '../settings/graphicsSettings';
+import { DEFAULT_GRAPHICS_SETTINGS, type VisualStyle } from '../settings/graphicsSettings';
 import { filmGrain } from './filmGrain';
 import { Photograph } from './Held';
 import { TelegramSheet } from './TelegramSheet';
@@ -80,7 +80,7 @@ export const OpeningFilm: React.FC<OpeningFilmProps> = ({
   drawn,
   paused,
   reducedMotion,
-  visualStyle = 'clean',
+  visualStyle = DEFAULT_GRAPHICS_SETTINGS.visualStyle,
   flat,
   telegram,
   onAct,

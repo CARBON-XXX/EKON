@@ -6,6 +6,7 @@ import {
   RANDOM_SUBTURN_COUNT_MIN,
   getStageConfig,
   hasNextStage,
+  isHistoricalEventCard,
   isRandomMode,
 } from './argentinaCampaign';
 import {
@@ -345,7 +346,7 @@ function cloneCoreState(state: TurnBaseSnapshot): TurnBaseSnapshot {
     })),
     turnUndoablePlayIds: [...state.turnUndoablePlayIds],
     turnDeal: state.turnDeal
-      ? { uids: [...state.turnDeal.uids], overflow: state.turnDeal.overflow.map((c) => ({ ...c })) }
+      ? { ...state.turnDeal, uids: [...state.turnDeal.uids], overflow: state.turnDeal.overflow.map((c) => ({ ...c })) }
       : undefined,
     turnDiscards: state.turnDiscards ? state.turnDiscards.map((d) => ({ ...d })) : undefined,
     turnWards: state.turnWards ? { ...state.turnWards } : undefined,
@@ -529,6 +530,24 @@ export function getEffectiveBossDamage(state: GameState, bossPowerOverride?: num
 
 function isCurseCardId(cardId: CatalogCardId): cardId is CurseCardId {
   return CARD_CATALOG[cardId].category === 'curse';
+}
+
+/**
+ * Takes what does not fit out of a hand that was just dealt, and returns it. New cards give way first, last one first.
+ * What history really did that turn (the gold-edged cards) is always drawn: it stays, and once only such cards are left
+ * among the new ones, the card kept longest makes room. Curses are never pushed out that way.
+ */
+function trimHandToLimit(state: GameState, dealt: ReadonlySet<string>): CardInstance[] {
+  const guaranteed = (c: CardInstance) => dealt.has(c.uid) && isHistoricalEventCard(state, c.cardId, 'hand');
+  const out: CardInstance[] = [];
+  while (state.hand.length > HAND_LIMIT) {
+    let i = state.hand.length - 1;
+    while (i >= 0 && (!dealt.has(state.hand[i].uid) || guaranteed(state.hand[i]))) i -= 1;
+    if (i < 0) i = state.hand.findIndex((c) => !dealt.has(c.uid) && !isCurseCardId(c.cardId));
+    if (i < 0) i = state.hand.length - 1;
+    out.unshift(...state.hand.splice(i, 1));
+  }
+  return out;
 }
 
 function hasCurseImmunity(state: GameState, curseId: CurseCardId): boolean {
@@ -2197,7 +2216,10 @@ function runTurnStart(state: GameState): void {
     const carried = state.drawPile.find((id) => isCurseCardId(id) && !hasCurseImmunity(state, id));
     if (carried && !fixedIds.includes(carried)) {
       const replace = fixedIds.findIndex(
-        (id) => !isCurseCardId(id) && !script.milestoneCardIds.includes(id),
+        (id) =>
+          !isCurseCardId(id) &&
+          !script.milestoneCardIds.includes(id) &&
+          !isHistoricalEventCard(state, id, 'hand'),
       );
       if (replace !== -1) fixedIds[replace] = carried;
     }
@@ -2228,11 +2250,14 @@ function runTurnStart(state: GameState): void {
   }
 
   // Draw the entire batch before discarding, so a reshuffle cannot deal an overflow card twice.
-  const overflow = state.hand.splice(HAND_LIMIT);
+  const dealt = new Set(state.hand.slice(retained).map((c) => c.uid));
+  const overflow = trimHandToLimit(state, dealt);
   state.discardPile.push(...overflow.map((c) => c.cardId));
+  const displaced = overflow.filter((c) => !dealt.has(c.uid)).map((c) => c.uid);
   state.turnDeal = {
-    uids: state.hand.slice(retained).map((c) => c.uid),
+    uids: state.hand.filter((c) => dealt.has(c.uid)).map((c) => c.uid),
     overflow: [...injectedOverflow, ...overflow],
+    ...(displaced.length > 0 ? { displaced } : {}),
   };
 
   // Reset per-turn staging, undo log, stat baselines, and played-this-turn markers
@@ -2256,7 +2281,7 @@ function runTurnStart(state: GameState): void {
 
 /**
  * Creates the initial GameState for a stage (and executes Subturn 1 TURN_START).
- * In random mode, rolls 1–3 major chapters and 3–8 subturns per chapter unless an
+ * In random mode, rolls 1–3 major chapters and 2–9 subturns per chapter unless an
  * existing `randomCampaign` plan is supplied (e.g. stage transition or stage replay).
  */
 export function createInitialState(

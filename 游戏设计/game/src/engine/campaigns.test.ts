@@ -2,6 +2,7 @@ import {
   CARD_CATALOG, buildDemoJumpState, createInitialState, gameReducer, getAvailableStages, getCountryMapper,
   getStageConfig, getSubturnBriefing, previewCardPlay, round1, transitionToNextStage, transitionToStage2,
 } from './index';
+import { isHistoricalEventCard } from './argentinaCampaign';
 import type { CatalogCardId, CountryId, EnemyMinionCardId, GameState, PlayTargetSelection, StageNumber } from './types';
 import {
   COUNTRY_SCENARIOS, getScenarioOutcome, getStageBannedCardTooltips, getStageSignatureCardTooltips,
@@ -131,6 +132,49 @@ for (const country of countries) {
     }
   }
 }
+
+// What history really did (the gold-edged cards) is drawn in its own turn, whatever is in the way: a hand full of kept
+// cards, or a curse carried over from the stage before. Nothing else in a full hand is given up for it than it needs.
+let guaranteedDraws = 0;
+for (const country of countries) {
+  for (const stage of getAvailableStages(country)) {
+    for (const turn of getStageConfig(stage, country).subturns) {
+      const where = `${country} S${stage}.${turn.subturn}`;
+      const events = turn.historicalEventCardIds ?? [];
+      check(events.length > 0, 'No card marked as real history: ' + where);
+      check(events.every((id) => turn.historicalHand.includes(id)), 'History card outside its own hand: ' + where);
+      const drawn = buildDemoJumpState(stage, turn.subturn, 'A', country);
+      check(events.every((id) => drawn.hand.some((c) => c.cardId === id) && isHistoricalEventCard(drawn, id)), 'Gold edge missing: ' + where);
+      if (turn.subturn === 1) continue;
+
+      for (const kept of [6, 8, 10]) {
+        for (const curse of [false, true]) {
+          const before = structuredClone(buildDemoJumpState(stage, turn.subturn - 1, 'A', country));
+          before.stats = { CT: 95, FS: 95, RO: 95 };
+          before.enemyMinions = [];
+          before.playerOngoing = [];
+          before.completedProjectIds = [];
+          before.hand = Array.from({ length: kept }, (_, i) => ({ uid: `kept_${i}`, cardId: 'gl_clearing_house' as const }));
+          if (curse) before.drawPile.unshift('curse_capital_flight');
+          const after = gameReducer(before, { type: 'END_TURN' });
+          check(after.outcome === 'ongoing' && after.subturn === turn.subturn, 'Could not reach ' + where + ' got ' + after.outcome);
+          check(after.hand.length <= 10, 'Hand limit broken: ' + where);
+          for (const id of events) {
+            check(
+              after.hand.some((c) => c.cardId === id && after.turnDeal!.uids.includes(c.uid)),
+              `${id} was not drawn in ${where} with ${kept} cards kept${curse ? ' and a curse waiting' : ''}`,
+            );
+          }
+          const gone = kept - after.hand.filter((c) => c.uid.startsWith('kept_')).length;
+          check(gone <= Math.max(0, kept + events.length - 10) + (after.turnDeal!.overflow.length > 5 ? 1 : 0), `Too many kept cards lost in ${where}: ${gone}`);
+          check(gone === (after.turnDeal!.displaced?.length ?? 0), 'Displaced cards are reported: ' + where);
+          guaranteedDraws += 1;
+        }
+      }
+    }
+  }
+}
+console.log('[PASS] History cards are always drawn and gold-edged (' + guaranteedDraws + ' crowded hands)');
 
 const finale: Record<CountryId, Play[]> = {
   argentina: [['gl_rate_hike', 'em_policy_gridlock'], 'ar1_plan_bonex', 'intl_germany_dm_reform'],

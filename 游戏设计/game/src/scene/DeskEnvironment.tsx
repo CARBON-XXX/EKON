@@ -82,7 +82,7 @@ function fitEmbeddedTexture(
   return next;
 }
 
-/** The wood was varnished once: clean satin in 'clean', deeper aged patina in 'gritty' */
+/** The wood was varnished once: satin still in 'clean', in 'gritty' dull, and dark with handling */
 function neglectedWood(
   mesh: THREE.Mesh,
   style: VisualStyle,
@@ -95,10 +95,10 @@ function neglectedWood(
   return new THREE.MeshStandardMaterial({
     map: fitEmbeddedTexture(map, maxPx, gl, disposables),
     normalMap: fitEmbeddedTexture(normalMap, Math.min(maxPx, 1024), gl, disposables),
-    color: gritty ? '#a69580' : '#c8b9a6',
+    color: gritty ? '#8d8078' : '#c8b9a6',
     metalness: 0,
-    roughness: gritty ? 0.72 : 0.58,
-    envMapIntensity: gritty ? 0.42 : 0.55,
+    roughness: gritty ? 0.84 : 0.58,
+    envMapIntensity: gritty ? 0.4 : 0.55,
   });
 }
 
@@ -136,15 +136,16 @@ function quotaGlass(): THREE.MeshStandardMaterial {
 /** The table's fittings were polished brass once */
 function wornSteel(
   mesh: THREE.Mesh,
+  style: VisualStyle,
   maxPx: number,
   gl: THREE.WebGLRenderer,
   disposables: THREE.Texture[],
 ): THREE.MeshStandardMaterial {
   const { normalMap, roughnessMap } = mesh.material as THREE.MeshStandardMaterial;
   return new THREE.MeshStandardMaterial({
-    color: '#807a6f',
+    color: style === 'gritty' ? '#6a655c' : '#807a6f',
     metalness: 0.7,
-    roughness: 0.42,
+    roughness: style === 'gritty' ? 0.55 : 0.42,
     envMapIntensity: 0.7,
     normalMap: fitEmbeddedTexture(normalMap, Math.min(maxPx, 512), gl, disposables),
     roughnessMap: fitEmbeddedTexture(roughnessMap, Math.min(maxPx, 512), gl, disposables),
@@ -401,6 +402,7 @@ function buildParchmentLedgerTexture(
   turnPlayerStatCons: Stats | undefined,
   turnPlayerStatGains: Stats | undefined,
   undoSelecting: boolean,
+  style: VisualStyle,
 ): THREE.CanvasTexture {
   // Exact aspect match to slim vertical strip (1.12 / 3.84 ≈ 0.2916) so typography never squishes!
   const W = 512;
@@ -421,6 +423,27 @@ function buildParchmentLedgerTexture(
     bg.addColorStop(1, '#1f1c1b');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
+
+    // Wiped, but never clean: chalk dust smeared around
+    if (style === 'gritty') {
+      let seed = 7331;
+      const rand = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 0xffffffff;
+      };
+      for (let i = 0; i < 42; i++) {
+        const bx = rand() * W;
+        const by = rand() * H;
+        const br = 18 + rand() * 34;
+        const g = ctx.createRadialGradient(bx, by, 2, bx, by, br);
+        g.addColorStop(0, i % 3 === 0 ? 'rgba(150, 132, 112, 0.05)' : 'rgba(196, 184, 162, 0.055)');
+        g.addColorStop(1, 'rgba(150, 132, 112, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // 2. Crisp double-line central-bank archival ledger border & undo highlight
     ctx.strokeStyle = undoSelecting ? '#d08a3c' : '#8d8370';
@@ -699,6 +722,7 @@ const ParchmentSettlementLedger3D: React.FC<{
     [lang, undoSelecting, stagedPolicyCards, turnPlayerStatCons, turnPlayerStatGains],
   );
 
+  const visualStyle = useTableVisualStyle();
   const ledgerTex = useMemo(
     () =>
       buildParchmentLedgerTexture(
@@ -707,9 +731,10 @@ const ParchmentSettlementLedger3D: React.FC<{
         turnPlayerStatCons,
         turnPlayerStatGains,
         undoSelecting,
+        visualStyle,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ledgerKey],
+    [ledgerKey, visualStyle],
   );
 
   useEffect(() => {
@@ -822,7 +847,7 @@ export const DeskEnvironment: React.FC<DeskEnvironmentProps> = ({
       } else if (obj.name === 'walnut_tabletop') {
         assignMeshMaterial(obj, neglectedWood(obj, visualStyle, maxTexPx, gl, createdTextures));
       } else if (obj.name === 'desk_plank_inlays' || obj.name === 'desk_brass_corner_plates') {
-        assignMeshMaterial(obj, wornSteel(obj, maxTexPx, gl, createdTextures));
+        assignMeshMaterial(obj, wornSteel(obj, visualStyle, maxTexPx, gl, createdTextures));
       } else {
         // Cap any other embedded GLB mesh textures too
         const mat = obj.material as THREE.MeshStandardMaterial | undefined;

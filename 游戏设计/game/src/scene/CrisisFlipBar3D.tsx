@@ -11,7 +11,9 @@ import type {
 } from '../sequencer/types';
 import { audioDirector } from '../audio/AudioDirector';
 import { tableLabel } from '../components/tableLabel';
+import { ClockTags3D } from './ClockTags3D';
 import { useDeskProps } from './deskProps';
+import { useTableVisualStyle } from './tablePictures';
 import { computeCrisisFlapPlan } from './crisisFlapTiming';
 import { ANCHOR_POSITIONS } from './spatialAnchors';
 
@@ -2351,6 +2353,8 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
 
   const geos = useMemo(buildStatueGeometries, []);
   const { material: propMaterial, part } = useDeskProps('desk');
+  /** The full version clips the two marks to the roof; the simple one keeps the clock bare */
+  const tagged = useTableVisualStyle() === 'gritty';
   // Its own copy, so that the whole case can light up under the pointer
   const caseMaterial = useMemo(() => {
     const material = propMaterial.clone();
@@ -4112,6 +4116,7 @@ export const CrisisFlipBar3D: React.FC<CrisisFlipBar3DProps> = ({
       </mesh>
 
       <group ref={bodyTiltGroupRef}>
+        {tagged && <ClockTags3D roofY={ROOF_Y} targetP={targetP} maxControlP={maxControlP} lang={lang} />}
         {/* The case throws the shadow; the works sit inside that outline */}
         <mesh name="v42_statue_case" geometry={part('clock_case')} material={caseMaterial} castShadow receiveShadow raycast={NOOP_RAYCAST} />
         <mesh name="v42_statue_brass_aged" geometry={geos.brassAged} material={mats.brassAged} receiveShadow raycast={NOOP_RAYCAST} />

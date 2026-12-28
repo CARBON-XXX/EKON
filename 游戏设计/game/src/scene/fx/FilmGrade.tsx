@@ -13,7 +13,7 @@ export const BANKER_ALPHA = 0.55;
 const SCENERY_PIXEL = 2;
 
 export interface FilmGradeProps {
-  visualStyle?: VisualStyle;
+  visualStyle: VisualStyle;
   reducedMotion?: boolean;
 }
 
@@ -28,7 +28,7 @@ export interface FilmGradeProps {
  *   switching back to `'clean'`).
  */
 export const FilmGrade: React.FC<FilmGradeProps> = ({
-  visualStyle = 'clean',
+  visualStyle,
   reducedMotion = false,
 }) => {
   const film = useMemo(() => {

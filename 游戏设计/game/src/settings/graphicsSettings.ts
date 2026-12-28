@@ -1,10 +1,9 @@
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 export type FpsCap = 'unlimited' | 60 | 30;
 /**
- * Visual presentation style:
- * - `'clean'`: crisp modern archival look (underground vault hall, 1x1 native sharp rendering, cool-obsidian lighting, clean UI).
- * - `'gritty'`: textured CRT/industrial darkroom look from the GitHub branch (brick backroom with spinning reel & flickering tube,
- *   weathered rusted props, 2x2 scenery pixelation, Bayer dithering, maroon cast & film grain).
+ * The game in two hands. The rules, the stages and the cards are the same in both.
+ * - `'gritty'`, 完整版 / Full: the back room of old iron and brick, worn props, grain and dithering over everything.
+ * - `'clean'`, 简洁版 / Simple: the vault of a bank, clean metal, sharp edges and no grain.
  */
 export type VisualStyle = 'clean' | 'gritty';
 
@@ -46,12 +45,12 @@ export const GRAPHICS_SETTINGS_STORAGE_KEY = 'ekon_graphics_settings_v1';
  * Default graphics settings:
  * - `fpsCap: 'unlimited'` (never forces an artificial frame-rate cap by default)
  * - `quality: 'medium'` (balanced preset; all tiers tuned for smooth 8GB M1/laptop play)
- * - `visualStyle: 'clean'` (clean archival vault look by default; toggleable to `'gritty'` in Settings)
+ * - `visualStyle: 'gritty'` (the full version; the simple one is a key in the settings)
  */
 export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
   quality: 'medium',
   fpsCap: 'unlimited',
-  visualStyle: 'clean',
+  visualStyle: 'gritty',
 };
 
 const QUALITY_PRESETS: Record<GraphicsQuality, QualityPresetConfig> = {
@@ -102,17 +101,17 @@ const QUALITY_PRESETS: Record<GraphicsQuality, QualityPresetConfig> = {
 const VISUAL_STYLES: Record<VisualStyle, VisualStyleMeta> = {
   clean: {
     style: 'clean',
-    labelZh: '简洁干净',
-    labelEn: 'Clean',
-    summaryZh: '清晰现代的地下金库大厅、柔和金属质感与无噪点高清画面（默认）。',
-    summaryEn: 'Crisp underground bank vault, refined metal patina, and grain-free native clarity (default).',
+    labelZh: '简洁版',
+    labelEn: 'Simple',
+    summaryZh: '地下金库、干净的金属和清晰的画面，没有颗粒。规则和关卡相同，随时可以换。',
+    summaryEn: 'A bank vault, clean metal and a sharp picture without grain. Same rules and stages; change it at any time.',
   },
   gritty: {
     style: 'gritty',
-    labelZh: '特色粗粝',
-    labelEn: 'Gritty',
-    summaryZh: '废弃电声暗室与旋转磁带盘、重锈旧化道具、CRT 像素抖动与胶片颗粒氛围。',
-    summaryEn: 'Weathered brick backroom with spinning reel, heavy rust patina, CRT pixel dithering and film grain.',
+    labelZh: '完整版',
+    labelEn: 'Full',
+    summaryZh: '旧铁和砖墙的后室、磨旧的道具、胶片颗粒（默认）。规则和关卡相同，随时可以换。',
+    summaryEn: 'The back room of old iron and brick, worn props and film grain (default). Same rules and stages.',
   },
 };
 
@@ -121,10 +120,15 @@ export function getQualityConfig(quality: GraphicsQuality): QualityPresetConfig 
 }
 
 export function getVisualStyleMeta(style: VisualStyle): VisualStyleMeta {
-  return VISUAL_STYLES[style] ?? VISUAL_STYLES.clean;
+  return VISUAL_STYLES[style] ?? VISUAL_STYLES[DEFAULT_GRAPHICS_SETTINGS.visualStyle];
 }
 
-let activeVisualStyle: VisualStyle = 'clean';
+const tellThePage = (style: VisualStyle) => {
+  if (typeof document !== 'undefined') document.documentElement.dataset.visualStyle = style;
+};
+/** The style that was chosen last time, from the very first picture on */
+let activeVisualStyle: VisualStyle = loadGraphicsSettings().visualStyle;
+tellThePage(activeVisualStyle);
 const visualStyleListeners = new Set<() => void>();
 
 export function getActiveVisualStyle(): VisualStyle {
@@ -134,9 +138,7 @@ export function getActiveVisualStyle(): VisualStyle {
 export function setActiveVisualStyle(style: VisualStyle): void {
   if (activeVisualStyle === style) return;
   activeVisualStyle = style;
-  if (typeof document !== 'undefined') {
-    document.documentElement.dataset.visualStyle = style;
-  }
+  tellThePage(style);
   for (const fn of visualStyleListeners) fn();
 }
 

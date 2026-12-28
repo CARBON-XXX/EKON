@@ -16,7 +16,8 @@ import {
 } from './spatialAnchors';
 import type { CameraShakeTrigger, SequencerSpeed } from '../sequencer/types';
 import type { OutcomeStatus } from '../engine/types';
-import { getQualityConfig, type VisualStyle } from '../settings/graphicsSettings';
+import { DEFAULT_GRAPHICS_SETTINGS, getQualityConfig, type VisualStyle } from '../settings/graphicsSettings';
+import { deskFov } from './chartRoom';
 import { DARK, houseLights, strike, type Arrival } from './houseLights';
 
 export interface CameraRigProps {
@@ -85,9 +86,6 @@ const BACKGROUND_WINDOW_MOOD = {
 
 /** How long the table stays in view after a played card has resolved (input is not blocked). */
 const PLAY_LINGER_MS = 360;
-
-/** The gauges on the left and the levers on the right stay in the picture down to a nearly square window. */
-const deskFov = (aspect: number): number => THREE.MathUtils.clamp(74 / aspect, 41, 56);
 
 /** The film ends over the telegram on the table; as the lamp catches, you look up from it and at him. */
 const ARRIVAL_SETTLE_SEC = 0.8;
@@ -215,7 +213,7 @@ export const CameraRig: React.FC<CameraRigProps> = ({
   shockDimNonce = 0,
   lampOn,
   quality = 'medium',
-  visualStyle = 'clean',
+  visualStyle = DEFAULT_GRAPHICS_SETTINGS.visualStyle,
   outcome = 'ongoing',
   arrival = null,
   leaning = false,

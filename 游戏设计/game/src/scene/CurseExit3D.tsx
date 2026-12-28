@@ -8,7 +8,7 @@ import { CARD_CATALOG } from '../engine/cards';
 import { Card3D } from './Card3D';
 import { getOrCreateCardTexture, releaseCardTexture, retainCardTexture } from './CardTextureCache';
 import { getParticleSystem } from './fx/ParticleSystem3D';
-import { ANCHOR_POSITIONS, getHandSlotPose, HAND_REST_SCALE } from './spatialAnchors';
+import { ANCHOR_POSITIONS, getHandSize, getHandSlotPose } from './spatialAnchors';
 
 type Props = { effect: CurseExit; lang: LanguageMode; practice?: PracticeView; reducedMotion?: boolean };
 
@@ -160,7 +160,7 @@ function HandAround({
             isHandCard
             position={pose.position}
             rotation={pose.rotation}
-            scale={HAND_REST_SCALE}
+            scale={getHandSize().rest}
           />
         );
       })}
@@ -247,8 +247,8 @@ export function CurseExit3D({ effect, lang, practice, reducedMotion }: Props) {
         if (!reducedMotion) {
           getParticleSystem().curseDetonate(
             [pose.position[0], pose.position[1] + liftY, pose.position[2] + liftZ + 0.05],
-            CARD_PLANE[0] * HAND_REST_SCALE * 1.18,
-            CARD_PLANE[1] * HAND_REST_SCALE * 1.18,
+            CARD_PLANE[0] * getHandSize().rest * 1.18,
+            CARD_PLANE[1] * getHandSize().rest * 1.18,
             dur * (burnEnd - burnStart),
           );
         }
@@ -277,7 +277,7 @@ export function CurseExit3D({ effect, lang, practice, reducedMotion }: Props) {
         pose.rotation[1] * (1 - liftProfile * 0.5),
         pose.rotation[2] * (1 - liftProfile * 0.5) + blastRotZ,
       );
-      group.current.scale.setScalar(HAND_REST_SCALE * (1 + scaleBoost));
+      group.current.scale.setScalar(getHandSize().rest * (1 + scaleBoost));
       group.current.visible = true;
       uniforms.burnProgress.value = 0;
       uniforms.detonate.value = t < burnStart ? chargeU * 0.09 : detU;
@@ -291,8 +291,8 @@ export function CurseExit3D({ effect, lang, practice, reducedMotion }: Props) {
       if (!reducedMotion) {
         getParticleSystem().curseIncinerate(
           [pose.position[0], pose.position[1], pose.position[2] + 0.04],
-          CARD_PLANE[0] * HAND_REST_SCALE,
-          CARD_PLANE[1] * HAND_REST_SCALE,
+          CARD_PLANE[0] * getHandSize().rest,
+          CARD_PLANE[1] * getHandSize().rest,
           dur * (burnEnd - burnStart),
           0,
           ash,
@@ -305,7 +305,7 @@ export function CurseExit3D({ effect, lang, practice, reducedMotion }: Props) {
       !reducedMotion && burnU > 0 && burnU < 0.22 ? Math.sin(burnU * 140) * 0.01 * (1 - burnU / 0.22) : 0;
     group.current.position.set(pose.position[0] + shudder, pose.position[1], pose.position[2] + 0.03);
     group.current.rotation.set(pose.rotation[0], pose.rotation[1], pose.rotation[2]);
-    group.current.scale.setScalar(HAND_REST_SCALE * (1 + swell));
+    group.current.scale.setScalar(getHandSize().rest * (1 + swell));
     group.current.visible = t < 1;
     uniforms.burnProgress.value = burnU;
     uniforms.detonate.value = 0;
@@ -402,7 +402,7 @@ export function CurseEntry3D({ effect, lang, practice, reducedMotion }: EntryPro
         pose.rotation[1] * e,
         pose.rotation[2] * e,
       );
-      g.scale.setScalar(THREE.MathUtils.lerp(1, HAND_REST_SCALE, e));
+      g.scale.setScalar(THREE.MathUtils.lerp(1, getHandSize().rest, e));
     }
   });
 

@@ -140,9 +140,9 @@ export const TUTORIAL_CAMPAIGN_GUIDE: Record<TutorialTurn, readonly TutorialGuid
       titleZh: '手牌上限（10 张）与溢出机制',
       titleEn: '10-Card Hand Limit & Overflow',
       bodyZh:
-        '右翼立式机械是「手牌碎纸机」，正面滚轮实时显示「当前手牌 / 10」。每回合初发牌机固定补发 5 张牌，若上回合留牌过多导致总数超过 10 张，超出 10 张的新牌会直接从手牌右侧溢出并落入弃牌堆，使你错失后续关键牌。',
+        '右翼立式机械是「手牌碎纸机」，正面滚轮实时显示「当前手牌 / 10」。每回合初发牌机固定补发 5 张牌，若上回合留牌过多导致总数超过 10 张，超出 10 张的新牌会直接从手牌右侧溢出并落入弃牌堆，使你错失后续关键牌。只有金边的史实牌例外：它必定入手，满手时会挤掉你留得最久的一张。',
       bodyEn:
-        'The upright machine on the right is the Card Shredder; its front drum shows your live hand count out of 10. Each turn deals 5 new cards—if retained cards push your hand past 10, every card over the cap spills straight into the discard pile.',
+        'The upright machine on the right is the Card Shredder; its front drum shows your live hand count out of 10. Each turn deals 5 new cards—if retained cards push your hand past 10, every card over the cap spills straight into the discard pile. Gold-edged history cards are the exception: they always reach your hand and push out the card you have kept longest.',
       tipZh: '关注碎纸机滚轮数字，提前控制留牌数量避免关键牌溢出。',
       tipEn: 'Watch the shredder counter and trim spare cards before overflowing next deal.',
     },
@@ -430,9 +430,9 @@ export const TRAINING_GUIDE: Record<TrainingLesson, GuideStep[]> = {
       titleZh: '中央 5 槽与手牌碎纸机',
       titleEn: 'Five Center Slots & Card Shredder',
       bodyZh:
-        '正式对局每阶段 3 至 6 回合，中央我方 5 个槽位由机构牌与多回合体制/工程卡共享；右翼手牌碎纸机可随时粉碎多余普通手牌以避免超过 10 张上限溢出，按 C 可打开经济图表。',
+        '正式对局每阶段 2 至 9 回合：2 回合是速战，9 回合是拉锯战。中央我方 5 个槽位由机构牌与多回合体制/工程卡共享；右翼手牌碎纸机可随时粉碎多余普通手牌以避免超过 10 张上限溢出，按 C 可打开经济图表。',
       bodyEn:
-        'Campaign stages run 3 to 6 turns. Your 5 center slots hold both units and multi-turn regime or project cards; use the right-wing shredder (D) to trim extra ordinary cards under the 10-card limit, and press C for charts.',
+        'Stages run from 2 turns, a quick strike, to 9, a long siege. Your 5 center slots hold both units and multi-turn regime or project cards; use the right-wing shredder (D) to trim extra ordinary cards under the 10-card limit, and press C for charts.',
       tipZh: '点击翻牌钟、仪表或桌沿可凑近查看，右键返回全局；点击碎纸机或按 D 粉碎多余普通手牌。',
       tipEn: 'Click the clock, a gauge, or the table edge to lean in; right click to sit back, or press D to shred spare cards.',
     },

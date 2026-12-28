@@ -46,7 +46,7 @@ const BANKER_FRAGMENT = /* glsl */ `
 `;
 
 /** Face, hat and coat are path-traced offline, so they cost no real-time light: this only mixes the baked passes. */
-export function createBankerMaterial([main, red, eyes]: THREE.Texture[], style: VisualStyle = 'clean'): THREE.ShaderMaterial {
+export function createBankerMaterial([main, red, eyes]: THREE.Texture[], style: VisualStyle): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uMainMap: { value: main },
@@ -183,7 +183,7 @@ function overScenery<T extends THREE.Material>(material: T, dst: THREE.BlendingD
 }
 
 /** Light through the holes of the mask. Coarse like the face it sits in. */
-export function createBankerEye(style: VisualStyle = 'clean'): THREE.ShaderMaterial {
+export function createBankerEye(style: VisualStyle): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uGlow: { value: new THREE.Color(1, 1, 1) },

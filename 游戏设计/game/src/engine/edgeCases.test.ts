@@ -216,14 +216,29 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
     const nine = gameReducer(second, { type: 'DISCARD_CARD', cardUid: removed.uid });
     const partial = gameReducer(nine, { type: 'END_TURN' });
     const injectedCount = partial.lastEvents.filter((e) => e.type === 'CURSE_INJECTED').length;
-    const expectedKeptFromDeal = Math.max(0, 10 - (9 + injectedCount));
+    // History cards always come through; the longest-kept cards make room for them
+    const sure = partial.hand.filter(c => partial.turnDeal!.uids.includes(c.uid) && isHistoricalEventCard(partial, c.cardId)).length;
+    const nudged = partial.turnDeal!.displaced?.length ?? 0;
+    assert.equal(sure, mode === 'historical' ? 3 : 0);
+    const expectedKeptFromDeal = Math.max(sure, 10 - (9 + injectedCount));
+    assert.equal(nudged, Math.max(0, 9 + injectedCount + sure - 10));
     assert.equal(partial.hand.length, 10);
-    assert.equal(partial.hand.slice(0, 9).map(c => c.uid).join(), nine.hand.map(c => c.uid).join());
+    assert.equal(
+      partial.hand.filter(c => !partial.turnDeal!.uids.includes(c.uid)).slice(0, 9 - nudged).map(c => c.uid).join(),
+      nine.hand.filter(c => !partial.turnDeal!.displaced?.includes(c.uid)).map(c => c.uid).join(),
+    );
     assert.equal(partial.hand.some(c => c.uid === removed.uid), false);
     assert.equal(partial.turnDeal!.uids.length, expectedKeptFromDeal);
-    assert.equal(partial.turnDeal!.overflow.length, 5 - expectedKeptFromDeal);
+    assert.equal(partial.turnDeal!.overflow.length, 5 - expectedKeptFromDeal + nudged);
     const third = gameReducer(second, { type: 'END_TURN' });
-    assert.equal(third.hand.map(c => c.uid).join(), second.hand.map(c => c.uid).join());
+    // Only the cards history guarantees may push a kept card out of a full hand
+    const pushedOut = third.turnDeal!.displaced?.length ?? 0;
+    assert.equal(pushedOut > 0, mode === 'historical');
+    assert.equal(third.hand.length, 10);
+    assert.equal(
+      third.hand.slice(0, 10 - pushedOut).map(c => c.uid).join(),
+      second.hand.filter(c => !third.turnDeal!.displaced?.includes(c.uid)).map(c => c.uid).join(),
+    );
     assertOk((third.turnDeal?.overflow.length ?? 0) > 0, 'Full hand still receives a batch');
     for (const c of third.turnDeal!.overflow) {
       assertOk(third.discardPile.includes(c.cardId), 'Overflow enters discard pile');
@@ -1389,8 +1404,8 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
       randS1.randomCampaign!.totalStages >= 1 &&
       randS1.randomCampaign!.totalStages <= 3 &&
       randS1.randomCampaign!.stageTurnCounts.length === randS1.randomCampaign!.totalStages &&
-      randS1.randomCampaign!.stageTurnCounts.every((t) => t >= 3 && t <= 8),
-    'Random Mode rolls 1–3 major chapters and 3–8 subturns per chapter',
+      randS1.randomCampaign!.stageTurnCounts.every((t) => t >= 2 && t <= 9),
+    'Random Mode rolls 1–3 major chapters and 2–9 subturns per chapter',
   );
   assertOk(
     randS1.randomEnemyWaves &&
@@ -1399,7 +1414,7 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
     'Random Mode generates randomized enemy waves matching the rolled turn count',
   );
 
-  // Seeded distribution across 1..3 stages and 3..8 subturns + deterministic replay + 1-stage & 3-stage transitions
+  // Seeded distribution across 1..3 stages and 2..9 subturns + deterministic replay + 1-stage & 3-stage transitions
   const seenStageCounts = new Set<number>();
   const seenTurnCounts = new Set<number>();
   let oneStageSeed = -1;
@@ -1410,14 +1425,14 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
     assertOk(rc.totalStages >= 1 && rc.totalStages <= 3, `Stage count out of bounds: ${rc.totalStages}`);
     seenStageCounts.add(rc.totalStages);
     for (const tc of rc.stageTurnCounts) {
-      assertOk(tc >= 3 && tc <= 8, `Subturn count out of bounds: ${tc}`);
+      assertOk(tc >= 2 && tc <= 9, `Subturn count out of bounds: ${tc}`);
       seenTurnCounts.add(tc);
     }
     if (rc.totalStages === 1 && oneStageSeed < 0) oneStageSeed = s;
     if (rc.totalStages === 3 && threeStageSeed < 0) threeStageSeed = s;
   }
   assert.equal(seenStageCounts.size, 3, 'Random Mode must roll all major chapter counts 1, 2, and 3');
-  assert.equal(seenTurnCounts.size, 6, 'Random Mode must roll all subturn counts 3..8');
+  assert.equal(seenTurnCounts.size, 8, 'Random Mode must roll all subturn counts 2..9');
   assertOk(oneStageSeed > 0 && threeStageSeed > 0, 'Found both 1-stage and 3-stage seeded random campaigns');
 
   const oneStageState = createInitialState(1, 'random', oneStageSeed);
@@ -1492,15 +1507,15 @@ console.log('[PASS] Catalog size = 62 stratified cards (37 player + 20 enemy min
     'No single card may be forced into every unseeded random hand',
   );
 
-  // Generic Ekon Land random briefings & outcomes contain zero real-country leaks across stages 1..3 and turns 1..8
+  // Generic Ekon Land random briefings & outcomes contain zero real-country leaks across stages 1..3 and turns 1..9
   const leakPattern = /阿根廷|德国|津巴布韦|墨西哥|Argentina|Germany|Zimbabwe|Mexico|1946|1989|2001/i;
   for (const stg of [1, 2, 3] as const) {
     const randOutcome = getScenarioOutcome({ ...randS1, stage: stg, outcome: 'clean_victory' });
     assert.equal(leakPattern.test(`${randOutcome.zh} ${randOutcome.en}`), false, `Random outcome S${stg} is generic Ekon Land copy`);
-    for (let t = 1; t <= 8; t++) {
+    for (let t = 1; t <= 9; t++) {
       const randBriefing = getSubturnBriefing(stg, t, 'random', 'A', 'germany', {
         totalStages: 3,
-        stageTurnCounts: [8, 8, 8],
+        stageTurnCounts: [9, 9, 9],
       });
       assert.equal(
         leakPattern.test(`${randBriefing.headlineZh} ${randBriefing.headlineEn} ${randBriefing.bodyZh} ${randBriefing.bodyEn}`),

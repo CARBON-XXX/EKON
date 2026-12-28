@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { PracticeView } from '../data/practiceDesk';
+import { isHistoricalEventCard } from '../engine/argentinaCampaign';
 import type { CardId, GameState, LanguageMode, MinionInstance } from '../engine/types';
 import { Card3D } from './Card3D';
+import { cardRoomEnd } from './chartRoom';
 import {
   ANCHOR_POSITIONS,
   ENEMY_ONGOING_POSITIONS,
@@ -18,6 +20,9 @@ interface Held {
   key: string;
   cardId: CardId;
   minion: MinionInstance | null;
+  hp?: number;
+  /** Really played at this time: it has the gold edge, here as on the table */
+  historical: boolean;
   stamped: boolean;
   from: [number, number, number];
 }
@@ -30,6 +35,16 @@ const HEIGHT_ON_SCREEN = 0.54;
 const CARD: readonly [number, number] = [1.24, 1.84];
 
 function findCard(state: GameState, cardId: CardId, instanceId: string | null): Held | null {
+  // The same card may lie on the table with another strength: what hangs beside the opponent has no instance yet
+  const next = instanceId
+    ? undefined
+    : (state.nextEnemyWavePreview?.length ? state.nextEnemyWavePreview : (state.enemyNextAction.nextEnemyWave ?? [])).find(
+        (card) => card.cardId === cardId,
+      );
+  if (next) {
+    return { key: `next-${cardId}`, cardId, minion: null, hp: next.hp, historical: false, stamped: false, from: [...ANCHOR_POSITIONS.enemyPreviewCard] };
+  }
+  const historical = isHistoricalEventCard(state, cardId, 'board');
   const minions = [...state.enemyMinions, ...state.playerMinions];
   const minion =
     minions.find((m) => m.instanceId === instanceId) ?? (instanceId ? null : minions.find((m) => m.cardId === cardId)) ?? null;
@@ -39,6 +54,7 @@ function findCard(state: GameState, cardId: CardId, instanceId: string | null): 
       key: minion.instanceId,
       cardId,
       minion,
+      historical: historical && !enemy,
       stamped: false,
       from: [SLOT_COLUMNS_X[Math.max(0, Math.min(4, minion.slotIndex))], 0.1, enemy ? ENEMY_ROW_Z : PLAYER_ROW_Z],
     };
@@ -46,19 +62,18 @@ function findCard(state: GameState, cardId: CardId, instanceId: string | null): 
   const ongoing = state.playerOngoing.findIndex((o) => (instanceId ? o.instanceId === instanceId : o.cardId === cardId));
   if (ongoing >= 0) {
     const item = state.playerOngoing[ongoing];
-    return { key: item.instanceId, cardId, minion: null, stamped: true, from: getPlayerOngoingAnchor(item.slotIndex ?? ongoing) };
+    return { key: item.instanceId, cardId, minion: null, historical, stamped: true, from: getPlayerOngoingAnchor(item.slotIndex ?? ongoing) };
   }
   const staged = state.stagedPolicyCards ?? [];
   const stagedAt = staged.findIndex((s) => s.cardId === cardId);
   if (stagedAt >= 0) {
-    return { key: staged[stagedAt].playId, cardId, minion: null, stamped: true, from: getStagedPolicyAnchor(stagedAt, staged.length) };
+    return { key: staged[stagedAt].playId, cardId, minion: null, historical, stamped: true, from: getStagedPolicyAnchor(stagedAt, staged.length) };
   }
   const theirs = state.enemyOngoing.findIndex((o) => o.cardId === cardId);
   if (theirs >= 0) {
-    return { key: state.enemyOngoing[theirs].instanceId, cardId, minion: null, stamped: false, from: [...ENEMY_ONGOING_POSITIONS[Math.min(theirs, 2)]] };
+    return { key: state.enemyOngoing[theirs].instanceId, cardId, minion: null, historical: false, stamped: false, from: [...ENEMY_ONGOING_POSITIONS[Math.min(theirs, 2)]] };
   }
-  // Not on the table yet: one of the cards hanging beside the opponent
-  return { key: `next-${cardId}`, cardId, minion: null, stamped: false, from: [...ANCHOR_POSITIONS.enemyPreviewCard] };
+  return null;
 }
 
 /**
@@ -72,7 +87,9 @@ export const HeldCard3D: React.FC<{
   lang: LanguageMode;
   practice?: PracticeView;
   reducedMotion?: boolean;
-}> = ({ state, cardId, instanceId, lang, practice, reducedMotion = false }) => {
+  /** The charts hang on the right: it is held to the left of them */
+  besideCharts?: boolean;
+}> = ({ state, cardId, instanceId, lang, practice, reducedMotion = false, besideCharts = false }) => {
   const [held, setHeld] = useState<Held | null>(null);
   const [up, setUp] = useState(false);
   const group = useRef<THREE.Group>(null);
@@ -141,7 +158,7 @@ export const HeldCard3D: React.FC<{
     work.slot.set(...held.from).project(camera);
     const halfWidth = (scale * CARD[0]) / (viewHeight * aspect);
     const side = work.slot.x > 0.12 ? -1 : 1;
-    const x = THREE.MathUtils.clamp(work.slot.x + side * (halfWidth + 0.62 / (aspect * 5.2) + 0.05), halfWidth - 0.97, 0.97 - halfWidth);
+    const x = THREE.MathUtils.clamp(work.slot.x + side * (halfWidth + 0.62 / (aspect * 5.2) + 0.05), halfWidth - 0.97, (besideCharts ? cardRoomEnd(size.width) : 0.97) - halfWidth);
     const y = THREE.MathUtils.clamp(work.slot.y + 0.12, HEIGHT_ON_SCREEN - 0.96, 0.95 - HEIGHT_ON_SCREEN);
     camera.matrixWorld.extractBasis(work.right, work.up, work.forward);
     work.hand
@@ -165,7 +182,8 @@ export const HeldCard3D: React.FC<{
         practiceFace={practice?.faces[held.cardId]}
         lang={lang}
         minion={live ?? undefined}
-        hp={live?.hp}
+        hp={live?.hp ?? held.hp}
+        historicalEvent={!practice && held.historical}
         baseMaxHp={live?.baseMaxHp}
         incapacitated={Boolean(live?.incapacitated)}
         stamped={held.stamped}

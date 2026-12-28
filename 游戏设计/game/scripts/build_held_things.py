@@ -610,7 +610,7 @@ def behind(k, cx, d):
 
 
 def push_button(unit, at, down, aside=False):
-    """A box with an enamel plate and a red mushroom that wants a palm. The plate takes the word. Its cable leaves behind it, or `aside`."""
+    """A box with an enamel plate and a red mushroom that wants a palm. The plate takes the word. Its cable leaves behind it, or `aside`; None: it has none of its own."""
     w, d = 33 * U, 13 * U
     with Things(unit / U) as k, k.frame(at[0] * U, 0.0, -at[1] * U):
         for x in (-1, 1):
@@ -635,7 +635,7 @@ def push_button(unit, at, down, aside=False):
         if aside:
             k.cyl((w / 2 - 0.03, 0.13, 0.02), (w / 2 + 0.07, 0.13, 0.02), 0.045, 'bakelite', 14, 0.036)
             k.sweep(kit.curve([(w / 2 - 0.02, 0.13, 0.02), (w / 2 + 0.12, 0.126, 0.02), (w / 2 + 0.26, 0.050, 0.0), (w / 2 + 0.42, 0.026, -0.05), (w / 2 + 0.80, 0.026, -0.02), (w / 2 + 1.5, 0.026, 0.22)], 50), 0.024, 'rubber', 10)
-        else:
+        elif aside is not None:
             behind(k, cx, d)
     x0 = at[0] + (-w / 2 + 0.062) / U
     high = 0.278 / U
@@ -1033,10 +1033,10 @@ def drawer(unit, at):
                 k.screw(s * (wide / 2 + 1.7) * U, 0.012, 0, 0.012, 'y', 'brass')
 
 
-# The switch panel, from its middle: five rows of keys, how many in each. SettingsModal.tsx has the same numbers.
-ROWS = [(26.6, 3), (15.2, 3), (3.8, 3), (-7.6, 2), (-19.0, 2)]
+# The switch panel, from its middle: six rows of keys, how many in each. SettingsModal.tsx has the same numbers.
+ROWS = [(28.0, 2), (18.4, 3), (8.8, 3), (-0.8, 3), (-10.4, 2), (-20.0, 2)]
 BANK = (-19.0, 47.5)
-KEY_GAP, KEY_HIGH = 0.9, 8.0
+KEY_GAP, KEY_HIGH = 0.9, 7.0
 
 
 def keys(count):
@@ -1061,6 +1061,9 @@ def panel(unit, at, state):
         for x in (-w / 2 + 1.75 * U, 0.0, w / 2 - 1.75 * U):
             for z in (-d / 2 + 1.75 * U, d / 2 - 1.75 * U):
                 k.bolt(x, top + 0.034, z, 0.032, 'y', 'steel')
+        # Its cable leaves at the side
+        k.cyl((w / 2 - 0.02, 0.14, 0.9), (w / 2 + 0.09, 0.14, 0.9), 0.055, 'bakelite', 16, 0.042)
+        k.sweep(kit.curve([(w / 2, 0.14, 0.9), (w / 2 + 0.16, 0.134, 0.9), (w / 2 + 0.34, 0.050, 0.93), (w / 2 + 0.62, 0.028, 1.02), (w / 2 + 1.2, 0.028, 1.26), (w / 2 + 2.6, 0.028, 1.5)], 60), 0.028, 'rubber', 12)
         # Head: an enamel plate, a grille, a pilot lamp
         with k.frame(-16.2 * U, top, -37.7 * U):
             pw, pd = 60.0 * U, 7.8 * U
@@ -1077,12 +1080,12 @@ def panel(unit, at, state):
         r = np.random.default_rng(3)
         for row, (y, count) in enumerate(ROWS):
             with k.frame(-34.0 * U, top, -y * U, turn=r.uniform(-0.006, 0.006)):
-                k.slab(rounded(24.6 * U, 6.6 * U, 0.5 * U), 0.0, 0.014, 'engraved', 0.005)
+                k.slab(rounded(24.6 * U, 5.9 * U, 0.5 * U), 0.0, 0.014, 'engraved', 0.005)
                 for s in (-1, 1):
                     k.screw(s * 11.2 * U, 0.014, 0, 0.012, 'y')
             # A well for the bank, with a raised rim
             x0, x1 = BANK[0] * U, BANK[1] * U
-            k.box(x1 - x0 + 1.9 * U, 0.020, KEY_HIGH * U + 2.2 * U, (x0 + x1) / 2, top + 0.010, -y * U, 'black', 0.008)
+            k.box(x1 - x0 + 1.9 * U, 0.020, KEY_HIGH * U + 1.9 * U, (x0 + x1) / 2, top + 0.010, -y * U, 'black', 0.008)
             k.box(x1 - x0 + 0.2 * U, 0.003, KEY_HIGH * U + 0.7 * U, (x0 + x1) / 2, top + 0.0208, -y * U, 'rubber', 0.0)
             for i, (x, wide) in enumerate(keys(count)):
                 high = KEY_DOWN if down else KEY_UP + r.uniform(-0.003, 0.003)
@@ -1277,7 +1280,7 @@ def scene_panel(state):
     b = BUTTONS['panel']
     # The button is let into the panel, so it stands as high as the panel's face
     before = set(bpy.data.objects)
-    push_button(unit, (at[0] + b[0], at[1] + b[1]), state == 'push')
+    push_button(unit, (at[0] + b[0], at[1] + b[1]), state == 'push', None)
     lift = (0.360 - 0.030) / U * unit
     for o in set(bpy.data.objects) - before:
         o.location.z += lift

@@ -35,7 +35,7 @@ interface TableDeliveryState {
 }
 
 const TableStyleContext = createContext<TableDeliveryState>({
-  style: 'clean',
+  style: getActiveVisualStyle(),
   maxTexPx: 1024,
 });
 

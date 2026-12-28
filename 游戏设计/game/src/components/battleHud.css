@@ -285,6 +285,15 @@
 
 .paper-word { padding: 0.2em 0.35em; font-family: var(--print); font-size: 15px; font-weight: 700; line-height: 1.2; white-space: nowrap; color: #8b1a12; text-decoration: underline 1.5px transparent; text-underline-offset: 0.3em; }
 .paper-word:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
+[data-visual-style='gritty'] [data-testid='ap-clipboard'] { filter: brightness(0.96); }
+.chart-head { display: flex; align-items: baseline; gap: 6px; margin: 10px 20px 0; padding-bottom: 4px; color: var(--ink); border-bottom: 2px solid #8b1a12; }
+.chart-head h2 { flex: 1; min-width: 0; font-family: var(--print); font-size: 18px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.chart-switch { flex: 1; display: flex; gap: 18px; margin-bottom: -4px; }
+.chart-switch button { display: inline-flex; align-items: center; gap: 5px; padding: 0 1px 4px; font-family: var(--print); font-size: 18px; font-weight: 700; line-height: 1.2; color: #6a574a; box-shadow: inset 0 -4px 0 -1px transparent; }
+.chart-switch button:is(:hover, :focus-visible) { color: #1a1612; }
+.chart-switch button[aria-pressed='true'] { color: #1a1612; box-shadow: inset 0 -5px 0 -1px #8b1a12; }
+.chart-link { border-bottom: 1px dashed rgba(60, 30, 20, 0.6); }
+.chart-foot > div + div { border-left: 1px solid rgba(60, 30, 20, 0.45); }
 .hud-notice { font-size: 13px; color: #ffc3b8; box-shadow: inset 0 0 0 2px var(--hud-red); }
 
 .flat-overflow { animation: hand-overflow 0.95s ease-in both; }

@@ -333,70 +333,9 @@ button:is(:hover, :focus-visible) > .red-ring path { stroke-width: max(3px, calc
 
 /* ---- the switch panel ---- */
 .panel-title { mix-blend-mode: normal; }
-.panel-title > .print-ink {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: calc(var(--u) * 1.4);
-  padding: 0 calc(var(--u) * 2.1);
-  font-family: var(--plate-font);
-  white-space: nowrap;
-  color: #2c1712;
-}
-.panel-title-head {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5em;
-  font-size: calc(var(--u) * 3.35);
-  font-weight: 600;
-  letter-spacing: 0.18em;
-}
-.panel-title-head small { font-family: var(--plate-latin); font-size: 0.52em; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #7a231a; }
-:root:lang(en) .panel-title-head { font-family: var(--plate-latin); font-size: calc(var(--u) * 3.2); font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
-.panel-style-bank {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--u) * 0.9);
-  pointer-events: auto;
-}
-.panel-style-label {
-  font-family: var(--plate-font);
-  font-size: max(11px, calc(var(--u) * 1.9));
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #5a3420;
-}
-:root:lang(en) .panel-style-label { font-family: var(--plate-latin); text-transform: uppercase; letter-spacing: 0.05em; }
-.panel-style-switch {
-  display: inline-flex;
-  padding: calc(var(--u) * 0.25);
-  gap: calc(var(--u) * 0.35);
-  border-radius: calc(var(--u) * 0.55);
-  background: rgba(24, 17, 11, 0.88);
-  box-shadow: inset 0 calc(var(--u) * 0.2) calc(var(--u) * 0.5) rgba(0, 0, 0, 0.72), 0 calc(var(--u) * 0.12) 0 rgba(255, 240, 210, 0.35);
-}
-.panel-style-key {
-  padding: calc(var(--u) * 0.45) calc(var(--u) * 1.25);
-  border-radius: calc(var(--u) * 0.38);
-  font-family: var(--plate-font);
-  font-size: max(11.5px, calc(var(--u) * 2.0));
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: 0.04em;
-  color: #2b1a0d;
-  background: linear-gradient(180deg, #cbc0a6 0%, #a5987d 100%);
-  box-shadow: 0 calc(var(--u) * 0.22) 0 #4d3f2c, inset 0 1px 0 rgba(255, 250, 236, 0.55);
-  transition: transform 70ms ease, background 90ms ease, color 90ms ease, box-shadow 90ms ease;
-}
-:root:lang(en) .panel-style-key { font-family: var(--plate-latin); font-size: max(11px, calc(var(--u) * 1.95)); letter-spacing: 0.04em; text-transform: uppercase; }
-.panel-style-key:hover { color: #7c150e; }
-.panel-style-key:focus-visible { outline: 2px solid #c3271a; outline-offset: 1px; }
-.panel-style-key[data-down] {
-  transform: translateY(calc(var(--u) * 0.14));
-  color: #361207;
-  background: linear-gradient(180deg, #f3cd7a 0%, #d4963f 100%);
-  box-shadow: inset 0 calc(var(--u) * 0.16) calc(var(--u) * 0.45) rgba(90, 35, 8, 0.45), 0 0 calc(var(--u) * 0.9) rgba(242, 168, 66, 0.55);
-}
+.panel-title > .print-ink { display: flex; align-items: center; justify-content: center; gap: 0.7em; font-family: var(--plate-font); font-size: calc(var(--u) * 4.2); font-weight: 600; letter-spacing: 0.3em; white-space: nowrap; color: #2c1712; }
+.panel-title small { font-family: var(--plate-latin); font-size: 0.5em; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: #7a231a; }
+:root:lang(en) .panel-title > .print-ink { font-family: var(--plate-latin); font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
 /* Cut into the black plates, and filled with white */
 .print.panel-face { color: #c9b994; mix-blend-mode: normal; }
 .panel-label {
@@ -506,7 +445,7 @@ button:is(:hover, :focus-visible) > .red-ring path { stroke-width: max(3px, calc
 .paper-word kbd { margin-left: 0.2em; font-family: var(--typed); font-size: 0.88em; color: var(--ink-soft); }
 .charts-sheet { overflow: hidden auto; overscroll-behavior: contain; font-family: var(--print); color: #1a1612; scrollbar-width: thin; scrollbar-color: #8a6f57 transparent; }
 /* Printer's ink, not screen colours */
-.charts-sheet > div { filter: saturate(0.72) brightness(0.8); }
+.charts-sheet > div, .chart-leaf > * { filter: saturate(0.72) brightness(0.8); }
 .chart-note { padding-left: 0 !important; border-left: 0 !important; }
 .chart-note:not(:first-child) { padding-top: 5px; border-top: 1px dashed rgba(60, 30, 20, 0.5); }
 .charts-sheet > div { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px 32px; }
@@ -519,5 +458,43 @@ button:is(:hover, :focus-visible) > .red-ring path { stroke-width: max(3px, calc
 .charts-bank > div > :first-child { grid-column: 1 / -1; }
 .charts-bank > div > :nth-child(2) { grid-row: 2 / span 2; }
 
-:root[data-reduced-motion='true'] :is(.held, .held-table, .held-grain, .hung, .stamp > .print-ink) { animation: none; }
+/* ---- the charts beside the table: three leaves of squared paper in a bulldog clip, let down on a cord ----
+   What is printed fills a part of the front leaf, 60.4 by 76.1 units of the photographs; these are larger all round
+   (scene_leaf in scripts/build_held_things.py) */
+.chart-stage { transform-origin: 50% -33%; transition: transform 300ms cubic-bezier(0.55, 0, 0.85, 0.5); }
+.chart-stage-up { transform: translateY(-136%) rotate(-1deg); }
+.chart-stage-down { animation: chartsLetDown 620ms both; }
+@keyframes chartsLetDown {
+  from { transform: translateY(-136%) rotate(-1.2deg); animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1); }
+  44% { transform: rotate(0.8deg); animation-timing-function: ease-in-out; }
+  76% { transform: rotate(-0.3deg); animation-timing-function: ease-in-out; }
+  to { transform: none; }
+}
+.chart-pack, .chart-clip, .chart-leaf::before, .chart-tab::before, .chart-peek-leaf { position: absolute; background: center / 100% 100% no-repeat; pointer-events: none; }
+.chart-pack { inset: -33% -7.95% -7.6%; background-image: url(/assets/site/held_leaf.webp); }
+.chart-clip { inset: -33% 31.8% 100.1%; z-index: 20; background-image: url(/assets/site/held_leaf_clip.webp); }
+.chart-leaf::before { content: ''; inset: -10.6% -7.95% -7.6%; z-index: -1; background-image: url(/assets/site/held_leaf_front.webp); }
+.chart-leaf > * { mix-blend-mode: multiply; }
+.chart-leaf svg text { font-size: 17.5px; }
+/* Another leaf is pulled to the front; and the lamp flares up on what a card has just changed */
+.chart-leaf-change { transform-origin: 50% -9%; animation: leafChange 195ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes leafChange { from { opacity: 0.6; transform: translateX(14px) rotate(1.3deg); } }
+.chart-leaf-glow { animation: leafGlow 480ms ease-out both; }
+@keyframes leafGlow { from { filter: brightness(1.3); } to { filter: brightness(1); } }
+
+/* The tabs: the one of the front leaf is glued on top, the others come out from under it */
+.chart-tabs { position: absolute; top: 4.4%; left: calc(100% + 2px); display: flex; flex-direction: column; gap: 10px; }
+.chart-tab { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 46px; height: min(98px, 12.4vh); padding-left: 9px; color: #2d1a0c; transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), filter 120ms linear; }
+.chart-tab::before { content: ''; inset: -6.7% -10.8%; z-index: -1; background-image: url(/assets/site/held_leaf_tab.webp); }
+.chart-tab > span { font-size: min(15px, 1.95vh); font-weight: 700; line-height: 1; letter-spacing: 0.14em; white-space: nowrap; writing-mode: vertical-rl; mix-blend-mode: multiply; }
+.chart-tab[aria-selected='false'] { transform: translateX(-3px); filter: brightness(0.7); }
+.chart-tab[aria-selected='false']::after { content: ''; position: absolute; inset: 0 34% 0 0; background: linear-gradient(90deg, rgba(8, 3, 2, 0.85) 30%, rgba(8, 3, 2, 0)); }
+.chart-tab[aria-selected='false']:is(:hover, :focus-visible) { transform: translateX(2px); filter: brightness(0.94); }
+.chart-tab[aria-selected='true'] { color: #7d150d; }
+:is(.chart-tab, .chart-switch) i { width: 7px; height: 7px; border-radius: 50%; background: #a11d14; }
+/* Nine years on one axis */
+.chart-leaf svg text[data-dense] { font-size: 13.5px; }
+
+:root[data-reduced-motion='true'] :is(.held, .held-table, .held-grain, .hung, .stamp > .print-ink, .chart-stage, .chart-leaf) { animation: none; }
+:root[data-reduced-motion='true'] :is(.chart-stage, .chart-tab) { transition: none; }
 :root[data-reduced-motion='true'] :is(.card-face, .card-cross path, .red-ring path, .held-glow), :root[data-reduced-motion='true'] .chalk-word::after { transition: none !important; }

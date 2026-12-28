@@ -38,6 +38,23 @@
     --ekon-tabletop-inspect-top: calc(clamp(104px, 13vh, 136px) + var(--ekon-pair-card-h) / 2);
   }
 
+  /* The full version's charts are let down on a cord beside the card you hold up */
+  :root[data-visual-style='gritty'] {
+    --ekon-pair-ap-w: clamp(414px, 36vw, 436px);
+  }
+  @media (max-height: 819.98px) {
+    :root[data-visual-style='gritty'] {
+      --ekon-pair-card-h: clamp(418px, 58.5vh, 520px);
+      --ekon-pair-top: calc(clamp(82px, 11.2vh, 96px) + var(--ekon-pair-card-h) / 2);
+    }
+  }
+  @media (max-height: 660px) {
+    :root[data-visual-style='gritty'] {
+      --ekon-pair-card-h: min(69vh, 412px);
+      --ekon-pair-top: 50vh;
+    }
+  }
+
   @media (min-height: 820px) {
     :root {
       --ekon-pair-card-h: clamp(496px, 57.8vh, 548px);

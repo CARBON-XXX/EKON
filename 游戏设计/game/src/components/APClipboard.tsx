@@ -21,6 +21,7 @@ import type {
 } from '../engine/types';
 import { getChartSocialImpact } from '../data/apSocialImpact';
 import { audioDirector } from '../audio/AudioDirector';
+import { useVisualStyle } from '../settings/useVisualStyle';
 import { OdometerNumber } from './OdometerNumber';
 
 import { getStageConfig, isRandomMode } from '../engine/argentinaCampaign';
@@ -115,6 +116,8 @@ export interface APClipboardProps {
   onClose?: () => void;
   onTabChange: (tab: ClipboardTab) => void;
   onMacroFocusChange?: (focus: MacroDualFocus) => void;
+  /** All the charts at once, on a sheet that fills the screen */
+  onOpenZoom?: () => void;
   onBoardPointerEnter?: () => void;
   onBoardPointerLeave?: () => void;
   historicalRef?: number[];
@@ -901,6 +904,7 @@ export const InflationComparisonSVG: React.FC<{
             y={padT + plotH + (large ? 24 : 21)}
             textAnchor="middle"
             className="fill-[#2D261F] font-times font-bold"
+            data-dense={denseAxis || undefined}
             fontSize={denseAxis ? (large ? 12.2 : 11.2) : large ? 14.5 : 13.5}
           >
             {year}
@@ -1744,11 +1748,13 @@ export const APClipboard: React.FC<APClipboardProps> = ({
   onClose,
   onTabChange,
   onMacroFocusChange,
+  onOpenZoom,
   onBoardPointerEnter,
   onBoardPointerLeave,
   historicalRef,
 }) => {
   const isEn = lang === 'en';
+  const clipped = useVisualStyle() === 'gritty';
   const effectiveCollapsed = collapsed || hidden;
   const [commitFlashActive, setCommitFlashActive] = useState<boolean>(false);
   const [penWriteNonce, setPenWriteNonce] = useState<number>(0);
@@ -1784,7 +1790,7 @@ export const APClipboard: React.FC<APClipboardProps> = ({
       wasCollapsedRef.current = false;
       const timer = window.setTimeout(
         () => setDrawPhase((curr) => (curr === 'drawing' ? 'open' : curr)),
-        nextMode === 'paired' ? 490 : 410,
+        clipped ? 660 : nextMode === 'paired' ? 490 : 410,
       );
       return () => window.clearTimeout(timer);
     }
@@ -1792,7 +1798,7 @@ export const APClipboard: React.FC<APClipboardProps> = ({
       setDrawPhase('closed');
     }
     wasCollapsedRef.current = effectiveCollapsed;
-  }, [effectiveCollapsed]);
+  }, [effectiveCollapsed, clipped]);
 
   const displayPaired = effectiveCollapsed ? lastOpenPairedRef.current : pairedWithCard;
   const effectiveDrawMode: 'paired' | 'solo' =
@@ -1935,6 +1941,329 @@ export const APClipboard: React.FC<APClipboardProps> = ({
     }
     onTabChange(tabId);
   };
+
+  const drawn = { state, lang, apPreview, commitFlash: commitFlashActive, penWriteNonce };
+  const macroChart =
+    macroFocus === 'money_market' ? (
+      <MoneyMarketChartSVG {...drawn} />
+    ) : (
+      <InflationComparisonSVG {...drawn} historicalRef={historicalRef} />
+    );
+  const otherChart =
+    activeTab === 't_account' ? (
+      <TAccountPanel {...drawn} />
+    ) : activeTab === 'fisher_lf' ? (
+      <FisherAndLFPanel {...drawn} />
+    ) : null;
+
+  // The full version: squared paper in a bulldog clip, let down on a cord beside the card. No tab at the edge of the screen: key C, or the menu.
+  if (clipped) {
+    return (
+      <aside
+        aria-label={isEn ? 'Economic Charts' : '经济图表'}
+        hidden={hidden}
+        ref={(node) => {
+          if (node) node.inert = effectiveCollapsed;
+        }}
+        data-testid="ap-clipboard"
+        data-collapsed={effectiveCollapsed ? 'true' : 'false'}
+        data-hidden={hidden ? 'true' : 'false'}
+        data-paired={pairedWithCard && !effectiveCollapsed ? 'true' : 'false'}
+        data-interactive={isInteractive ? 'true' : 'false'}
+        data-macro-focus={macroFocus}
+        data-active-sheet={activeTab}
+        data-switch-duration="190ms"
+        data-pen-write-nonce={penWriteNonce}
+        onPointerEnter={!effectiveCollapsed ? onBoardPointerEnter : undefined}
+        onPointerLeave={!effectiveCollapsed ? onBoardPointerLeave : undefined}
+        onMouseEnter={!effectiveCollapsed ? onBoardPointerEnter : undefined}
+        onMouseLeave={!effectiveCollapsed ? onBoardPointerLeave : undefined}
+        style={{
+          width: 'var(--ekon-pair-ap-w)',
+          height: 'calc(var(--ekon-pair-card-h) + 4.4vh)',
+          maxWidth: 'calc(100vw - 96px)',
+          zIndex: 19,
+          // Its upper edge in line with the card's
+          top: 'calc(var(--ekon-pair-top) + 2.2vh)',
+          // A card that is held up makes room for them (scene/chartRoom.ts)
+          left: 'var(--ekon-solo-ap-left)',
+          ...(hidden ? { display: 'none' } : {}),
+        }}
+        className={`fixed -translate-y-1/2 z-[19] select-none overflow-visible ${
+          isInteractive ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
+      >
+        <div
+          onAnimationEnd={(e) => {
+            if (
+              e.target === e.currentTarget &&
+              e.animationName === 'chartsLetDown'
+            ) {
+              setDrawPhase((curr) => (curr === 'drawing' ? 'open' : curr));
+            }
+          }}
+          className={`chart-stage relative w-full h-full will-change-transform ${
+            effectiveCollapsed ? 'chart-stage-up' : drawPhase === 'open' ? '' : 'chart-stage-down'
+          }`}
+        >
+          {/* Squared paper in a bulldog clip, on a cord (scripts/build_held_things.py). The front leaf is a picture of its own: it is changed with the tab. */}
+          <span aria-hidden="true" className="chart-pack" />
+          <span aria-hidden="true" className="chart-clip" />
+
+          {/* The tabs of the leaves behind stick out from under the front one; the one of the front leaf is glued on top of it */}
+          <div
+            role="tablist"
+            aria-orientation="vertical"
+            aria-label={isEn ? 'Economic Chart Tabs' : '经济图表标签'}
+            className="chart-tabs pointer-events-none"
+          >
+            {tabs.map((tab, idx) => {
+              const isActive = activeTab === tab.id;
+              const isCardRelated = linkedCard?.apChartTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSelectSheet(tab.id, idx);
+                  }}
+                  onPointerEnter={() => {
+                    if (!isActive) audioDirector.playHover((idx - 1) * 0.4);
+                  }}
+                  data-sound="off"
+                  data-testid={`clipboard-tab-${tab.id}`}
+                  title={tab.folioTitle}
+                  style={{
+                    zIndex: isActive ? 15 : 8,
+                  }}
+                  className="chart-tab pointer-events-auto"
+                >
+                  <span className={isEn ? 'font-times' : 'font-songti'}>{tab.label}</span>
+                  {isCardRelated && (
+                    <i aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* The front leaf, with everything that is printed on it */}
+          <div
+            key={`sheet-${activeTab}-${sheetSwapNonce}`}
+            className={`chart-leaf relative z-[12] w-full h-full flex flex-col min-h-0 ${
+              sheetSwapNonce > 0 ? 'chart-leaf-change' : ''
+            } ${commitFlashActive ? 'chart-leaf-glow' : ''}`}
+          >
+            <div className="chart-head">
+              {activeTab === 'macro_dual' ? (
+                <div className="chart-switch shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onMacroFocusChange?.('money_market')}
+                    data-testid="macro-focus-money-market"
+                    aria-pressed={macroFocus === 'money_market'}
+                  >
+                    <span>{isEn ? 'Money market' : '货币市场'}</span>
+                    {hasPreviewRateDelta && (
+                      <i aria-hidden="true" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onMacroFocusChange?.('inflation')}
+                    data-testid="macro-focus-inflation"
+                    aria-pressed={macroFocus === 'inflation'}
+                  >
+                    <span>{isEn ? 'Inflation' : '通胀轨迹'}</span>
+                    {hasPreviewInfDelta && (
+                      <i aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <h2>{activeTabSpec.folioTitle}</h2>
+              )}
+              <button type="button" className="paper-word" onClick={onOpenZoom} data-testid="clipboard-zoom-btn">
+                {isEn ? 'All charts' : '看全部'}
+              </button>
+              {(onClose || onToggleCollapse) && (
+                <button
+                  type="button"
+                  className="paper-word"
+                  onClick={handleCloseClick}
+                  data-sound="off"
+                  data-testid="clipboard-close-btn"
+                  aria-label={isEn ? 'Close Economic Charts' : '收起经济图表'}
+                >
+                  {isEn ? 'Close' : '收起'}
+                </button>
+              )}
+            </div>
+
+            <div
+              data-testid="ap-clipboard-body"
+              className="relative z-10 flex-1 min-h-0 px-5 py-2 overflow-y-auto archival-scroll text-[#1A1612] flex flex-col justify-between"
+            >
+              {/* Explicit 1-to-1 Card <-> Policy Correspondence & Preview Banner */}
+              {showCorrespondenceBanner && (
+                <div
+                  data-testid={
+                    apPreview
+                      ? 'ap-preview-banner'
+                      : commitFlashActive && lastCommitSummary
+                        ? 'ap-commit-banner'
+                        : 'ap-linked-banner'
+                  }
+                  className={`chart-link mb-1.5 pb-1 font-songti font-bold leading-tight flex flex-col gap-0.5 shrink-0 ${
+                    apPreview ? 'text-[#6B2D04]' : 'text-[#221B13]'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`text-[13px] font-bold shrink-0 ${
+                        apPreview ? 'text-[#8f2f0c]' : commitFlashActive && lastCommitSummary ? 'text-[#8E1B16]' : 'text-[#3E362C]'
+                      }`}
+                    >
+                      {apPreview
+                        ? isEn
+                          ? 'If played:'
+                          : '打出后'
+                        : commitFlashActive && lastCommitSummary
+                          ? isEn
+                            ? 'In effect:'
+                            : '已生效'
+                          : isEn
+                            ? 'Card:'
+                            : '相关卡牌'}
+                    </span>
+
+                    {linkedCard && (
+                      <span
+                        data-testid="ap-linked-card-badge"
+                        className="inline-flex items-center gap-1.5 text-[14px] font-songti font-bold text-[#1A140E] min-w-0 truncate"
+                      >
+                        <span className="truncate">
+                          {isEn ? linkedCard.nameEn : `「${linkedCard.nameZh}」`}
+                        </span>
+                        <span
+                          className="text-[13px] leading-none font-bold shrink-0 text-[#3E362C]"
+                        >
+                          {isEn ? linkedCard.typeLabelEn : linkedCard.typeLabelZh}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+
+                  {bannerText ? (
+                    <div
+                      key={`banner-ink-${penWriteNonce}`}
+                      className={`relative pb-0.5 text-[13.5px] leading-tight truncate ${
+                        penWriteNonce > 0 ? 'animate-ink-write' : ''
+                      }`}
+                      title={bannerText}
+                    >
+                      <span>{bannerText}</span>
+                      {penWriteNonce > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute bottom-0 left-0.5 right-1 h-[1.5px] bg-[#B45309]/70 animate-ink-underline"
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    linkedCard &&
+                    (linkedCard.apConceptTagZh || linkedCard.apConceptTagEn) && (
+                      <div
+                        key={`concept-ink-${penWriteNonce}`}
+                        className={`text-[13px] font-medium text-[#4A3D2D] truncate ${
+                          penWriteNonce > 0 ? 'animate-ink-write' : ''
+                        }`}
+                      >
+                        {isEn
+                          ? `AP Concept: ${linkedCard.apConceptTagEn}`
+                          : `经济学机制：${linkedCard.apConceptTagZh}`}
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+
+              {/* Main Single-Focus Dynamic Affected Chart Area (Zero Scroll & Zero Vertical Collision!) */}
+              <div className="flex-1 min-h-0 flex flex-col justify-start [@media(min-height:820px)]:justify-center overflow-hidden">
+                {activeTab === 'macro_dual' ? macroChart : otherChart}
+              </div>
+
+              {/* Bottom Country-Mapped Macro Readout Strip (Inline hyperinflation highlight so zero extra height) */}
+              <div className="mt-2 pt-1.5 [@media(max-height:780px)]:mt-1 [@media(max-height:780px)]:pt-1 border-t border-[#5A4226]/35 shrink-0">
+                <div className="chart-foot grid grid-cols-3 text-center">
+                  <div
+                    className={`py-0.5 px-1 ${state.macro.hyperinflationAlert ? 'bg-[#8E1B16] text-[#F5EFE2] alarm-pulse' : ''}`}
+                  >
+                    <div
+                      className={`text-[13px] font-songti font-bold flex items-center justify-center gap-1 ${
+                        state.macro.hyperinflationAlert ? 'text-[#FFE8D9]' : 'text-[#3E362C]'
+                      }`}
+                    >
+                      {state.macro.hyperinflationAlert && (
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>
+                        {state.macro.hyperinflationAlert
+                          ? isEn
+                            ? 'HYPER π'
+                            : '恶性通胀 π'
+                          : isEn
+                            ? 'CPI π'
+                            : '年通胀 π'}
+                      </span>
+                    </div>
+                    <div
+                      className={`text-[17px] font-num font-bold leading-tight ${
+                        state.macro.hyperinflationAlert
+                          ? 'text-[#FFF7E6]'
+                          : state.macro.inflationPct > 50
+                            ? 'text-[#8E1B16]'
+                            : 'text-[#1A1612]'
+                      }`}
+                    >
+                      <OdometerNumber value={`${state.macro.inflationPct.toFixed(1)}%`} />
+                    </div>
+                  </div>
+                  <div className="py-0.5 px-1">
+                    <div className="text-[13px] text-[#3E362C] font-songti font-bold">
+                      {isEn ? 'Real GDP' : '实际 GDP'}
+                    </div>
+                    <div
+                      className={`text-[17px] font-num font-bold leading-tight ${
+                        state.macro.gdpGrowthPct < 0 ? 'text-[#8E1B16]' : 'text-[#1E5C3A]'
+                      }`}
+                    >
+                      <OdometerNumber value={formatSigned(state.macro.gdpGrowthPct)} />
+                    </div>
+                  </div>
+                  <div className="py-0.5 px-1">
+                    <div className="text-[13px] text-[#3E362C] font-songti font-bold">
+                      {isEn ? 'Reserves RR' : '准备金率'}
+                    </div>
+                    <div
+                      className={`text-[17px] font-num font-bold leading-tight ${
+                        state.macro.reserveRatioPct < 8 ? 'text-[#8E1B16]' : 'text-[#1D3557]'
+                      }`}
+                    >
+                      <OdometerNumber value={`${state.macro.reserveRatioPct.toFixed(1)}%`} />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    );
+  }
 
   return (
     <>
@@ -2336,44 +2665,10 @@ export const APClipboard: React.FC<APClipboardProps> = ({
                       </button>
                     </div>
 
-                    {macroFocus === 'money_market' ? (
-                      <MoneyMarketChartSVG
-                        state={state}
-                        lang={lang}
-                        apPreview={apPreview}
-                        commitFlash={commitFlashActive}
-                        penWriteNonce={penWriteNonce}
-                      />
-                    ) : (
-                      <InflationComparisonSVG
-                        state={state}
-                        lang={lang}
-                        historicalRef={historicalRef}
-                        apPreview={apPreview}
-                        commitFlash={commitFlashActive}
-                        penWriteNonce={penWriteNonce}
-                      />
-                    )}
+                    {macroChart}
                   </div>
                 )}
-                {activeTab === 't_account' && (
-                  <TAccountPanel
-                    state={state}
-                    lang={lang}
-                    apPreview={apPreview}
-                    commitFlash={commitFlashActive}
-                    penWriteNonce={penWriteNonce}
-                  />
-                )}
-                {activeTab === 'fisher_lf' && (
-                  <FisherAndLFPanel
-                    state={state}
-                    lang={lang}
-                    apPreview={apPreview}
-                    commitFlash={commitFlashActive}
-                    penWriteNonce={penWriteNonce}
-                  />
-                )}
+                {otherChart}
               </div>
 
               {/* Bottom Country-Mapped Macro Readout Strip (Inline hyperinflation highlight so zero extra height) */}

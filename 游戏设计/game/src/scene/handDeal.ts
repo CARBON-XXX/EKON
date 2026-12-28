@@ -13,7 +13,7 @@ import {
   ROLL_OUT,
 } from './cardDealer';
 import type { DealtPath } from './cardDealer';
-import { getHandSlotPose, HAND_REST_SCALE } from './spatialAnchors';
+import { getHandSize, getHandSlotPose } from './spatialAnchors';
 
 /** Every new hand comes out of the dealing machine, one card after the other, from left to right. */
 
@@ -55,6 +55,8 @@ export interface HandDealOptions {
   uids: readonly string[];
   newUids?: readonly string[];
   overflow: readonly string[];
+  /** Those of `overflow` that lay in the hand already: they are nudged out of it, not dealt */
+  displaced?: readonly string[];
   /** Places in the fan, including those that are not dealt */
   slotCount: number;
   /** One batch per turn, including any overflow. */
@@ -73,7 +75,7 @@ export interface HandDeal {
   flightOf: (uid: string) => CardFlight | undefined;
 }
 
-export function useHandDeal({ uids, newUids = uids, overflow, slotCount, handKey, open, speed, reducedMotion }: HandDealOptions): HandDeal {
+export function useHandDeal({ uids, newUids = uids, overflow, displaced, slotCount, handKey, open, speed, reducedMotion }: HandDealOptions): HandDeal {
   const [dealt, setDealt] = useState<{ handKey: string | null; waiting: readonly string[] }>({ handKey: null, waiting: [] });
   const deal = useRef<Deal | null>(null);
   const isNew = dealt.handKey !== handKey;
@@ -102,7 +104,7 @@ export function useHandDeal({ uids, newUids = uids, overflow, slotCount, handKey
         landed: false,
         flight: (mesh) => {
           if (!card.fired) return false;
-          const age = running.elapsed - card.firesAt;
+          const age = running.elapsed - card.firesAt + (displaced?.includes(uid) ? FLIGHT : 0);
           const s = followDeal(card.path, age / FLIGHT, mesh.position, mesh.quaternion);
           if (excess && age >= FLIGHT) {
             const t = age - FLIGHT;
@@ -115,7 +117,7 @@ export function useHandDeal({ uids, newUids = uids, overflow, slotCount, handKey
             );
             mesh.rotation.set(rotation[0] + fall * 0.55, rotation[1], rotation[2] + shake * 0.09 - fall * 0.5);
           }
-          mesh.scale.setScalar(THREE.MathUtils.lerp((DECK_SCALE * 1.1) / 1.22, HAND_REST_SCALE, s));
+          mesh.scale.setScalar(THREE.MathUtils.lerp((DECK_SCALE * 1.1) / 1.22, getHandSize().rest, s));
           return true;
         },
       };
@@ -125,7 +127,7 @@ export function useHandDeal({ uids, newUids = uids, overflow, slotCount, handKey
     deal.current = running;
     claimDealer('player');
     setDealt({ handKey, waiting: batch });
-  }, [open, isNew, handKey, uids, newUids, overflow, slotCount, reducedMotion]);
+  }, [open, isNew, handKey, uids, newUids, overflow, displaced, slotCount, reducedMotion]);
 
   // Whatever takes the fan away also ends the deal: the rest of the hand is simply there when it comes back
   useEffect(() => {
