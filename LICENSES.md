@@ -13,6 +13,10 @@ Unless listed under Sections 2–4 below, the following assets in this distribut
 - **Original 3D Tabletop Models**: 12 `.glb` models in `assets/models/` (`banker_lamp.glb`, `card_entity_3d.glb`, `crisis_flip_bar.glb`, `desk_environment.glb`, `enacted_stamp.glb`, `enemy_black_mist_hat.glb`, `pedestal_quantized.glb`, `player_hq_crest.glb`, `trinity_plaque.glb`, `vital_ct_candle.glb`, `vital_fs_vaultbox.glb`, `vital_ro_factory.glb`).
 - **Original Soundtrack (BGM)**: 3 Baroque/Archival music tracks in `assets/audio/` (`bgm_dossier.mp3`, `bgm_baroque_study.mp3`, `bgm_baroque_salon.mp3`).
 
+- **Two art styles**: files under `assets/models/gritty/` and `assets/site/gritty/` belong to the full style, their namesakes one level up to the simple style.
+
+- **Interlude newspapers** (`assets/interludes/`): eight front pages of three fictional papers, *El Correo de EKON*, *EKON-Zeitung* and *The EKON Courier*, written and typeset for this game. Their pictures are the game's own card illustrations from `assets/art/`, printed through a newspaper screen by `scripts/interlude_press_art.py`. No title, photograph or scan of a real newspaper, agency or archive is used. The events, laws and figures in the articles refer to history; the wording is the game's.
+
 ---
 
 ## 2. Audio Assets (`assets/audio/`)

@@ -7,7 +7,7 @@ The game plays the files in `fx/`, the files in `music/` and the three recording
 | Files | Made by | Contents |
 |---|---|---|
 | `fx/*.flac` (123 files, 44.1 kHz) | `scripts/build_sfx.py`, `scripts/sound_kit.py` | Every sound at the table: cards, levers, switches, gauges, the dealing machine, hits, the opponent's hands, the short sounds that say what a card is about, and `room.flac`, the reverberation of the back room |
-| `music/air.mp3`, `pulse.mp3`, `drums.mp3`, `lead.mp3` | `scripts/build_music.py` | Original score at 126 BPM in four layers that play in step |
+| `music/brigador/*.mp3` | `bgm_brigador_preview/stems/*.wav` | EKON preview mix at 126 BPM. Air, pulse, drums and lead loop for 24, 16, 32 and 32 bars with a beat of padding on each end. The older score in `music/` is unused. |
 | `music/room.mp3` | `scripts/build_music.py` | The room itself: mains hum, a generator, pipes |
 | `../film/waiting.mp3`, `score.mp3` | `scripts/build_film_sound.py`, `scripts/orchestra.py` | Original music of the opening film: what is heard on black, and the score of the film for strings, brass and drums. The instruments are synthesised; a few strokes on metal and wood are cut from the CC0 recordings below |
 | `../film/sounds.mp3` | `scripts/build_film_sound.py` | What is seen in the opening film: the coin, the vault, the press, the telegram |
