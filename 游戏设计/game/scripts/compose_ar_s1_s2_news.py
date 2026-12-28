@@ -1,18 +1,11 @@
 """
-Prototype front-page compositor (v2 — Authentic 1991 Monochrome Press Edition)
-for EKON Argentina S1 -> S2 interlude newspaper.
+Front page of the Argentina S1 -> S2 interlude newspaper, and the paper textures all eight pages share.
 
-Historical basis:
-  - Clarín (Buenos Aires), Año XLVI Nº 16.205, Thursday 21 March 1991 ("DOLARIZAN LA ECONOMIA")
-  - Authentic Olivos photo from Clarín 4 Feb 1991 (Agencia DyN)
-  - Real contemporaneous prices, rates, and economic dispatches from Clarín Feb–Mar 1991
+The paper is fictional (El Correo de EKON, 21 March 1991). Its title and picture come from
+`interlude_press_art.py`; the articles are written for the game about the Convertibility Bill.
+Black ink and grey halftone only.
 
-Design principles (strict monochrome rotary-press newspaper):
-  - Strictly monochrome charcoal black ink + coarse halftone grey tint screens ONLY (zero colored ink)
-  - Authentic period masthead, ears, folio bar, datelines, section continuations, and Piedras 1743 footer
-  - Retains concise executive summary box beside the main photograph (classic B&W bulleted sidebar)
-  - Remaining space written as authentic March 1991 journalistic reportage with traditional oversized
-    drop caps (首字下沉大字开头) weaving key economic facts organically into reporting.
+Usage: python3 scripts/compose_ar_s1_s2_news.py [out_dir] [--reuse-paper]
 """
 from __future__ import annotations
 
@@ -21,10 +14,11 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
+import interlude_press_art as art  # noqa: E402
 import surface_kit as sk  # noqa: E402
 
 W, H = 2400, 3200
@@ -111,7 +105,7 @@ def draw_mixed_centered(
 
 
 def fill_halftone_box(canvas: Image.Image, box: tuple[int, int, int, int], density: float = 0.11, pitch: float = 5.5) -> None:
-    """Authentic coarse newspaper Ben-Day halftone grey tint screen (pure black dots, zero color)."""
+    """Coarse newspaper Ben-Day halftone grey tint screen (pure black dots, zero color)."""
     x0, y0, x1, y1 = box
     bw, bh = x1 - x0, y1 - y0
     if bw <= 0 or bh <= 0:
@@ -229,7 +223,7 @@ def draw_drop_cap_article(
     para_gap: int = 10,
 ) -> int:
     """
-    Typesets authentic newspaper reportage opening with an oversized Drop Cap (大字开头).
+    Typesets newspaper reportage opening with an oversized Drop Cap (大字开头).
     First character of paragraph 0 sits flush-left spanning `drop_lines` text rows, with text
     wrapping cleanly around it and subsequent paragraphs indented 2 Chinese ems.
     """
@@ -286,71 +280,8 @@ def draw_drop_cap_article(
     return cy
 
 
-def extract_clarin_masthead(src_path: str, target_w: int) -> Image.Image:
-    """Extract authentic 1991 Clarín masthead (logotype + bugler + ribbon) as pure black rotary ink."""
-    im = Image.open(src_path).convert('L')
-    crop = im.crop((543, 44, 926, 232))
-    arr = np.asarray(crop, dtype=np.float32) / 255.0
-    arr[:, :6] = 1.0
-    arr[:, -5:] = 1.0
-    arr[:3, :] = 1.0
-
-    ink_alpha = np.clip((0.86 - arr) / 0.56, 0.0, 1.0)
-    ink_alpha = np.where(ink_alpha < 0.14, 0.0, ink_alpha)
-
-    rgba = np.zeros((*arr.shape, 4), dtype=np.uint8)
-    rgba[..., 0] = INK_BLACK[0]
-    rgba[..., 1] = INK_BLACK[1]
-    rgba[..., 2] = INK_BLACK[2]
-    rgba[..., 3] = np.clip(ink_alpha * 255.0 + 0.5, 0, 255).astype(np.uint8)
-
-    out = Image.fromarray(rgba, 'RGBA')
-    aspect = out.height / out.width
-    return out.resize((target_w, int(round(target_w * aspect))), Image.LANCZOS)
-
-
-def prepare_olivos_photo(src_path: str, box_w: int, box_h: int) -> Image.Image:
-    """Extract authentic Clarín 1991.02.04 Olivos photo with genuine B&W rotary halftone texture."""
-    im = Image.open(src_path).convert('L')
-    crop = im.crop((244, 694, 1280, 1236))
-    src_ar = crop.width / crop.height
-    dst_ar = box_w / box_h
-    if src_ar > dst_ar:
-        new_w = int(round(crop.height * dst_ar))
-        dx = (crop.width - new_w) // 2
-        crop = crop.crop((dx, 0, dx + new_w, crop.height))
-    else:
-        new_h = int(round(crop.width / dst_ar))
-        dy = (crop.height - new_h) // 2
-        crop = crop.crop((0, dy, crop.width, dy + new_h))
-
-    crop = crop.filter(ImageFilter.MedianFilter(size=3))
-    crop = crop.resize((box_w, box_h), Image.LANCZOS)
-    crop = ImageOps.autocontrast(crop, cutoff=(1.5, 1.0))
-    crop = ImageEnhance.Contrast(crop).enhance(1.14)
-    crop = ImageEnhance.Sharpness(crop).enhance(1.25)
-
-    lum = np.asarray(crop, dtype=np.float32) / 255.0
-    yy, xx = np.mgrid[0:box_h, 0:box_w].astype(np.float32)
-    u = (xx * 0.7071 + yy * 0.7071) / 3.4
-    v = (-xx * 0.7071 + yy * 0.7071) / 3.4
-    screen = 0.5 + 0.5 * np.sin(2 * np.pi * u) * np.sin(2 * np.pi * v)
-    lum = np.clip(lum * 0.93 + (screen - 0.5) * 0.07, 0.0, 1.0)
-
-    ink_density = np.clip((0.97 - lum) / 0.91, 0.0, 1.0) ** 0.95 * 0.94
-    rgba = np.zeros((box_h, box_w, 4), dtype=np.uint8)
-    rgba[..., 0] = INK_BLACK[0]
-    rgba[..., 1] = INK_BLACK[1]
-    rgba[..., 2] = INK_BLACK[2]
-    rgba[..., 3] = np.clip(ink_density * 255.0 + 0.5, 0, 255).astype(np.uint8)
-    return Image.fromarray(rgba, 'RGBA')
-
-
-def compose_ink_layer(ref_dir: str) -> Image.Image:
-    """
-    Compose the 2400x3200 authentic monochrome 1991.03.21 Clarín front page.
-    Strictly black rotary ink only; zero red/colored accents; zero modern/meta UI cues.
-    """
+def compose_ink_layer() -> Image.Image:
+    """Compose the 2400x3200 front page of 21 March 1991 in black ink."""
     canvas = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
 
@@ -358,27 +289,13 @@ def compose_ink_layer(ref_dir: str) -> Image.Image:
     INNER_W = MR - ML  # 2176
 
     # =========================================================================
-    # A. AUTHENTIC CLARÍN MASTHEAD, PERIOD EARS & FOLIO BAR (y = 54 .. 474)
+    # A. MASTHEAD, PERIOD EARS & FOLIO BAR (y = 54 .. 474)
     # =========================================================================
-    mast = extract_clarin_masthead(os.path.join(ref_dir, '19910321.jpg'), target_w=630)
-    mx = (W - mast.width) // 2
-    my = 52
-    canvas.alpha_composite(mast, (mx, my))
+    mx0, mx1 = art.draw_game_masthead(canvas, draw, 'correo', 'DIARIO FICTICIO DEL JUEGO EKON · BUENOS AIRES', '《EKON 邮报》· 布宜诺斯艾利斯 · 游戏虚构报纸')
 
-    sub_f = song_bold(26)
-    sub_txt = '布宜诺斯艾利斯晨报 · 阿根廷发行量第一大报'
-    draw_text_checked(
-        draw,
-        ((W - draw.textlength(sub_txt, font=sub_f)) / 2, my + mast.height + 6),
-        sub_txt,
-        sub_f,
-        INK_MID,
-        'masthead_sub',
-    )
-
-    # Left ear: purely authentic 1991.03.21 cover pricing & daily weather
+    # Left ear: price and weather
     ear_top, ear_bot = 74, 378
-    left_ear = (ML, ear_top, mx - 56, ear_bot)
+    left_ear = (ML, ear_top, mx0 - 46, ear_bot)
     draw.rectangle(left_ear, outline=INK_BLACK, width=3)
     draw.line((left_ear[0] + 22, ear_top + 154, left_ear[2] - 22, ear_top + 154), fill=INK_MID, width=2)
     le_cx = (left_ear[0] + left_ear[2]) / 2
@@ -405,14 +322,14 @@ def compose_ink_layer(ref_dir: str) -> Image.Image:
     for txt, fnt, col, ly in le_lines:
         draw_text_checked(draw, (le_cx - draw.textlength(txt, font=fnt) / 2, ly), txt, fnt, col, 'left_ear')
 
-    # Right ear: authentic Volume, Issue, Date & Daily Section Index
-    right_ear = (mx + mast.width + 56, ear_top, MR, ear_bot)
+    # Right ear: issue, date and section index
+    right_ear = (mx1 + 46, ear_top, MR, ear_bot)
     draw.rectangle(right_ear, outline=INK_BLACK, width=3)
     draw.line((right_ear[0] + 22, ear_top + 166, right_ear[2] - 22, ear_top + 166), fill=INK_MID, width=2)
     re_cx = (right_ear[0] + right_ear[2]) / 2
 
     vol_f = font(FONT_TIMES_BOLD, 29)
-    vol_txt = 'Año XLVI · Nº 16.205'
+    vol_txt = 'Edición EKON · Nº 1'
     draw_text_checked(draw, (re_cx - draw.textlength(vol_txt, font=vol_f) / 2, ear_top + 20), vol_txt, vol_f, INK_BLACK, 'vol')
 
     date_f = song_black(40)
@@ -438,11 +355,11 @@ def compose_ink_layer(ref_dir: str) -> Image.Image:
     for txt, fnt, col, ly in re_lines:
         draw_text_checked(draw, (re_cx - draw.textlength(txt, font=fnt) / 2, ly), txt, fnt, col, 'right_ear')
 
-    # Authentic Broadsheet Folio Strip directly under masthead
+    # Folio strip directly under masthead
     fy_top = 414
     draw.rectangle((ML, fy_top, MR, fy_top + 8), fill=INK_BLACK)
     folio_f = song_bold(22)
-    f_l = '创刊于 1945 年 · 布宜诺斯艾利斯发行'
+    f_l = '《EKON 邮报》· 布宜诺斯艾利斯'
     f_c = 'ARGENTINA · BUENOS AIRES · JUEVES 21 DE MARZO DE 1991'
     f_r = '第 1 版 · 头版要闻'
     f_c_font = font(FONT_TIMES_BOLD, 22)
@@ -481,7 +398,7 @@ def compose_ink_layer(ref_dir: str) -> Image.Image:
         draw.text((cx, y), c, font=h1_f, fill=INK_BLACK)
         cx += draw.textlength(c, font=h1_f) + tracking
 
-    # Verbatim Clarín Spanish banner underneath
+    # Spanish banner underneath
     y = 776
     es_txt = 'DOLARIZAN LA ECONOMIA'
     es_f = font(FONT_DIN_COND, 72)
@@ -509,7 +426,7 @@ def compose_ink_layer(ref_dir: str) -> Image.Image:
 
     # =========================================================================
     # C. MIDDLE SECTION (y = 1018 .. 2236)
-    #    Left 61%: Authentic Olivos Photo + Lead Reportage (w/ boxed Drop Cap)
+    #    Left 61%: Illustration + Lead Reportage (w/ boxed Drop Cap)
     #    Right 39%: Retained Executive Summary Box beside photo (pure B&W!)
     # =========================================================================
     sec_top = 1018
@@ -520,21 +437,20 @@ def compose_ink_layer(ref_dir: str) -> Image.Image:
     right_w = right_x1 - right_x0  # 790
     sec_bot = 2236
 
-    # --- Left Top: Authentic News Photograph ---
+    # --- Left Top: Illustration ---
     px0, py0 = left_x0, sec_top
     pw, ph = left_w, 608
     draw.rectangle((px0, py0, px0 + pw, py0 + ph), outline=INK_BLACK, width=4)
-    photo_rgba = prepare_olivos_photo(os.path.join(ref_dir, '19910204_ok.png'), pw - 10, ph - 10)
+    photo_rgba = art.illustration('currency_board_1991', pw - 10, ph - 10, focus_y=0.80)
     canvas.alpha_composite(photo_rgba, (px0 + 5, py0 + 5))
 
-    # Authentic wire-service credit flush-right under photo
-    cred_txt = 'Foto: Agencia DyN'
+    # Credit flush-right under the picture
+    cred_txt = 'Ilustración: EKON'
     cf = font(FONT_TIMES_BOLD, 21)
     cw = draw.textlength(cred_txt, font=cf)
     draw_text_checked(draw, (px0 + pw - cw, py0 + ph + 11), cred_txt, cf, INK_MID, 'credit')
 
-    # Authentic March 1991 journalistic caption
-    cap_txt = '经济部长多明戈·卡瓦略（左）与总统卡洛斯·梅内姆（右）在奥利沃斯官邸闭门拍板方案最终条文。'
+    cap_txt = '插图：货币局方案定稿。新制拟以法律锁死汇率，央行往后每发一张钞票，都须有等额外汇或黄金作底。'
     cap_end = draw_wrapped(draw, left_x0, py0 + ph + 9, cap_txt, song_bold(25), left_w - int(cw) - 24, INK_BODY, 34)
     draw.line((left_x0, cap_end + 8, left_x1, cap_end + 8), fill=INK_MID, width=2)
 
@@ -570,7 +486,7 @@ def compose_ink_layer(ref_dir: str) -> Image.Image:
         sub_w,
         [
             '昨夜十时许，奥利沃斯总统官邸仍灯火通明。经济部长多明戈·卡瓦略同梅内姆总统敲定最后条文后，连夜将《奥斯特拉尔可兑换法》草案呈送国会审议。草案规定自今年四月一日起，中央银行须随时按一美元兑一万奥斯特拉尔的法定上限供应美元，并停止一切无外汇或黄金背书的发钞。',
-            '就在上月，全国物价单月仍猛涨百分之二十七，本报头版售价亦在短短七周内由四千奥币攀至六千五百奥币，街头商铺价签几乎隔日一换，居民采买前皆先问当日美元报价。',
+            '就在上月，全国物价单月仍猛涨百分之二十七，报摊日报售价亦在短短七周内由四千奥币攀至六千五百奥币，街头商铺价签几乎隔日一换，居民采买前皆先问当日美元报价。',
         ],
         body_f,
         body_step,
@@ -672,7 +588,7 @@ def compose_ink_layer(ref_dir: str) -> Image.Image:
     )
 
     # =========================================================================
-    # D. AUTHENTIC MONOCHROME MARKET QUOTES BAND (y = 2256 .. 2324)
+    # D. MARKET QUOTES BAND (y = 2256 .. 2324)
     #    100% contemporaneous March 20 closing market quotations
     # =========================================================================
     tk_y = 2258
@@ -791,13 +707,13 @@ def compose_ink_layer(ref_dir: str) -> Image.Image:
         )
 
     # =========================================================================
-    # F. AUTHENTIC NEWSPAPER FOLIO FOOTER (y = 3064 .. 3124)
+    # F. FOLIO FOOTER (y = 3064 .. 3124)
     # =========================================================================
     fy = 3068
     draw.line((ML, fy, MR, fy), fill=INK_BLACK, width=3)
     draw.line((ML, fy + 6, MR, fy + 6), fill=INK_BLACK, width=1)
-    foot_left = 'CLARÍN · Diario de la mañana · Piedras 1743, Buenos Aires'
-    foot_mid = 'Propiedad Intelectual Nº 208.114'
+    foot_left = 'EL CORREO DE EKON · Diario ficticio · Página compuesta para el juego'
+    foot_mid = 'Edición EKON · Nº 1'
     foot_right = '1991 年 3 月 21 日 · 星期四 · 第 1 版'
     ff_en = font(FONT_TIMES_REG, 23)
     ff_zh = song_reg(23)
@@ -822,9 +738,9 @@ def compose_ink_layer(ref_dir: str) -> Image.Image:
     return canvas
 
 
-def build_paper_textures(out_dir: str, ref_dir: str, reuse_paper: bool = False) -> None:
+def build_paper_textures(out_dir: str, reuse_paper: bool = False) -> None:
     os.makedirs(out_dir, exist_ok=True)
-    ink_rgba = compose_ink_layer(ref_dir)
+    ink_rgba = compose_ink_layer()
     ink_rgba.save(os.path.join(out_dir, 'print_ink.png'))
 
     blank_path = os.path.join(out_dir, 'paper_blank.png')
@@ -919,6 +835,5 @@ def build_paper_textures(out_dir: str, ref_dir: str, reuse_paper: bool = False) 
 if __name__ == '__main__':
     reuse = '--reuse-paper' in sys.argv
     pos_args = [a for a in sys.argv[1:] if not a.startswith('--')]
-    out = pos_args[0] if len(pos_args) > 0 else '/tmp/interlude_ar_s1_s2'
-    ref = pos_args[1] if len(pos_args) > 1 else '/Users/zzn/.gemini/antigravity/brain/1fdf3577-213d-448f-9865-ae6f073e4525/scratch/ref_clarin'
-    build_paper_textures(out, ref, reuse_paper=reuse)
+    out = pos_args[0] if pos_args else os.path.join(art.WORK_DIR, 'base')
+    build_paper_textures(out, reuse_paper=reuse)

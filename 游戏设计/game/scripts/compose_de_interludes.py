@@ -1,24 +1,11 @@
 """
-Authentic Monochrome Historical Newspaper Press Compositor for EKON Germany Interludes.
+Front pages of the three German interlude newspapers (1936, 1957, 1999).
 
-Produces all 3 German inter-stage historical newspapers strictly matching the
-approved monochrome rotary-press standard (`compose_ar_s1_s2_news.py`):
-  1. de_s1_s2 — Frankfurter Zeitung und Handelsblatt, Freitag, 27. November 1936
-                (81. Jahrgang Nr. 607, 20 Rpf., Preisstoppverordnung / RGBl. I S. 955)
-  2. de_s2_s3 — Frankfurter Allgemeine — Zeitung für Deutschland, Samstag, 27. Juli 1957
-                (Jahrgang 1957 Nr. 171, 30 Pf., Bundesbankgesetz / BGBl. I S. 745)
-  3. de_s3_s4 — Frankfurter Allgemeine — Zeitung für Deutschland, Samstag, 2. Januar 1999
-                (Jahrgang 1999 Nr. 1, 2,00 DM, Euro launch: 1 EUR = 1,95583 DM)
+The paper is fictional (EKON-Zeitung). Its title and pictures come from `interlude_press_art.py`; the
+articles are written for the game. Black ink and grey halftone only. The paper textures are those that
+`compose_ar_s1_s2_news.py` writes, so run that one first.
 
-Design rules (zero deviations):
-  - 100% pure monochrome charcoal-black rotary ink + coarse Ben-Day halftone grey screens ONLY.
-  - Zero red, blue, or colored ink anywhere on the newspaper.
-  - Authentic period German mastheads, ears, cover prices, weather, section indices, folio bar,
-    datelines, continuations, contemporaneous financial quotes, and period publisher addresses.
-  - Executive summary box beside the main photograph (B&W Ben-Day screen, double black frame,
-    reversed black header bar, 5 classic solid black bullets, authentic German period quote).
-  - Lead reportage with boxed reversed-out Drop Cap + 3 lower dispatches with unboxed Drop Caps.
-  - Automated glyph coverage check, overflow/widow checks, and monochrome-ink verification.
+Usage: python3 scripts/compose_de_interludes.py [de_s1_s2 ...]
 """
 from __future__ import annotations
 
@@ -28,10 +15,11 @@ import sys
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
+import interlude_press_art as art  # noqa: E402
 import surface_kit as sk  # noqa: E402
 
 W, H = 2400, 3200
@@ -50,18 +38,8 @@ INK_MID = (52, 52, 52, 255)        # Subheads, datelines, hairline rules
 INK_GREY = (76, 76, 76, 255)       # Continuation lines & folio metadata
 INK_REV = (232, 224, 206, 255)     # Reversed-out paper knockouts inside black bars
 
-BASE_PAPER_DIR = (
-    '/Users/zzn/.gemini/antigravity/brain/'
-    '1fdf3577-213d-448f-9865-ae6f073e4525/scratch/interlude_ar_s1_s2'
-)
-REF_DIR = (
-    '/Users/zzn/.gemini/antigravity/brain/'
-    '1fdf3577-213d-448f-9865-ae6f073e4525/scratch/ref_archives'
-)
-OUT_ROOT = (
-    '/Users/zzn/.gemini/antigravity/brain/'
-    '1fdf3577-213d-448f-9865-ae6f073e4525/scratch/interludes'
-)
+BASE_PAPER_DIR = os.path.join(art.WORK_DIR, 'base')
+OUT_ROOT = os.path.join(art.WORK_DIR, 'pages')
 
 REUSED_BASE_FILES = (
     'paper_blank.png',
@@ -165,7 +143,7 @@ def fill_halftone_box(
     density: float = 0.11,
     pitch: float = 5.5,
 ) -> None:
-    """Authentic coarse newspaper Ben-Day halftone grey tint screen (pure black dots, zero color)."""
+    """Coarse newspaper Ben-Day halftone grey tint screen (pure black dots, zero color)."""
     x0, y0, x1, y1 = box
     bw, bh = x1 - x0, y1 - y0
     if bw <= 0 or bh <= 0:
@@ -321,7 +299,7 @@ def draw_drop_cap_article(
     widow_label: str = '',
 ) -> int:
     """
-    Typesets authentic newspaper reportage opening with an oversized Drop Cap (大字开头).
+    Typesets newspaper reportage opening with an oversized Drop Cap (大字开头).
     First character of paragraph 0 sits flush-left spanning `drop_lines` text rows, with text
     wrapping cleanly around it and subsequent paragraphs indented 2 Chinese ems.
     """
@@ -393,215 +371,16 @@ def draw_drop_cap_article(
 
 
 # =============================================================================
-# AUTHENTIC MASTHEAD EXTRACTORS (PURE BLACK ROTARY INK ONLY)
+# PICTURE WITH THE CONVERSION TABLE (1999)
 # =============================================================================
 
-def extract_fz_masthead(src_path: str, target_w: int) -> Image.Image:
-    """
-    Extract authentic Fraktur 'Frankfurter Zeitung und Handelsblatt.' masthead
-    from de_fz_1906.jpg as razor-sharp pure black rotary ink with clean transparent ground.
-    Verified pixel coordinates on 1920x2823 source: x=230..1615, y=148..368.
-    """
-    im = Image.open(src_path).convert('L')
-    crop = im.crop((230, 148, 1615, 368))
-    arr = np.asarray(crop, dtype=np.float32) / 255.0
-
-    # Clean edge guard strips & remove the two 1906 parenthetical subtitles
-    # without touching any descenders of F, f, Z, or g (verified against pixel grid)
-    arr[:, :5] = 1.0
-    arr[:, -5:] = 1.0
-    arr[:3, :] = 1.0
-    arr[191:, 100:392] = 1.0     # removes '(Frankfurter Handelszeitung.)'
-    arr[184:, 995:1302] = 1.0    # removes '(Neue Frankfurter Zeitung.)'
-
-    # Local-background-normalized threshold to remove aged newsprint grain cleanly
-    bg_blur = np.asarray(crop.filter(ImageFilter.GaussianBlur(radius=28)), dtype=np.float32) / 255.0
-    bg_est = np.maximum(bg_blur, 0.56)
-    rel_dark = (bg_est - arr) / np.maximum(bg_est, 0.25)
-
-    # Combine absolute darkness + relative contrast for crisp Fraktur strokes
-    abs_dark = np.clip((0.56 - arr) / 0.36, 0.0, 1.0)
-    rel_alpha = np.clip((rel_dark - 0.14) / 0.36, 0.0, 1.0)
-    ink_alpha = np.maximum(abs_dark, rel_alpha * 0.92)
-    # Crush faint background speckles while preserving strong lead-type body
-    ink_alpha = np.where(ink_alpha < 0.20, 0.0, np.clip((ink_alpha - 0.12) / 0.72, 0.0, 1.0))
-
-    # Re-apply mask cleanups after blur-based normalization
-    ink_alpha[:, :5] = 0.0
-    ink_alpha[:, -5:] = 0.0
-    ink_alpha[:3, :] = 0.0
-    ink_alpha[191:, 100:392] = 0.0
-    ink_alpha[184:, 995:1302] = 0.0
-
-    rgba = np.zeros((*arr.shape, 4), dtype=np.uint8)
-    rgba[..., 0] = INK_BLACK[0]
-    rgba[..., 1] = INK_BLACK[1]
-    rgba[..., 2] = INK_BLACK[2]
-    rgba[..., 3] = np.clip(ink_alpha * 255.0 + 0.5, 0, 255).astype(np.uint8)
-
-    out = Image.fromarray(rgba, 'RGBA')
-    bbox = out.getbbox()
-    if bbox:
-        out = out.crop(bbox)
-    aspect = out.height / out.width
-    return out.resize((target_w, int(round(target_w * aspect))), Image.LANCZOS)
-
-
-def extract_faz_masthead(src_path: str, target_w: int) -> Image.Image:
-    """Extract authentic Fraktur 'Frankfurter Allgemeine — Zeitung für Deutschland' as pure black ink."""
-    im = Image.open(src_path).convert('RGBA')
-    bbox = im.getbbox()
-    if bbox:
-        im = im.crop(bbox)
-    arr = np.asarray(im, dtype=np.float32) / 255.0
-    lum = 0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
-    alpha = arr[..., 3] * np.clip((0.92 - lum) / 0.65, 0.0, 1.0)
-    rgba = np.zeros((*lum.shape, 4), dtype=np.uint8)
-    rgba[..., 0] = INK_BLACK[0]
-    rgba[..., 1] = INK_BLACK[1]
-    rgba[..., 2] = INK_BLACK[2]
-    rgba[..., 3] = np.clip(alpha * 255.0 + 0.5, 0, 255).astype(np.uint8)
-
-    out = Image.fromarray(rgba, 'RGBA')
-    aspect = out.height / out.width
-    return out.resize((target_w, int(round(target_w * aspect))), Image.LANCZOS)
-
-
-# =============================================================================
-# AUTHENTIC B&W ROTARY HALFTONE PHOTO PREPARERS
-# =============================================================================
-
-def to_rotary_halftone(
-    gray_img: Image.Image,
-    contrast: float = 1.16,
-    sharpness: float = 1.25,
-    cutoff: tuple[float, float] = (1.5, 1.0),
-    pitch: float = 3.4,
-    screen_strength: float = 0.07,
-) -> Image.Image:
-    """Convert a grayscale image into authentic monochrome black-ink rotary halftone RGBA."""
-    g = ImageOps.autocontrast(gray_img, cutoff=cutoff)
-    g = ImageEnhance.Contrast(g).enhance(contrast)
-    g = ImageEnhance.Sharpness(g).enhance(sharpness)
-
-    box_w, box_h = g.size
-    lum = np.asarray(g, dtype=np.float32) / 255.0
-    yy, xx = np.mgrid[0:box_h, 0:box_w].astype(np.float32)
-    u = (xx * 0.7071 + yy * 0.7071) / pitch
-    v = (-xx * 0.7071 + yy * 0.7071) / pitch
-    screen = 0.5 + 0.5 * np.sin(2 * np.pi * u) * np.sin(2 * np.pi * v)
-    lum = np.clip(lum * (1.0 - screen_strength) + (screen - 0.5) * screen_strength, 0.0, 1.0)
-
-    ink_density = np.clip((0.97 - lum) / 0.91, 0.0, 1.0) ** 0.95 * 0.94
-    rgba = np.zeros((box_h, box_w, 4), dtype=np.uint8)
-    rgba[..., 0] = INK_BLACK[0]
-    rgba[..., 1] = INK_BLACK[1]
-    rgba[..., 2] = INK_BLACK[2]
-    rgba[..., 3] = np.clip(ink_density * 255.0 + 0.5, 0, 255).astype(np.uint8)
-    return Image.fromarray(rgba, 'RGBA')
-
-
-def prepare_1936_reichsbank_photo(ref_dir: str, box_w: int, box_h: int) -> Image.Image:
-    """
-    Prepare Bundesarchiv photo of Reichsbank Berlin on Jägerstraße.
-    Verified crop (0, 82, 799, 445) matches 2.20 aspect cleanly: full neoclassical facade,
-    corner roofline & street vehicles, cleanly above foreground pedestrians' heads.
-    """
-    im = Image.open(os.path.join(ref_dir, 'de_1936_reichsbank.jpg')).convert('L')
-    crop = im.crop((0, 82, 799, 445))
-    crop = crop.resize((box_w, box_h), Image.LANCZOS)
-    return to_rotary_halftone(crop, contrast=1.18, sharpness=1.30, cutoff=(1.0, 1.0))
-
-
-def prepare_1957_erhard_dm_composite(ref_dir: str, box_w: int, box_h: int) -> Image.Image:
-    """
-    Prepare authentic 1957 side-by-side archival press composite:
-      - Left panel: 1957 Bundesarchiv portrait of Ludwig Erhard holding 'Wohlstand für Alle'
-      - Right panel: Complete 1948-series 100 Deutsche Mark banknote (circulating in 1957)
-        framed in classic period newspaper archival plate style, pure B&W halftone.
-    """
+def prepare_1999_composite(box_w: int, box_h: int) -> Image.Image:
+    """The clearing hall beside the table of the eleven fixed rates (Council Regulation EC 2866/98)."""
     comp = Image.new('RGBA', (box_w, box_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(comp)
 
-    # Left: Erhard portrait cropped cleanly (0, 55, 591, 670) -> aspect 0.961 -> width 574
-    erhard_w = 572
-    im_e = Image.open(os.path.join(ref_dir, 'de_1957_erhard.jpg')).convert('L')
-    crop_e = im_e.crop((0, 55, 591, 670)).resize((erhard_w, box_h), Image.LANCZOS)
-    e_rgba = to_rotary_halftone(crop_e, contrast=1.15, sharpness=1.22, cutoff=(1.2, 0.8))
-    comp.alpha_composite(e_rgba, (0, 0))
-
-    # Vertical newspaper composite gutter between left photo & right banknote plate
-    gut_x0 = erhard_w
-    gut_w = 10
-    draw.rectangle((gut_x0, 0, gut_x0 + gut_w, box_h), fill=INK_BLACK)
-
-    # Right: archival plate panel for 100 DM banknote
-    rx0 = gut_x0 + gut_w
-    rw = box_w - rx0  # 734
-    fill_halftone_box(comp, (rx0, 0, box_w, box_h), density=0.085, pitch=4.8)
-    draw.rectangle((rx0 + 10, 10, box_w - 10, box_h - 10), outline=INK_BLACK, width=2)
-
-    # Header bar inside banknote plate
-    draw.rectangle((rx0 + 10, 10, box_w - 10, 60), fill=INK_BLACK)
-    hdr_txt = 'BANKNOTE · SERIE 1948 · 100 DEUTSCHE MARK'
-    hdr_f = font(FONT_TIMES_BOLD, 22)
-    draw_text_checked(
-        draw,
-        (rx0 + (rw - draw.textlength(hdr_txt, font=hdr_f)) / 2, 23),
-        hdr_txt,
-        hdr_f,
-        INK_REV,
-        'dm_plate_hdr',
-        max_w=rw - 32,
-    )
-
-    # Full uncropped 100 DM banknote centered cleanly with crisp frame
-    im_dm = Image.open(os.path.join(ref_dir, 'de_1957_100dm.jpg')).convert('L')
-    dm_w = rw - 52  # 682
-    dm_h = int(round(dm_w * im_dm.height / im_dm.width))  # ~294
-    dm_x = rx0 + (rw - dm_w) // 2
-    dm_y = 92
-    # Subtle press drop-shadow block behind banknote
-    draw.rectangle((dm_x + 6, dm_y + 6, dm_x + dm_w + 6, dm_y + dm_h + 6), fill=(14, 14, 14, 72))
-    draw.rectangle((dm_x - 3, dm_y - 3, dm_x + dm_w + 3, dm_y + dm_h + 3), fill=INK_REV, outline=INK_BLACK, width=3)
-    dm_resized = im_dm.resize((dm_w, dm_h), Image.LANCZOS)
-    dm_rgba = to_rotary_halftone(dm_resized, contrast=1.22, sharpness=1.35, cutoff=(1.5, 1.5), pitch=3.2)
-    comp.alpha_composite(dm_rgba, (dm_x, dm_y))
-
-    # Period bilingual archival annotation under the banknote
-    ann_y = dm_y + dm_h + 30
-    draw.line((rx0 + 34, ann_y, box_w - 34, ann_y), fill=INK_BLACK, width=2)
-    l1 = '一九四八年币改发行之百元德国马克现钞'
-    l2 = '八月一日起唯一法定发钞权移交德意志联邦银行'
-    l3 = 'Bank deutscher Länder  →  Deutsche Bundesbank (Frankfurt a. M.)'
-    f_zh_b = song_black(25)
-    f_zh_r = song_bold(22)
-    f_de = font(FONT_TIMES_BOLD, 20)
-    draw_text_checked(draw, (rx0 + (rw - draw.textlength(l1, font=f_zh_b)) / 2, ann_y + 18), l1, f_zh_b, INK_BLACK, 'dm_l1', rw - 40)
-    draw_text_checked(draw, (rx0 + (rw - draw.textlength(l2, font=f_zh_r)) / 2, ann_y + 56), l2, f_zh_r, INK_BODY, 'dm_l2', rw - 40)
-    draw_text_checked(draw, (rx0 + (rw - draw.textlength(l3, font=f_de)) / 2, ann_y + 96), l3, f_de, INK_MID, 'dm_l3', rw - 40)
-
-    return comp
-
-
-def prepare_1999_eurotower_composite(ref_dir: str, box_w: int, box_h: int) -> Image.Image:
-    """
-    Prepare 1999.01.02 Eurotower Frankfurt photo + official 11-state irrevocable conversion
-    rate table (Council Reg. EC 2866/98, Dec 31, 1998) — pure B&W rotary halftone.
-    Cropping (0, 26, 1280, 756) preserves ALL 12 stars + Euro sculpture + Eurotower skyline
-    while cleanly excluding the summer pedestrian at y=780..910!
-    """
-    comp = Image.new('RGBA', (box_w, box_h), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(comp)
-
-    # Left photo: 1044 x 598 (aspect 1.746 matching 1280 / 730 = 1.753)
     photo_w = 1042
-    im = Image.open(os.path.join(ref_dir, 'de_1999_eurotower.jpg'))
-    # Custom luminance weighting so blue Euro & yellow stars have crisp journalistic B&W separation
-    rgb = np.asarray(im.convert('RGB'), dtype=np.float32)
-    gray_arr = np.clip(0.22 * rgb[..., 0] + 0.56 * rgb[..., 1] + 0.22 * rgb[..., 2], 0, 255).astype(np.uint8)
-    gray = Image.fromarray(gray_arr, 'L').crop((0, 26, 1280, 756)).resize((photo_w, box_h), Image.LANCZOS)
-    p_rgba = to_rotary_halftone(gray, contrast=1.18, sharpness=1.28, cutoff=(1.2, 0.8))
+    p_rgba = art.illustration('gl_clearing_house', photo_w, box_h, focus_y=0.95)
     comp.alpha_composite(p_rgba, (0, 0))
 
     # Divider
@@ -609,7 +388,7 @@ def prepare_1999_eurotower_composite(ref_dir: str, box_w: int, box_h: int) -> Im
     gut_w = 8
     draw.rectangle((gut_x0, 0, gut_x0 + gut_w, box_h), fill=INK_BLACK)
 
-    # Right narrow official Euro-11 irrevocable conversion rate table (authentic Jan 2, 1999 graphic!)
+    # Right narrow official Euro-11 irrevocable conversion rate table
     tx0 = gut_x0 + gut_w
     tw = box_w - tx0  # 266
     fill_halftone_box(comp, (tx0, 0, box_w, box_h), density=0.060, pitch=5.0)
@@ -729,7 +508,6 @@ class DispatchSpec:
 @dataclass
 class NewspaperSpec:
     slug: str
-    masthead_kind: str  # 'fz' | 'faz'
     masthead_top_note: str
     masthead_sub: str
     left_ear_label_de: str
@@ -752,7 +530,8 @@ class NewspaperSpec:
     h1_de: str
     h1_de_size: int
     deck_lines: list[str]
-    photo_kind: str  # '1936' | '1957' | '1999'
+    photo_card: str  # card illustration in public/assets/art; empty for the 1999 picture with its table
+    photo_focus_y: float
     photo_credit: str
     photo_caption: str
     lead_head: str
@@ -800,7 +579,7 @@ def verify_pure_monochrome(ink_rgba: Image.Image, slug: str) -> None:
         raise ValueError(f'[{slug}] COLOR INK DETECTED! {int(bad.sum())} pixels, samples={sample}')
 
 
-def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
+def compose_ink_layer(spec: NewspaperSpec) -> Image.Image:
     canvas = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
 
@@ -808,7 +587,7 @@ def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
     INNER_W = MR - ML  # 2176
 
     # =========================================================================
-    # A. AUTHENTIC GERMAN MASTHEAD, PERIOD EARS & FOLIO BAR (y = 52 .. 474)
+    # A. MASTHEAD, PERIOD EARS & FOLIO BAR (y = 52 .. 474)
     # =========================================================================
     ear_top, ear_bot = 74, 378
     ear_w = 446
@@ -818,12 +597,7 @@ def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
     center_x1 = right_ear[0] - 34
     center_w = center_x1 - center_x0  # 1216
 
-    # Extract authentic Fraktur German masthead cleanly into pure black ink
-    mast_target_w = 1172
-    if spec.masthead_kind == 'fz':
-        mast = extract_fz_masthead(os.path.join(ref_dir, 'de_fz_1906.jpg'), target_w=mast_target_w)
-    else:
-        mast = extract_faz_masthead(os.path.join(ref_dir, 'de_faz_logo.png'), target_w=mast_target_w)
+    mast = art.title_image('zeitung', 1100, 214)
 
     mx = (W - mast.width) // 2
     # Place top period ornament line cleanly above masthead
@@ -852,7 +626,7 @@ def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
         max_w=center_w,
     )
 
-    # Left ear: purely authentic period cover price & local weather
+    # Left ear: price and weather
     draw.rectangle(left_ear, outline=INK_BLACK, width=3)
     draw.line((left_ear[0] + 18, ear_top + 156, left_ear[2] - 18, ear_top + 156), fill=INK_MID, width=2)
     le_cx = (left_ear[0] + left_ear[2]) / 2
@@ -891,7 +665,7 @@ def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
             max_w=ear_w - 20,
         )
 
-    # Right ear: authentic Volume, Issue, Date & Section Index
+    # Right ear: issue, date and section index
     draw.rectangle(right_ear, outline=INK_BLACK, width=3)
     draw.line((right_ear[0] + 18, ear_top + 166, right_ear[2] - 18, ear_top + 166), fill=INK_MID, width=2)
     re_cx = (right_ear[0] + right_ear[2]) / 2
@@ -998,7 +772,7 @@ def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
         draw.text((cx, h1_y), c, font=h1_f, fill=INK_BLACK)
         cx += draw.textlength(c, font=h1_f) + spec.h1_tracking
 
-    # Authentic German banner headline underneath with bold flanking rules
+    # German banner headline underneath with bold flanking rules
     de_y = 776 + max(0, (72 - spec.h1_de_size) // 2)
     de_f = font(FONT_DIN_COND, spec.h1_de_size)
     check_font_glyphs(de_f, spec.h1_de, f'{spec.slug}_de_h1')
@@ -1031,7 +805,7 @@ def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
 
     # =========================================================================
     # C. MIDDLE SECTION (y = 1018 .. 2236)
-    #    Left 61%: Authentic Archival Photo + Lead Reportage (boxed Drop Cap)
+    #    Left 61%: Illustration + Lead Reportage (boxed Drop Cap)
     #    Right 39%: Retained Executive Summary Box beside photo (pure B&W!)
     # =========================================================================
     sec_top = 1018
@@ -1042,24 +816,21 @@ def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
     right_w = right_x1 - right_x0  # 790
     sec_bot = 2236
 
-    # --- Left Top: Authentic News Photograph ---
+    # --- Left Top: Illustration ---
     px0, py0 = left_x0, sec_top
     pw, ph = left_w, 608
     draw.rectangle((px0, py0, px0 + pw, py0 + ph), outline=INK_BLACK, width=4)
-    if spec.photo_kind == '1936':
-        photo_rgba = prepare_1936_reichsbank_photo(ref_dir, pw - 10, ph - 10)
-    elif spec.photo_kind == '1957':
-        photo_rgba = prepare_1957_erhard_dm_composite(ref_dir, pw - 10, ph - 10)
+    if spec.photo_card:
+        photo_rgba = art.illustration(spec.photo_card, pw - 10, ph - 10, focus_y=spec.photo_focus_y)
     else:
-        photo_rgba = prepare_1999_eurotower_composite(ref_dir, pw - 10, ph - 10)
+        photo_rgba = prepare_1999_composite(pw - 10, ph - 10)
     canvas.alpha_composite(photo_rgba, (px0 + 5, py0 + 5))
 
-    # Authentic archive/wire credit flush-right under photo
+    # Credit flush-right under the picture
     cf = font(FONT_TIMES_BOLD, 21)
     cw = draw.textlength(spec.photo_credit, font=cf)
     draw_text_checked(draw, (px0 + pw - cw, py0 + ph + 11), spec.photo_credit, cf, INK_MID, f'{spec.slug}_credit')
 
-    # Authentic period journalistic caption
     cap_end = draw_wrapped(
         draw,
         left_x0,
@@ -1223,7 +994,7 @@ def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
     )
 
     # =========================================================================
-    # D. AUTHENTIC MONOCHROME MARKET QUOTATIONS BAND (y = 2258 .. 2324)
+    # D. MARKET QUOTATIONS BAND (y = 2258 .. 2324)
     # =========================================================================
     tk_y = 2258
     draw.rectangle((ML, tk_y, MR, tk_y + 6), fill=INK_BLACK)
@@ -1294,7 +1065,7 @@ def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
         )
 
     # =========================================================================
-    # F. AUTHENTIC PERIOD PUBLISHER FOOTER (y = 3068 .. 3124)
+    # F. FOLIO FOOTER (y = 3068 .. 3124)
     # =========================================================================
     fy = 3068
     draw.line((ML, fy, MR, fy), fill=INK_BLACK, width=3)
@@ -1328,7 +1099,7 @@ def compose_ink_layer(spec: NewspaperSpec, ref_dir: str) -> Image.Image:
     return canvas
 
 
-def build_edition(spec: NewspaperSpec, base_dir: str = BASE_PAPER_DIR, ref_dir: str = REF_DIR, out_root: str = OUT_ROOT) -> str:
+def build_edition(spec: NewspaperSpec, base_dir: str = BASE_PAPER_DIR, out_root: str = OUT_ROOT) -> str:
     out_dir = os.path.join(out_root, spec.slug)
     os.makedirs(out_dir, exist_ok=True)
 
@@ -1341,7 +1112,7 @@ def build_edition(spec: NewspaperSpec, base_dir: str = BASE_PAPER_DIR, ref_dir: 
         shutil.copy2(src, dst)
 
     # 2. Compose pure monochrome ink layer
-    ink_rgba = compose_ink_layer(spec, ref_dir)
+    ink_rgba = compose_ink_layer(spec)
     ink_rgba.save(os.path.join(out_dir, 'print_ink.png'))
 
     # 3. Composite ink onto reused blank newsprint in linear light with rotary press grain
@@ -1372,18 +1143,17 @@ def build_edition(spec: NewspaperSpec, base_dir: str = BASE_PAPER_DIR, ref_dir: 
 
 
 # =============================================================================
-# THE 3 AUTHENTIC GERMAN HISTORICAL NEWSPAPERS
+# THE 3 GERMAN PAGES
 # =============================================================================
 
 SPECS: list[NewspaperSpec] = [
     # -------------------------------------------------------------------------
-    # 1. de_s1_s2 — Frankfurter Zeitung und Handelsblatt, 27. November 1936
+    # 1. de_s1_s2 — 27. November 1936
     # -------------------------------------------------------------------------
     NewspaperSpec(
         slug='de_s1_s2',
-        masthead_kind='fz',
-        masthead_top_note='ERSTES MORGENBLATT · REICHSAUSGABE · FRANKFURT AM MAIN',
-        masthead_sub='法兰克福报暨商报 · 德国全国性权威财经日报',
+        masthead_top_note='FIKTIVE ZEITUNG AUS DEM SPIEL EKON · FRANKFURT AM MAIN',
+        masthead_sub='《EKON 报》· 法兰克福 · 游戏虚构报纸',
         left_ear_label_de='Einzelpreis',
         left_ear_label_zh='单份售价',
         price_txt='20 Rpf.',
@@ -1392,7 +1162,7 @@ SPECS: list[NewspaperSpec] = [
             '法兰克福第一晨报 · 帝国全国版',
             '今日多云微寒 · 气温 1°至 6°',
         ],
-        vol_txt='81. Jahrgang · Nr. 607',
+        vol_txt='EKON-Ausgabe · Nr. 1',
         date_zh='1936 年 11 月 27 日',
         weekday_zh='星期五',
         date_de_short='Freitag, 27. Nov.',
@@ -1401,7 +1171,7 @@ SPECS: list[NewspaperSpec] = [
             '政经要闻 1-4 版 · 商情 5-8 版',
             '金融股市 9-10 版 · 副刊 12 版',
         ],
-        folio_left='创刊于 1856 年 · 法兰克福发行',
+        folio_left='《EKON 报》· 法兰克福',
         folio_center='FRANKFURT AM MAIN · FREITAG, 27. NOVEMBER 1936',
         folio_right='第 1 版 · 头版要闻',
         kicker_de='REICHSGESETZBLATT I S. 955 · VERORDNUNG VOM 26. NOVEMBER 1936',
@@ -1415,9 +1185,10 @@ SPECS: list[NewspaperSpec] = [
             '柏林昨日公布《禁止涨价法令》：一切商品、劳务与房租一律回溯锁死于十月十八日基准水平',
             '物价专员署获授严厉罚则严查暗涨；梅福券表外信贷续增，官价背后隐性通胀暗流涌动',
         ],
-        photo_kind='1936',
-        photo_credit='Archiv: Bundesarchiv / Berlin',
-        photo_caption='柏林猎人街（Jägerstraße）德意志帝国银行总部大楼。该行借票据贴现机制持续支撑国家大规模军工与基建信贷。',
+        photo_card='price_control',
+        photo_focus_y=0.42,
+        photo_credit='Illustration: EKON',
+        photo_caption='插图：稽查人员在货栈里核对价目。新令要求商品、劳务与房租一律停在十月十八日的水平。',
         lead_head='柏林公报颁行铁令：全境涨价回溯封停，物价专员接管定价格局',
         lead_byline='本报柏林二十六日专电　·　政治与经济采编部',
         lead_subcol1=[
@@ -1484,8 +1255,8 @@ SPECS: list[NewspaperSpec] = [
                 ref='（本报国民经济社论见第四版）',
             ),
         ],
-        foot_left='FRANKFURTER ZEITUNG · Verlag der Frankfurter Societäts-Druckerei GmbH, Frankfurt a. M.',
-        foot_mid='81. Jahrgang · Nr. 607 · Reichsausgabe',
+        foot_left='EKON-ZEITUNG · Fiktive Zeitung · Seite für das Spiel gesetzt',
+        foot_mid='EKON-Ausgabe · Nr. 1',
         foot_right='1936 年 11 月 27 日 · 星期五 · 第 1 版',
         btn_zh='进入第二阶段',
         btn_en='STAGE II · PRICE FREEZE 1936',
@@ -1493,13 +1264,12 @@ SPECS: list[NewspaperSpec] = [
     ),
 
     # -------------------------------------------------------------------------
-    # 2. de_s2_s3 — Frankfurter Allgemeine Zeitung, Samstag, 27. Juli 1957
+    # 2. de_s2_s3 — 27. Juli 1957
     # -------------------------------------------------------------------------
     NewspaperSpec(
         slug='de_s2_s3',
-        masthead_kind='faz',
-        masthead_top_note='HERAUSGEGEBEN IN FRANKFURT AM MAIN · BUNDESAUSGABE',
-        masthead_sub='法兰克福汇报 · 联邦德国全国性权威大报',
+        masthead_top_note='FIKTIVE ZEITUNG AUS DEM SPIEL EKON · FRANKFURT AM MAIN',
+        masthead_sub='《EKON 报》· 法兰克福 · 游戏虚构报纸',
         left_ear_label_de='Einzelpreis',
         left_ear_label_zh='单份售价',
         price_txt='30 Pf.',
@@ -1508,7 +1278,7 @@ SPECS: list[NewspaperSpec] = [
             '法兰克福总版 · 周末增刊随附',
             '今日晴暖微风 · 气温 15°至 26°',
         ],
-        vol_txt='Jahrgang 1957 · Nr. 171',
+        vol_txt='EKON-Ausgabe · Nr. 2',
         date_zh='1957 年 7 月 27 日',
         weekday_zh='星期六',
         date_de_short='Samstag, 27. Juli',
@@ -1517,7 +1287,7 @@ SPECS: list[NewspaperSpec] = [
             '政经要闻 1-5 版 · 经济 7-12 版',
             '金融行市 13 版 · 文化副刊 18 版',
         ],
-        folio_left='创刊于 1949 年 · 美因河畔法兰克福发行',
+        folio_left='《EKON 报》· 法兰克福',
         folio_center='FRANKFURT AM MAIN · SAMSTAG, 27. JULI 1957',
         folio_right='第 1 版 · 头版要闻',
         kicker_de='BUNDESGESETZBLATT I S. 745 · INKRAFTTRETEN AM 1. AUGUST 1957',
@@ -1531,9 +1301,10 @@ SPECS: list[NewspaperSpec] = [
             '波恩正式颁布《德意志联邦银行法》：合并诸州银行组建统一央行，法定首要使命为“保卫币值”',
             '第十二条明文赋予央行不受联邦政府指令约束之完全独立地位，并为国库向央行透支划下刚性上限',
         ],
-        photo_kind='1957',
-        photo_credit='Foto: Bundesarchiv / Bankarchiv',
-        photo_caption='联邦经济部长路德维希·艾哈德手持新著《大众的繁荣》（左），与一九四八年币改以来流通之百元德国马克纸币（右）。',
+        photo_card='gl_policy_committee',
+        photo_focus_y=0.72,
+        photo_credit='Illustration: EKON',
+        photo_caption='插图：货币委员会议事。新法让联邦银行独立于内阁，以保卫币值为首要职责。',
         lead_head='波恩立法筑牢独立央行堡垒：八月一日正式运转，铁律守护马克币值',
         lead_byline='本报波恩、法兰克福二十六日电　·　政经联合采编组',
         lead_subcol1=[
@@ -1600,8 +1371,8 @@ SPECS: list[NewspaperSpec] = [
                 ref='（本报金融专评见第十三版）',
             ),
         ],
-        foot_left='FRANKFURTER ALLGEMEINE · Zeitung für Deutschland · Börsenstraße 2, Frankfurt am Main',
-        foot_mid='Jahrgang 1957 · Nr. 171 · Preis 30 Pf.',
+        foot_left='EKON-ZEITUNG · Fiktive Zeitung · Seite für das Spiel gesetzt',
+        foot_mid='EKON-Ausgabe · Nr. 2',
         foot_right='1957 年 7 月 27 日 · 星期六 · 第 1 版',
         btn_zh='进入第三阶段',
         btn_en='STAGE III · BUNDESBANK 1957',
@@ -1609,13 +1380,12 @@ SPECS: list[NewspaperSpec] = [
     ),
 
     # -------------------------------------------------------------------------
-    # 3. de_s3_s4 — Frankfurter Allgemeine Zeitung, Samstag, 2. Januar 1999
+    # 3. de_s3_s4 — 2. Januar 1999
     # -------------------------------------------------------------------------
     NewspaperSpec(
         slug='de_s3_s4',
-        masthead_kind='faz',
-        masthead_top_note='HERAUSGEGEBEN IN FRANKFURT AM MAIN · BUNDESAUSGABE',
-        masthead_sub='法兰克福汇报 · 德意志联邦共和国全国性权威日报',
+        masthead_top_note='FIKTIVE ZEITUNG AUS DEM SPIEL EKON · FRANKFURT AM MAIN',
+        masthead_sub='《EKON 报》· 法兰克福 · 游戏虚构报纸',
         left_ear_label_de='Einzelpreis',
         left_ear_label_zh='单份售价',
         price_txt='2,00 DM',
@@ -1624,7 +1394,7 @@ SPECS: list[NewspaperSpec] = [
             '法兰克福总版 · 新年首刊发行',
             '今日阴有微雨 · 气温 2°至 7°',
         ],
-        vol_txt='Jahrgang 1999 · Nr. 1',
+        vol_txt='EKON-Ausgabe · Nr. 3',
         date_zh='1999 年 1 月 2 日',
         weekday_zh='星期六',
         date_de_short='Samstag, 2. Jan.',
@@ -1633,7 +1403,7 @@ SPECS: list[NewspaperSpec] = [
             '政经 1-6 版 · 欧元专版 11-16 版',
             '金融市场 19 版 · 文化副刊 32 版',
         ],
-        folio_left='创刊于 1949 年 · 美因河畔法兰克福发行',
+        folio_left='《EKON 报》· 法兰克福',
         folio_center='FRANKFURT AM MAIN · SAMSTAG, 2. JANUAR 1999',
         folio_right='第 1 版 · 头版要闻',
         kicker_de='BEGINN DER EUROPAEISCHEN WAEHRUNGSUNION IN ELF STAATEN',
@@ -1647,9 +1417,10 @@ SPECS: list[NewspaperSpec] = [
             '欧洲十一国昨日零时永久锁定汇率并启用共同货币，欧洲中央银行正式自联邦银行手中接掌利率大权',
             '首阶段先行银行转账与证券记账结算，二零零二年方换发实体钞币；成员国从此告别自主调息工具',
         ],
-        photo_kind='1999',
-        photo_credit='Foto: dpa / EZB-Archiv',
-        photo_caption='美因河畔法兰克福“欧洲塔”（Eurotower）前的欧元雕塑与金融区天际线（左），及欧盟理事会前日敲定之十一国法定锁汇表（右）。',
+        photo_card='',
+        photo_focus_y=0.5,
+        photo_credit='Illustration: EKON',
+        photo_caption='插图：清算大厅为换轨通宵忙碌（左）；右表为欧盟理事会前日敲定的十一国法定锁汇。',
         lead_head='欧洲塔正式接棒货币主权：杜伊森贝赫执掌单一利率，欧元迈出历史首步',
         lead_byline='本报法兰克福一日电　·　经济与欧洲事务部',
         lead_subcol1=[
@@ -1716,8 +1487,8 @@ SPECS: list[NewspaperSpec] = [
                 ref='（欧洲货币联盟深度评析见第十三版）',
             ),
         ],
-        foot_left='FRANKFURTER ALLGEMEINE · Zeitung für Deutschland · Hellerhofstraße 2–4, Frankfurt am Main',
-        foot_mid='Jahrgang 1999 · Nr. 1 · Preis 2,00 DM',
+        foot_left='EKON-ZEITUNG · Fiktive Zeitung · Seite für das Spiel gesetzt',
+        foot_mid='EKON-Ausgabe · Nr. 3',
         foot_right='1999 年 1 月 2 日 · 星期六 · 第 1 版',
         btn_zh='进入第四阶段',
         btn_en='STAGE IV · EUROZONE 1999',

@@ -48,14 +48,14 @@ export const INTERLUDE_NEWSPAPERS: Readonly<Record<InterludeNewspaperKey, Interl
     heroImagePath: './assets/interludes/ar_s1_s2_hero.webp',
     flatImagePath: './assets/interludes/ar_s1_s2_flat.webp',
     paperName: {
-      zh: '《号角报》Clarín',
-      en: 'Clarín (Buenos Aires)',
+      zh: '《EKON 邮报》El Correo de EKON',
+      en: 'El Correo de EKON (Buenos Aires)',
     },
     issueDate: {
       zh: '1991 年 3 月 21 日 · 星期四',
       en: 'Thursday, March 21, 1991',
     },
-    issueMeta: 'Año XLVI · Nº 16.205 · Buenos Aires',
+    issueMeta: 'Edición EKON · Nº 1 · Buenos Aires',
     headline: {
       zh: '经济全面美元化',
       en: 'Economy Fully Dollarized',
@@ -128,14 +128,14 @@ export const INTERLUDE_NEWSPAPERS: Readonly<Record<InterludeNewspaperKey, Interl
     heroImagePath: './assets/interludes/ar_s2_s3_hero.webp',
     flatImagePath: './assets/interludes/ar_s2_s3_flat.webp',
     paperName: {
-      zh: '《号角报》Clarín',
-      en: 'Clarín (Buenos Aires)',
+      zh: '《EKON 邮报》El Correo de EKON',
+      en: 'El Correo de EKON (Buenos Aires)',
     },
     issueDate: {
       zh: '2007 年 2 月 6 日 · 星期二',
       en: 'Tuesday, February 6, 2007',
     },
-    issueMeta: 'Año LXII · Nº 21.944 · Buenos Aires',
+    issueMeta: 'Edición EKON · Nº 2 · Buenos Aires',
     headline: {
       zh: '官方一月通胀仅报一点一',
       en: 'Official January Inflation Prints 1.1%',
@@ -207,14 +207,14 @@ export const INTERLUDE_NEWSPAPERS: Readonly<Record<InterludeNewspaperKey, Interl
     heroImagePath: './assets/interludes/ar_s3_s4_hero.webp',
     flatImagePath: './assets/interludes/ar_s3_s4_flat.webp',
     paperName: {
-      zh: '《号角报》Clarín',
-      en: 'Clarín (Buenos Aires)',
+      zh: '《EKON 邮报》El Correo de EKON',
+      en: 'El Correo de EKON (Buenos Aires)',
     },
     issueDate: {
       zh: '2023 年 12 月 13 日 · 星期三',
       en: 'Wednesday, December 13, 2023',
     },
-    issueMeta: 'Año LXXVIII · Nº 28.031 · Buenos Aires',
+    issueMeta: 'Edición EKON · Nº 3 · Buenos Aires',
     headline: {
       zh: '休克紧缩启幕官汇贬至八百',
       en: 'Shock Adjustment Begins: Official Dollar at 800 Pesos',
@@ -286,14 +286,14 @@ export const INTERLUDE_NEWSPAPERS: Readonly<Record<InterludeNewspaperKey, Interl
     heroImagePath: './assets/interludes/de_s1_s2_hero.webp',
     flatImagePath: './assets/interludes/de_s1_s2_flat.webp',
     paperName: {
-      zh: '《法兰克福报》Frankfurter Zeitung',
-      en: 'Frankfurter Zeitung und Handelsblatt',
+      zh: '《EKON 报》EKON-Zeitung',
+      en: 'EKON-Zeitung (Frankfurt)',
     },
     issueDate: {
       zh: '1936 年 11 月 27 日 · 星期五',
       en: 'Friday, November 27, 1936',
     },
-    issueMeta: '81. Jahrgang · Nr. 607 · Frankfurt am Main',
+    issueMeta: 'EKON-Ausgabe · Nr. 1 · Frankfurt am Main',
     headline: {
       zh: '帝国颁布全面价格冻结令',
       en: 'Nationwide Price Freeze Decree Takes Effect',
@@ -366,14 +366,14 @@ export const INTERLUDE_NEWSPAPERS: Readonly<Record<InterludeNewspaperKey, Interl
     heroImagePath: './assets/interludes/de_s2_s3_hero.webp',
     flatImagePath: './assets/interludes/de_s2_s3_flat.webp',
     paperName: {
-      zh: '《法兰克福汇报》FAZ',
-      en: 'Frankfurter Allgemeine Zeitung',
+      zh: '《EKON 报》EKON-Zeitung',
+      en: 'EKON-Zeitung (Frankfurt)',
     },
     issueDate: {
       zh: '1957 年 7 月 27 日 · 星期六',
       en: 'Saturday, July 27, 1957',
     },
-    issueMeta: 'Nr. 171 · Frankfurt am Main',
+    issueMeta: 'EKON-Ausgabe · Nr. 2 · Frankfurt am Main',
     headline: {
       zh: '德意志联邦银行正式立法成立',
       en: 'Deutsche Bundesbank Act Promulgated',
@@ -446,14 +446,14 @@ export const INTERLUDE_NEWSPAPERS: Readonly<Record<InterludeNewspaperKey, Interl
     heroImagePath: './assets/interludes/de_s3_s4_hero.webp',
     flatImagePath: './assets/interludes/de_s3_s4_flat.webp',
     paperName: {
-      zh: '《法兰克福汇报》FAZ',
-      en: 'Frankfurter Allgemeine Zeitung',
+      zh: '《EKON 报》EKON-Zeitung',
+      en: 'EKON-Zeitung (Frankfurt)',
     },
     issueDate: {
       zh: '1999 年 1 月 2 日 · 星期六',
       en: 'Saturday, January 2, 1999',
     },
-    issueMeta: 'Nr. 1 · Frankfurt am Main',
+    issueMeta: 'EKON-Ausgabe · Nr. 3 · Frankfurt am Main',
     headline: {
       zh: '告别马克欧元锁汇正式启航',
       en: 'The Euro Launches: 1 EUR = 1.95583 DM',
@@ -526,14 +526,14 @@ export const INTERLUDE_NEWSPAPERS: Readonly<Record<InterludeNewspaperKey, Interl
     heroImagePath: './assets/interludes/zw_s1_s2_hero.webp',
     flatImagePath: './assets/interludes/zw_s1_s2_flat.webp',
     paperName: {
-      zh: '《先驱报》The Herald',
-      en: 'The Herald (Harare)',
+      zh: '《EKON 信使报》The EKON Courier',
+      en: 'The EKON Courier (Harare)',
     },
     issueDate: {
       zh: '2009 年 1 月 30 日 · 星期五',
       en: 'Friday, January 30, 2009',
     },
-    issueMeta: 'Established 1891 · Herald House, Harare',
+    issueMeta: 'EKON Edition · No. 1 · Harare',
     headline: {
       zh: '津巴布韦正式合法化多币流通',
       en: 'Foreign Currency Legalised in Budget',
@@ -606,14 +606,14 @@ export const INTERLUDE_NEWSPAPERS: Readonly<Record<InterludeNewspaperKey, Interl
     heroImagePath: './assets/interludes/zw_s2_s3_hero.webp',
     flatImagePath: './assets/interludes/zw_s2_s3_flat.webp',
     paperName: {
-      zh: '《先驱报》The Herald',
-      en: 'The Herald (Harare)',
+      zh: '《EKON 信使报》The EKON Courier',
+      en: 'The EKON Courier (Harare)',
     },
     issueDate: {
       zh: '2019 年 6 月 25 日 · 星期二',
       en: 'Tuesday, June 25, 2019',
     },
-    issueMeta: 'Established 1891 · Herald House, Harare',
+    issueMeta: 'EKON Edition · No. 2 · Harare',
     headline: {
       zh: '十年多币制终结本币唯一法偿',
       en: 'Multi-Currency System Ends: Zimdollar Returns',

@@ -1,23 +1,12 @@
 """
-Reusable monochrome rotary-press historical newspaper compositor for EKON
-inter-stage interludes (Argentina S1->S2, S2->S3, S3->S4; Zimbabwe S1->S2, S2->S3).
+Front pages of the later Argentine and both Zimbabwean interlude newspapers.
 
-Follows the user-approved monochrome press standard from `compose_ar_s1_s2_news.py`:
-  - 100% pure monochrome black rotary ink + coarse Ben-Day halftone grey tint screens ONLY
-    (zero red, blue, or colored ink anywhere on the broadsheet)
-  - Authentic period masthead, ears, folio bar, bilingual kicker, monumental Chinese headline,
-    original-language headline, 2-line subhead deck, archival B&W rotary halftone photograph,
-    2-subcolumn lead reportage with boxed reversed-out Drop Cap, right-column executive summary
-    box with 5 solid-black bullets + authentic period quote, full-width contemporaneous market
-    quotations band, 3 lower journalistic dispatches each opening with an oversized unboxed Drop Cap,
-    and authentic publisher folio footer.
-  - Zero game meta-labels, zero anachronisms, zero missing glyphs, zero overflow, zero widow lines.
-  - Reuses the tactile newsprint base textures from `interlude_ar_s1_s2/` and generates matching
-    pure dark-charcoal/cream enamel `btn_plate.png` switch plates for Blender 3D rendering.
+The papers are fictional (El Correo de EKON, The EKON Courier). Their titles and pictures come from
+`interlude_press_art.py`; the articles are written for the game. Black ink and grey halftone only.
+The paper textures are those that `compose_ar_s1_s2_news.py` writes, so run that one first. Each page
+also gets its `btn_plate.png`, the enamel plate of the desk button that Blender renders.
 
-Usage:
-  /Users/zzn/.gemini/antigravity/plugin_data/cad/venv/bin/python \
-    游戏设计/game/scripts/compose_interlude_press.py [--only ar_s2_s3 ...]
+Usage: python3 scripts/compose_interlude_press.py [--only ar_s2_s3 ...]
 """
 from __future__ import annotations
 
@@ -26,29 +15,26 @@ import dataclasses
 import os
 import shutil
 import sys
-from typing import Callable
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPT_DIR)
+import interlude_press_art as art  # noqa: E402
 import surface_kit as sk  # noqa: E402
 
 W, H = 2400, 3200
 F = np.float32
 
-DEFAULT_SCRATCH_ROOT = '/Users/zzn/.gemini/antigravity/brain/1fdf3577-213d-448f-9865-ae6f073e4525/scratch'
-DEFAULT_BASE_DIR = os.path.join(DEFAULT_SCRATCH_ROOT, 'interlude_ar_s1_s2')
-DEFAULT_REF_DIR = os.path.join(DEFAULT_SCRATCH_ROOT, 'ref_archives')
-DEFAULT_OUT_ROOT = os.path.join(DEFAULT_SCRATCH_ROOT, 'interludes')
+DEFAULT_BASE_DIR = os.path.join(art.WORK_DIR, 'base')
+DEFAULT_OUT_ROOT = os.path.join(art.WORK_DIR, 'pages')
 
 FONT_SONGTI = '/System/Library/Fonts/Supplemental/Songti.ttc'
 FONT_DIN_COND = '/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf'
 FONT_TIMES_BOLD = '/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf'
 FONT_TIMES_REG = '/System/Library/Fonts/Supplemental/Times New Roman.ttf'
 FONT_GEORGIA_ITALIC = '/System/Library/Fonts/Supplemental/Georgia Italic.ttf'
-FONT_BODONI_72 = '/System/Library/Fonts/Supplemental/Bodoni 72.ttc'
 
 # Strictly monochrome rotary newsprint ink palette (zero red/blue/colored ink)
 INK_BLACK = (14, 14, 14, 255)      # Deep lead-type headlines, rules & drop caps
@@ -90,10 +76,6 @@ def song_bold(size: int) -> ImageFont.FreeTypeFont:
 
 def song_reg(size: int) -> ImageFont.FreeTypeFont:
     return font(FONT_SONGTI, size, 6)
-
-
-def bodoni_bold(size: int) -> ImageFont.FreeTypeFont:
-    return font(FONT_BODONI_72, size, 2)
 
 
 def check_font_glyphs(fnt: ImageFont.FreeTypeFont, text: str, label: str) -> None:
@@ -306,7 +288,7 @@ def draw_drop_cap_article(
     label: str = 'article',
 ) -> int:
     """
-    Typesets authentic newspaper reportage opening with an oversized Drop Cap (大字开头).
+    Typesets newspaper reportage opening with an oversized Drop Cap (大字开头).
     First character of paragraph 0 sits flush-left spanning `drop_lines` text rows.
     """
     if not paragraphs:
@@ -377,274 +359,6 @@ def draw_drop_cap_article(
 
 
 # =============================================================================
-# Masthead & Archival Halftone Photo Processors (100% Pure Black Ink)
-# =============================================================================
-def extract_red_masthead_as_black(
-    src_path: str,
-    crop_box: tuple[int, int, int, int],
-    target_w: int,
-) -> Image.Image:
-    """
-    Extract red contemporary Clarín logotype on white paper cleanly into pure black rotary ink.
-    Uses min(G, B) so deep crimson red becomes 100% opaque black ink with crisp anti-aliased edges.
-    """
-    im = Image.open(src_path).convert('RGB')
-    crop = im.crop(crop_box)
-    arr = np.asarray(crop, dtype=np.float32) / 255.0
-    gb = np.minimum(arr[..., 1], arr[..., 2])
-    # Suppress tiny white border fringes cleanly
-    ink_alpha = np.clip((0.88 - gb) / 0.56, 0.0, 1.0)
-    ink_alpha = np.where(ink_alpha < 0.14, 0.0, ink_alpha)
-
-    rgba = np.zeros((*gb.shape, 4), dtype=np.uint8)
-    rgba[..., 0] = INK_BLACK[0]
-    rgba[..., 1] = INK_BLACK[1]
-    rgba[..., 2] = INK_BLACK[2]
-    rgba[..., 3] = np.clip(ink_alpha * 255.0 + 0.5, 0, 255).astype(np.uint8)
-
-    out = Image.fromarray(rgba, 'RGBA')
-    aspect = out.height / out.width
-    return out.resize((target_w, int(round(target_w * aspect))), Image.LANCZOS)
-
-
-def to_rotary_halftone_rgba(
-    gray_img: Image.Image,
-    contrast: float = 1.16,
-    sharpness: float = 1.25,
-    cutoff: tuple[float, float] = (1.5, 1.0),
-    pitch: float = 3.4,
-    screen_amt: float = 0.07,
-) -> Image.Image:
-    """Convert a grayscale archival photograph into authentic pure-black rotary newsprint halftone RGBA."""
-    g = ImageOps.autocontrast(gray_img.convert('L'), cutoff=cutoff)
-    g = ImageEnhance.Contrast(g).enhance(contrast)
-    g = ImageEnhance.Sharpness(g).enhance(sharpness)
-
-    box_w, box_h = g.size
-    lum = np.asarray(g, dtype=np.float32) / 255.0
-    yy, xx = np.mgrid[0:box_h, 0:box_w].astype(np.float32)
-    u = (xx * 0.7071 + yy * 0.7071) / pitch
-    v = (-xx * 0.7071 + yy * 0.7071) / pitch
-    screen = 0.5 + 0.5 * np.sin(2 * np.pi * u) * np.sin(2 * np.pi * v)
-    lum = np.clip(lum * (1.0 - screen_amt) + (screen - 0.5) * screen_amt, 0.0, 1.0)
-
-    ink_density = np.clip((0.97 - lum) / 0.91, 0.0, 1.0) ** 0.95 * 0.94
-    rgba = np.zeros((box_h, box_w, 4), dtype=np.uint8)
-    rgba[..., 0] = INK_BLACK[0]
-    rgba[..., 1] = INK_BLACK[1]
-    rgba[..., 2] = INK_BLACK[2]
-    rgba[..., 3] = np.clip(ink_density * 255.0 + 0.5, 0, 255).astype(np.uint8)
-    return Image.fromarray(rgba, 'RGBA')
-
-
-def cover_crop(im: Image.Image, box_w: int, box_h: int, focus_y: float = 0.5, focus_x: float = 0.5) -> Image.Image:
-    """Aspect-preserving cover crop centered on (focus_x, focus_y) in [0, 1]."""
-    src_ar = im.width / im.height
-    dst_ar = box_w / box_h
-    if src_ar > dst_ar:
-        new_w = int(round(im.height * dst_ar))
-        max_dx = im.width - new_w
-        dx = int(round(max_dx * focus_x))
-        im = im.crop((dx, 0, dx + new_w, im.height))
-    else:
-        new_h = int(round(im.width / dst_ar))
-        max_dy = im.height - new_h
-        dy = int(round(max_dy * focus_y))
-        im = im.crop((0, dy, im.width, dy + new_h))
-    return im.resize((box_w, box_h), Image.LANCZOS)
-
-
-def photo_ar_2007(ref_dir: str, box_w: int, box_h: int) -> Image.Image:
-    """Ministry of Economy Buenos Aires facade, cropped cleanly on lettering + colonnade (zero modern car)."""
-    im = Image.open(os.path.join(ref_dir, 'ar_2007_economia.jpg')).convert('L')
-    # Crop out the modern sedan at bottom-right and upper AC units while framing 'MINISTERIO DE ECONOMIA'
-    crop = im.crop((0, 210, 1280, 792))
-    crop = cover_crop(crop, box_w, box_h, focus_x=0.45, focus_y=0.50)
-    return to_rotary_halftone_rgba(crop, contrast=1.18, sharpness=1.30, cutoff=(1.0, 1.0))
-
-
-def photo_ar_2023(ref_dir: str, box_w: int, box_h: int) -> Image.Image:
-    """Luis Caputo emergency speech cropped directly from Clarín 2023.12.13 (zero white quote box or borders)."""
-    im = Image.open(os.path.join(ref_dir, 'clarin_20231213.jpg')).convert('L')
-    # Exact verified bounds of Caputo photo: x=408..1254 (left of white quote box at x=1262), y=868..1552.
-    # Crop vertically around Caputo's face, suit, tie, Argentine flag & bookshelf (y=868..1290 -> 846x422).
-    crop = im.crop((410, 868, 1254, 1296))
-    crop = crop.filter(ImageFilter.MedianFilter(size=3))
-    crop = cover_crop(crop, box_w, box_h, focus_x=0.50, focus_y=0.22)
-    return to_rotary_halftone_rgba(crop, contrast=1.16, sharpness=1.22, cutoff=(1.5, 1.0))
-
-
-def photo_zw_2009(ref_dir: str, box_w: int, box_h: int) -> Image.Image:
-    """
-    Crisp side-by-side B&W rotary halftone press composite:
-    Left: Fanned hyperinflation bearer cheques ($10 to $100 Billion).
-    Right: Complete uncropped 100-Trillion-Dollar RBZ banknote mounted on dark archival plate.
-    """
-    div_w = 8
-    left_w = int(round((box_w - div_w) * 0.44))
-    right_w = box_w - div_w - left_w
-
-    # Left panel: fanned notes (focus left so 'ONE HUNDRED BILLION DOLLARS' is 100% unclipped!)
-    im_fan = Image.open(os.path.join(ref_dir, 'zw_2009_notes.jpg')).convert('L')
-    left_g = cover_crop(im_fan, left_w, box_h, focus_x=0.02, focus_y=0.38)
-
-    # Right panel: dark studio archival mat holding the COMPLETE 100-trillion banknote (all 14 zeros visible!)
-    right_g = Image.new('L', (right_w, box_h), 32)
-    im_note = Image.open(os.path.join(ref_dir, 'zw_2009_100t.jpg')).convert('L')
-    # Fit note cleanly with generous margins
-    pad_x = 26
-    nw = right_w - 2 * pad_x
-    nh = int(round(nw * (im_note.height / im_note.width)))
-    im_note_r = ImageOps.autocontrast(im_note, cutoff=(1.0, 1.0)).resize((nw, nh), Image.LANCZOS)
-    ny = (box_h - nh - 58) // 2 + 12
-    # Crisp thin paper hairline border around banknote
-    rdraw = ImageDraw.Draw(right_g)
-    rdraw.rectangle((pad_x - 3, ny - 3, pad_x + nw + 2, ny + nh + 2), fill=226)
-    right_g.paste(im_note_r, (pad_x, ny))
-
-    # Archival specimen label underneath inside dark studio mat
-    lbl_f = font(FONT_TIMES_BOLD, 22)
-    lbl = 'RBZ SPECIMEN · ONE HUNDRED TRILLION DOLLARS (2008)'
-    check_font_glyphs(lbl_f, lbl, 'zw09_lbl')
-    lw = rdraw.textlength(lbl, font=lbl_f)
-    rdraw.text(((right_w - lw) / 2, ny + nh + 22), lbl, font=lbl_f, fill=215)
-
-    comp = Image.new('L', (box_w, box_h), 18)
-    comp.paste(left_g, (0, 0))
-    comp.paste(right_g, (left_w + div_w, 0))
-    # Pure black vertical divider rule
-    cdraw = ImageDraw.Draw(comp)
-    cdraw.rectangle((left_w, 0, left_w + div_w - 1, box_h), fill=14)
-    return to_rotary_halftone_rgba(comp, contrast=1.15, sharpness=1.28, cutoff=(0.5, 0.5))
-
-
-def photo_zw_2019(ref_dir: str, box_w: int, box_h: int) -> Image.Image:
-    """
-    Crisp side-by-side B&W rotary halftone press composite:
-    Left: Complete uncropped RBZ $2 Bond Note on dark archival specimen plate.
-    Right: Reserve Bank of Zimbabwe Tower in Harare (portrait architectural frame, uncropped!).
-    """
-    div_w = 8
-    right_w = int(round(box_h * 0.78))  # 466 px -> matches 655x826 (0.793) portrait RBZ Tower!
-    left_w = box_w - div_w - right_w
-
-    # Left panel: dark studio archival mat holding the COMPLETE $2 Bond Note
-    left_g = Image.new('L', (left_w, box_h), 32)
-    im_bond = Image.open(os.path.join(ref_dir, 'zw_2019_bond2.png')).convert('RGBA')
-    white_bg = Image.new('RGBA', im_bond.size, (245, 245, 245, 255))
-    bond_l = Image.alpha_composite(white_bg, im_bond).convert('L')
-    pad_x = 28
-    nw = left_w - 2 * pad_x
-    nh = int(round(nw * (bond_l.height / bond_l.width)))
-    bond_r = ImageOps.autocontrast(bond_l, cutoff=(1.0, 1.0)).resize((nw, nh), Image.LANCZOS)
-    ny = (box_h - nh - 58) // 2 + 12
-    ldraw = ImageDraw.Draw(left_g)
-    ldraw.rectangle((pad_x - 3, ny - 3, pad_x + nw + 2, ny + nh + 2), fill=226)
-    left_g.paste(bond_r, (pad_x, ny))
-
-    lbl_f = font(FONT_TIMES_BOLD, 22)
-    lbl = 'RESERVE BANK OF ZIMBABWE · $2 BOND NOTE (ZWL)'
-    check_font_glyphs(lbl_f, lbl, 'zw19_lbl')
-    lw = ldraw.textlength(lbl, font=lbl_f)
-    ldraw.text(((left_w - lw) / 2, ny + nh + 22), lbl, font=lbl_f, fill=215)
-
-    # Right panel: Reserve Bank of Zimbabwe Tower (enhanced local contrast for crisp halftone sky/glass)
-    im_tower = Image.open(os.path.join(ref_dir, 'zw_2019_rbz_tower.png')).convert('RGB').convert('L')
-    im_tower = ImageOps.autocontrast(im_tower, cutoff=(2.0, 1.0))
-    im_tower = ImageEnhance.Contrast(im_tower).enhance(1.18)
-    right_g = cover_crop(im_tower, right_w, box_h, focus_x=0.50, focus_y=0.42)
-
-    comp = Image.new('L', (box_w, box_h), 18)
-    comp.paste(left_g, (0, 0))
-    comp.paste(right_g, (left_w + div_w, 0))
-    cdraw = ImageDraw.Draw(comp)
-    cdraw.rectangle((left_w, 0, left_w + div_w - 1, box_h), fill=14)
-    return to_rotary_halftone_rgba(comp, contrast=1.15, sharpness=1.26, cutoff=(0.8, 0.8))
-
-
-# =============================================================================
-# Masthead Renderers
-# =============================================================================
-def draw_clarin_masthead(
-    canvas: Image.Image,
-    draw: ImageDraw.ImageDraw,
-    src_path: str,
-    crop_box: tuple[int, int, int, int],
-    target_w: int,
-    sub_zh: str,
-) -> tuple[int, int]:
-    """Composite extracted pure-black Clarín logotype centered in masthead well; returns (x0, x1) of center block."""
-    mast = extract_red_masthead_as_black(src_path, crop_box, target_w=target_w)
-    mx = (W - mast.width) // 2
-    my = 76
-    canvas.alpha_composite(mast, (mx, my))
-
-    # Authentic Clarín motto line in small crisp serif directly under logo
-    motto = 'UN TOQUE DE ATENCIÓN PARA LA SOLUCIÓN ARGENTINA DE LOS PROBLEMAS ARGENTINOS'
-    mf = font(FONT_TIMES_BOLD, 17)
-    mw = draw.textlength(motto, font=mf)
-    motto_y = my + mast.height + 22
-    draw.line((mx + 8, motto_y - 10, mx + mast.width - 8, motto_y - 10), fill=INK_BLACK, width=2)
-    draw_text_checked(draw, ((W - mw) / 2, motto_y), motto, mf, INK_MID, 'clarin_motto')
-
-    sub_f = song_bold(26)
-    draw_text_checked(
-        draw,
-        ((W - draw.textlength(sub_zh, font=sub_f)) / 2, motto_y + 32),
-        sub_zh,
-        sub_f,
-        INK_BODY,
-        'masthead_sub',
-    )
-    return mx, mx + mast.width
-
-
-def draw_herald_masthead(
-    canvas: Image.Image,
-    draw: ImageDraw.ImageDraw,
-    sub_zh: str,
-) -> tuple[int, int]:
-    """Draw classic Commonwealth broadsheet masthead THE HERALD in Bodoni 72 Bold with Victorian rules."""
-    well_w = 820
-    mx = (W - well_w) // 2
-    my = 74
-
-    # Top Victorian double rules
-    draw.rectangle((mx + 14, my, mx + well_w - 14, my + 6), fill=INK_BLACK)
-    draw.line((mx + 14, my + 12, mx + well_w - 14, my + 12), fill=INK_BLACK, width=2)
-
-    # Classic "THE HERALD" in monumental Bodoni 72 Bold
-    title_f = bodoni_bold(126)
-    title_txt = 'THE HERALD'
-    check_font_glyphs(title_f, title_txt, 'herald_title')
-    tw = draw.textlength(title_txt, font=title_f)
-    draw.text(((W - tw) / 2, my + 32), title_txt, font=title_f, fill=INK_BLACK)
-
-    # Fine Victorian rule below title
-    ry = my + 188
-    draw.line((mx + 14, ry, mx + well_w - 14, ry), fill=INK_BLACK, width=2)
-    draw.rectangle((mx + 14, ry + 6, mx + well_w - 14, ry + 11), fill=INK_BLACK)
-
-    # Authentic motto
-    motto_f = font(FONT_TIMES_BOLD, 24)
-    motto_txt = "Zimbabwe's Leading Daily Newspaper · Founded 1891"
-    check_font_glyphs(motto_f, motto_txt, 'herald_motto')
-    draw.text(((W - draw.textlength(motto_txt, font=motto_f)) / 2, ry + 26), motto_txt, font=motto_f, fill=INK_MID)
-
-    # Chinese sub-masthead
-    sub_f = song_bold(26)
-    draw_text_checked(
-        draw,
-        ((W - draw.textlength(sub_zh, font=sub_f)) / 2, ry + 66),
-        sub_zh,
-        sub_f,
-        INK_BODY,
-        'herald_sub_zh',
-    )
-    return mx, mx + well_w
-
-
-# =============================================================================
 # Edition Specification Dataclass & Unified Broadsheet Compositor
 # =============================================================================
 @dataclasses.dataclass
@@ -660,7 +374,8 @@ class DispatchSpec:
 class EditionSpec:
     slug: str
     # Masthead
-    masthead_kind: str  # 'clarin_2007' | 'clarin_2023' | 'herald'
+    masthead_paper: str  # a key of art.TITLES
+    masthead_motto: str
     masthead_sub_zh: str
     # Left ear
     left_ear_label_orig: str
@@ -684,7 +399,8 @@ class EditionSpec:
     h1_orig: str
     deck_lines: list[str]  # 2 lines
     # Photo + Lead
-    photo_fn: Callable[[str, int, int], Image.Image]
+    photo_card: str  # card illustration in public/assets/art
+    photo_focus_y: float
     photo_credit: str
     photo_caption: str
     lead_head: str
@@ -735,7 +451,7 @@ def verify_pure_monochrome_ink(ink_rgba: Image.Image, slug: str) -> None:
         raise ValueError(f'[COLOR INK VIOLATION] {slug}: found {bad_count} non-monochrome pixels! sample={sample}')
 
 
-def compose_edition_ink(spec: EditionSpec, ref_dir: str) -> Image.Image:
+def compose_edition_ink(spec: EditionSpec) -> Image.Image:
     canvas = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
 
@@ -745,28 +461,9 @@ def compose_edition_ink(spec: EditionSpec, ref_dir: str) -> Image.Image:
     # =========================================================================
     # A. MASTHEAD, PERIOD EARS & FOLIO BAR (y = 54 .. 474)
     # =========================================================================
-    if spec.masthead_kind == 'clarin_2007':
-        mx0, mx1 = draw_clarin_masthead(
-            canvas,
-            draw,
-            os.path.join(ref_dir, 'clarin_20070206.jpg'),
-            (43, 43, 918, 270),
-            target_w=750,
-            sub_zh=spec.masthead_sub_zh,
-        )
-    elif spec.masthead_kind == 'clarin_2023':
-        mx0, mx1 = draw_clarin_masthead(
-            canvas,
-            draw,
-            os.path.join(ref_dir, 'clarin_20231213.jpg'),
-            (57, 75, 737, 245),
-            target_w=750,
-            sub_zh=spec.masthead_sub_zh,
-        )
-    elif spec.masthead_kind == 'herald':
-        mx0, mx1 = draw_herald_masthead(canvas, draw, spec.masthead_sub_zh)
-    else:
-        raise ValueError(f'Unknown masthead kind: {spec.masthead_kind}')
+    mx0, mx1 = art.draw_game_masthead(
+        canvas, draw, spec.masthead_paper, spec.masthead_motto, spec.masthead_sub_zh
+    )
 
     # Left ear
     ear_top, ear_bot = 74, 378
@@ -902,7 +599,7 @@ def compose_edition_ink(spec: EditionSpec, ref_dir: str) -> Image.Image:
         draw.text((cx, h1_y), c, font=h1_f, fill=INK_BLACK)
         cx += draw.textlength(c, font=h1_f) + tracking
 
-    # Authentic original-language headline with flanking black rules
+    # Original-language headline with flanking black rules
     es_y = 776
     es_sz = 70
     es_f = font(FONT_DIN_COND, es_sz)
@@ -945,11 +642,11 @@ def compose_edition_ink(spec: EditionSpec, ref_dir: str) -> Image.Image:
     right_w = right_x1 - right_x0  # 790
     sec_bot = 2236
 
-    # --- Left Top: Archival Photograph ---
+    # --- Left Top: Illustration ---
     px0, py0 = left_x0, sec_top
     pw, ph = left_w, 608
     draw.rectangle((px0, py0, px0 + pw, py0 + ph), outline=INK_BLACK, width=4)
-    photo_rgba = spec.photo_fn(ref_dir, pw - 10, ph - 10)
+    photo_rgba = art.illustration(spec.photo_card, pw - 10, ph - 10, focus_y=spec.photo_focus_y)
     canvas.alpha_composite(photo_rgba, (px0 + 5, py0 + 5))
 
     cf = font(FONT_TIMES_BOLD, 21)
@@ -1108,7 +805,7 @@ def compose_edition_ink(spec: EditionSpec, ref_dir: str) -> Image.Image:
     )
 
     # =========================================================================
-    # D. AUTHENTIC MONOCHROME MARKET QUOTES BAND (y = 2258 .. 2322)
+    # D. MARKET QUOTES BAND (y = 2258 .. 2322)
     # =========================================================================
     tk_y = 2258
     draw.rectangle((ML, tk_y, MR, tk_y + 6), fill=INK_BLACK)
@@ -1187,7 +884,7 @@ def compose_edition_ink(spec: EditionSpec, ref_dir: str) -> Image.Image:
         )
 
     # =========================================================================
-    # F. AUTHENTIC NEWSPAPER FOLIO FOOTER (y = 3068 .. 3124)
+    # F. FOLIO FOOTER (y = 3068 .. 3124)
     # =========================================================================
     fy = 3068
     draw.line((ML, fy, MR, fy), fill=INK_BLACK, width=3)
@@ -1195,7 +892,7 @@ def compose_edition_ink(spec: EditionSpec, ref_dir: str) -> Image.Image:
     ff_en = font(FONT_TIMES_REG, 22)
     ff_zh = song_reg(23)
     draw_text_checked(draw, (ML + 4, fy + 17), spec.foot_left, ff_en, INK_GREY, 'foot_l')
-    # Ensure center credit doesn't collide with long left footer (e.g. The Herald)
+    # Ensure center credit doesn't collide with long left footer
     fl_end = ML + 4 + draw.textlength(spec.foot_left, font=ff_en)
     fr_start = MR - 4 - draw.textlength(spec.foot_right, font=ff_zh)
     fm_w = draw.textlength(spec.foot_mid, font=ff_en)
@@ -1315,8 +1012,9 @@ def composite_ink_onto_paper(ink_rgba: Image.Image, out_dir: str, grain_seed: in
 def build_editions() -> dict[str, EditionSpec]:
     ar_s2_s3 = EditionSpec(
         slug='ar_s2_s3',
-        masthead_kind='clarin_2007',
-        masthead_sub_zh='布宜诺斯艾利斯晨报 · 阿根廷发行量第一大报',
+        masthead_paper='correo',
+        masthead_motto='DIARIO FICTICIO DEL JUEGO EKON · BUENOS AIRES',
+        masthead_sub_zh='《EKON 邮报》· 布宜诺斯艾利斯 · 游戏虚构报纸',
         left_ear_label_orig='Precio de tapa',
         left_ear_label_zh='头版售价',
         price_str='$ 1,60',
@@ -1325,7 +1023,7 @@ def build_editions() -> dict[str, EditionSpec]:
             '首都与大布宜诺斯艾利斯早版',
             '今日晴间多云 · 气温 19°至29°',
         ],
-        vol_str='Año LXII · Nº 21.944',
+        vol_str='Edición EKON · Nº 2',
         date_zh='2007 年 2 月 6 日',
         weekday_zh='星期二',
         weekday_orig='Martes 6 de febrero',
@@ -1334,7 +1032,7 @@ def build_editions() -> dict[str, EditionSpec]:
             '要闻 2-7 版 · 经济 8-13 版',
             '金融 14 版 · 国际 28 版 · 体育 40 版',
         ],
-        folio_left='创刊于 1945 年 · 布宜诺斯艾利斯发行',
+        folio_left='《EKON 邮报》· 布宜诺斯艾利斯',
         folio_center='ARGENTINA · BUENOS AIRES · MARTES 6 DE FEBRERO DE 2007',
         folio_right='第 1 版 · 头版要闻',
         kicker_orig='LA CANASTA DE ALIMENTOS BÁSICOS SUBIÓ 2,6%',
@@ -1345,9 +1043,10 @@ def build_editions() -> dict[str, EditionSpec]:
             '统计局大幅压低旅游与私营医疗分项涨幅，经济部罕见派公证人到场核验一月物价指数',
             '负责物价核算主管贝瓦夸遭调离风波未息，经济学家与债市齐声质疑官方通胀数据失真',
         ],
-        photo_fn=photo_ar_2007,
-        photo_credit='Foto: Archivo Clarín',
-        photo_caption='布宜诺斯艾利斯五月广场南侧的经济部大楼正门。官方昨日在此公布一月物价涨幅，却引发商界与学界强烈质疑。',
+        photo_card='em_wage_price_spiral',
+        photo_focus_y=0.86,
+        photo_credit='Ilustración: EKON',
+        photo_caption='插图：街头商铺的价签越贴越多。官方昨日公布的一月物价涨幅，与居民采买时的感受相去甚远。',
         lead_head='统计局换帅后首份通胀公布：旅游仅涨三点七，公证人入场背书引争议',
         lead_byline='本报布宜诺斯艾利斯五日电　·　宏观经济采访组',
         lead_subcol1_paras=[
@@ -1414,8 +1113,8 @@ def build_editions() -> dict[str, EditionSpec]:
                 continuation='（宏观评论与经济增刊见第十版）',
             ),
         ],
-        foot_left='CLARÍN · Diario de la mañana · Piedras 1743, Buenos Aires',
-        foot_mid='Propiedad Intelectual Nº 528.419',
+        foot_left='EL CORREO DE EKON · Diario ficticio · Página compuesta para el juego',
+        foot_mid='Edición EKON · Nº 2',
         foot_right='2007 年 2 月 6 日 · 星期二 · 第 1 版',
         btn_zh='进入第三阶段',
         btn_en_stage='STAGE III',
@@ -1424,8 +1123,9 @@ def build_editions() -> dict[str, EditionSpec]:
 
     ar_s3_s4 = EditionSpec(
         slug='ar_s3_s4',
-        masthead_kind='clarin_2023',
-        masthead_sub_zh='布宜诺斯艾利斯晨报 · 阿根廷发行量第一大报',
+        masthead_paper='correo',
+        masthead_motto='DIARIO FICTICIO DEL JUEGO EKON · BUENOS AIRES',
+        masthead_sub_zh='《EKON 邮报》· 布宜诺斯艾利斯 · 游戏虚构报纸',
         left_ear_label_orig='Precio de tapa',
         left_ear_label_zh='头版售价',
         price_str='$ 800,00',
@@ -1434,7 +1134,7 @@ def build_editions() -> dict[str, EditionSpec]:
             '首都与大布宜诺斯艾利斯早版',
             '今日多云微风 · 气温 18°至27°',
         ],
-        vol_str='Año LXXVIII · Nº 28.031',
+        vol_str='Edición EKON · Nº 3',
         date_zh='2023 年 12 月 13 日',
         weekday_zh='星期三',
         weekday_orig='Miércoles 13 de diciembre',
@@ -1443,7 +1143,7 @@ def build_editions() -> dict[str, EditionSpec]:
             '要闻 2-7 版 · 经济 8-15 版',
             '金融 16 版 · 国际 30 版 · 体育 42 版',
         ],
-        folio_left='创刊于 1945 年 · 布宜诺斯艾利斯发行',
+        folio_left='《EKON 邮报》· 布宜诺斯艾利斯',
         folio_center='ARGENTINA · BUENOS AIRES · MIÉRCOLES 13 DE DICIEMBRE DE 2023',
         folio_right='第 1 版 · 头版要闻',
         kicker_orig='EL FMI APOYÓ LAS MEDIDAS DEL MINISTRO LUIS CAPUTO',
@@ -1454,9 +1154,10 @@ def build_editions() -> dict[str, EditionSpec]:
             '经济部长卡普托发表录播讲话宣布十项紧急紧缩措施，官汇一步跳贬逾一倍并削减能源交通补贴',
             '叫停新建公共工程与地方自由裁量拨款，外汇管制暂维现行，央行高息票据与负储备难题仍待化解',
         ],
-        photo_fn=photo_ar_2023,
-        photo_credit='Foto: Imagen de video',
-        photo_caption='经济部长路易斯·卡普托昨日傍晚发表全国录播讲话，宣布十项紧急财政整顿措施，并坦言未来数月阵痛难免。',
+        photo_card='fiscal_austerity',
+        photo_focus_y=0.62,
+        photo_credit='Ilustración: EKON',
+        photo_caption='插图：上了锁的公文柜。新任经济部长宣布十项紧急财政整顿措施，政府开支从此处处设卡。',
         lead_head='卡普托录播讲话定调零赤字：削部委、停工程、贬官汇，直面高通胀遗产',
         lead_byline='本报布宜诺斯艾利斯十二日电　·　政经采访组',
         lead_subcol1_paras=[
@@ -1523,8 +1224,8 @@ def build_editions() -> dict[str, EditionSpec]:
                 continuation='（央行资产负债表专评见第九版）',
             ),
         ],
-        foot_left='CLARÍN · Diario de la mañana · Piedras 1743, Buenos Aires',
-        foot_mid='Propiedad Intelectual Nº 5.349.118',
+        foot_left='EL CORREO DE EKON · Diario ficticio · Página compuesta para el juego',
+        foot_mid='Edición EKON · Nº 3',
         foot_right='2023 年 12 月 13 日 · 星期三 · 第 1 版',
         btn_zh='进入第四阶段',
         btn_en_stage='STAGE IV',
@@ -1533,8 +1234,9 @@ def build_editions() -> dict[str, EditionSpec]:
 
     zw_s1_s2 = EditionSpec(
         slug='zw_s1_s2',
-        masthead_kind='herald',
-        masthead_sub_zh='哈拉雷晨报 · 津巴布韦全国第一大报',
+        masthead_paper='courier',
+        masthead_motto='A fictional newspaper from the game EKON · Harare',
+        masthead_sub_zh='《EKON 信使报》· 哈拉雷 · 游戏虚构报纸',
         left_ear_label_orig='Cover Price',
         left_ear_label_zh='头版售价',
         price_str='US$ 1',
@@ -1543,7 +1245,7 @@ def build_editions() -> dict[str, EditionSpec]:
             '哈拉雷与布拉瓦约晨间全国版',
             '今日雷阵雨 · 气温 17°至26°',
         ],
-        vol_str='Est. 1891 · Vol. 118',
+        vol_str='EKON Edition · No. 1',
         date_zh='2009 年 1 月 30 日',
         weekday_zh='星期五',
         weekday_orig='Friday 30 January',
@@ -1552,7 +1254,7 @@ def build_editions() -> dict[str, EditionSpec]:
             '要闻 2-5 版 · 商业 6-11 版',
             '非洲 12 版 · 国际 16 版 · 体育 20 版',
         ],
-        folio_left='创刊于 1891 年 · 哈拉雷先驱大厦出版',
+        folio_left='《EKON 信使报》· 哈拉雷',
         folio_center='ZIMBABWE · HARARE · FRIDAY 30 JANUARY 2009',
         folio_right='第 1 版 · 头版要闻',
         kicker_orig='2009 NATIONAL BUDGET STATEMENT PRESENTED IN PARLIAMENT',
@@ -1563,9 +1265,10 @@ def build_editions() -> dict[str, EditionSpec]:
             '代财长奇纳马萨在国会宣布全面放开美元、兰特等外币境内交易，百万亿面额津元实质退出历史舞台',
             '公务员薪资与企业税费同步改以外币核发征收，恶性通胀势头料骤停但央行亦随之丧失印钞调控权',
         ],
-        photo_fn=photo_zw_2009,
-        photo_credit='Photo: Herald Archive / RBZ',
-        photo_caption='从百亿无记名支票（左）到本月新印的百万亿面额津巴布韦元大钞（右）：连年恶性通胀终结后，外币今起获准合法流通。',
+        photo_card='curse_patacon',
+        photo_focus_y=0.62,
+        photo_credit='Illustration: EKON',
+        photo_caption='插图：成捆成箱的旧钞与账册。连年恶性通胀把本币堆成了废纸，外币今起获准合法流通。',
         lead_head='国会预算案打破多年禁令：美元与兰特合法上桌，官方承认经济已全面外币化',
         lead_byline='本报哈拉雷二十九日电　·　议会与财经采访组',
         lead_subcol1_paras=[
@@ -1632,8 +1335,8 @@ def build_editions() -> dict[str, EditionSpec]:
                 continuation='（银行业转型专论见第九版）',
             ),
         ],
-        foot_left='THE HERALD · Herald House, George Silundika Ave, Harare',
-        foot_mid='Registered at the GPO as a Newspaper',
+        foot_left='THE EKON COURIER · A fictional newspaper · Page set for the game',
+        foot_mid='EKON Edition · No. 1',
         foot_right='2009 年 1 月 30 日 · 星期五 · 第 1 版',
         btn_zh='进入第二阶段',
         btn_en_stage='STAGE II',
@@ -1642,8 +1345,9 @@ def build_editions() -> dict[str, EditionSpec]:
 
     zw_s2_s3 = EditionSpec(
         slug='zw_s2_s3',
-        masthead_kind='herald',
-        masthead_sub_zh='哈拉雷晨报 · 津巴布韦全国第一大报',
+        masthead_paper='courier',
+        masthead_motto='A fictional newspaper from the game EKON · Harare',
+        masthead_sub_zh='《EKON 信使报》· 哈拉雷 · 游戏虚构报纸',
         left_ear_label_orig='Cover Price',
         left_ear_label_zh='头版售价',
         price_str='ZWL$ 5',
@@ -1652,7 +1356,7 @@ def build_editions() -> dict[str, EditionSpec]:
             '哈拉雷与布拉瓦约晨间全国版',
             '今日晴爽干燥 · 气温 8°至22°',
         ],
-        vol_str='Est. 1891 · Vol. 128',
+        vol_str='EKON Edition · No. 2',
         date_zh='2019 年 6 月 25 日',
         weekday_zh='星期二',
         weekday_orig='Tuesday 25 June',
@@ -1661,7 +1365,7 @@ def build_editions() -> dict[str, EditionSpec]:
             '要闻 2-5 版 · 商业 6-13 版',
             '非洲 14 版 · 国际 18 版 · 体育 22 版',
         ],
-        folio_left='创刊于 1891 年 · 哈拉雷先驱大厦出版',
+        folio_left='《EKON 信使报》· 哈拉雷',
         folio_center='ZIMBABWE · HARARE · TUESDAY 25 JUNE 2019',
         folio_right='第 1 版 · 头版要闻',
         kicker_orig='STATUTORY INSTRUMENT 142 OF 2019 GAZETTED OVERNIGHT',
@@ -1672,9 +1376,10 @@ def build_editions() -> dict[str, EditionSpec]:
             '第 142 号法定文书即时废止美元与兰特境内法偿地位，债券票据与实时清算余额合并定名津巴布韦元',
             '财长恩库贝与储备银行急欲重掌货币政策主权，然财政纪律、外汇供给与黑市溢价成新币生死试金石',
         ],
-        photo_fn=photo_zw_2019,
-        photo_credit='Photo: Herald Archive / RBZ',
-        photo_caption='二〇一六年发行的两元债券纸币（左）今起正式并入津巴布韦元体系；右为哈拉雷市中心的津巴布韦储备银行总部大楼。',
+        photo_card='gl_emergency_decree',
+        photo_focus_y=0.62,
+        photo_credit='Illustration: EKON',
+        photo_caption='插图：连夜盖印的政府法令。第 142 号法定文书即时生效，本币重新成为境内唯一法偿货币。',
         lead_head='政府公报深夜落槌：美元兰特退出境内零售结算，储备银行重启本币时代',
         lead_byline='本报哈拉雷二十四日电　·　财经与政策采访组',
         lead_subcol1_paras=[
@@ -1741,8 +1446,8 @@ def build_editions() -> dict[str, EditionSpec]:
                 continuation='（汇市与宏观专评见第十版）',
             ),
         ],
-        foot_left='THE HERALD · Herald House, George Silundika Ave, Harare',
-        foot_mid='Registered at the GPO as a Newspaper',
+        foot_left='THE EKON COURIER · A fictional newspaper · Page set for the game',
+        foot_mid='EKON Edition · No. 2',
         foot_right='2019 年 6 月 25 日 · 星期二 · 第 1 版',
         btn_zh='进入第三阶段',
         btn_en_stage='STAGE III',
@@ -1758,7 +1463,7 @@ def build_editions() -> dict[str, EditionSpec]:
 
 
 def build_ar_s1_s2(base_dir: str, out_dir: str) -> None:
-    """Copy already-approved ar_s1_s2 press textures & generate clean monochrome enamel btn_plate.png."""
+    """Copy ar_s1_s2 press textures & generate clean monochrome enamel btn_plate.png."""
     copy_base_newsprint(base_dir, out_dir)
     for fn in ('print_ink.png', 'paper_albedo.png', 'flat_preview.jpg'):
         src = os.path.join(base_dir, fn)
@@ -1779,7 +1484,6 @@ def build_ar_s1_s2(base_dir: str, out_dir: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description='Compose EKON monochrome interlude press newspapers (AR & ZW).')
     parser.add_argument('--base-dir', default=DEFAULT_BASE_DIR)
-    parser.add_argument('--ref-dir', default=DEFAULT_REF_DIR)
     parser.add_argument('--out-root', default=DEFAULT_OUT_ROOT)
     parser.add_argument('--only', nargs='*', default=None, help='Optional subset of slugs to build')
     args = parser.parse_args()
@@ -1802,7 +1506,7 @@ def main() -> None:
         elif slug in editions:
             spec = editions[slug]
             copy_base_newsprint(args.base_dir, out_dir)
-            ink_rgba = compose_edition_ink(spec, args.ref_dir)
+            ink_rgba = compose_edition_ink(spec)
             composite_ink_onto_paper(ink_rgba, out_dir, grain_seed=seeds[slug])
             generate_btn_plate(
                 os.path.join(out_dir, 'btn_plate.png'),

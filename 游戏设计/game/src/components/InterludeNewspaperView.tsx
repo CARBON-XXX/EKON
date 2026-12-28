@@ -442,9 +442,9 @@ export const InterludeNewspaperView: React.FC<InterludeNewspaperViewProps> = ({
         </span>
         <span className="interlude-issue-sep">·</span>
         <span>{en ? newspaper.issueDate.en : newspaper.issueDate.zh}</span>
-        {/* The mastheads are those of real papers, but these pages were never printed */}
+        {/* The papers are fictional: their titles, pages and pictures belong to the game */}
         <span className="interlude-issue-sep">·</span>
-        <span>{say('本游戏仿制的版面，不是当年原报', 'A page made for this game, not the real issue')}</span>
+        <span>{say('游戏虚构的报纸，不是当年原报', 'A fictional paper made for this game')}</span>
       </div>
 
       {/* Unobtrusive top-right pill controls */}

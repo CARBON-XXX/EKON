@@ -1,6 +1,6 @@
 """
 High-detail 3D Blender Cycles builder & renderer for EKON Interlude Historical Broadsheet
-(Prototype: Argentina Stage 1 -> Stage 2, Clarín 21 March 1991 "DOLARIZAN LA ECONOMIA").
+(a front page from the compose_*.py scripts lying on the desk).
 
 Run with macOS Blender 5.1+:
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 \
@@ -1024,7 +1024,7 @@ def main():
     print('[RENDER] Done shot_macro_edge.png', flush=True)
 
     # -------------------------------------------------------------------------
-    # Shot 3: Magnifier Glass Refraction, Folded Spine & Clarín Masthead Close-Up
+    # Shot 3: Magnifier Glass Refraction, Folded Spine & Title Close-Up
     # -------------------------------------------------------------------------
     cam_left = add_camera(
         'Cam_MacroLeft',

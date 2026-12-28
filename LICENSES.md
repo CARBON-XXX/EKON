@@ -15,9 +15,7 @@ Unless listed under Sections 2–4 below, the following assets in this distribut
 
 - **Two art styles**: files under `assets/models/gritty/` and `assets/site/gritty/` belong to the full style, their namesakes one level up to the simple style.
 
-### Not cleared: the interlude newspapers (`assets/interludes/`)
-
-The eight front pages shown between stages were composed for this game and were never printed. They do contain third-party material, and no licence for it is on record: mastheads taken from scans of *Clarín*, *Frankfurter Zeitung* and *Frankfurter Allgemeine Zeitung*, and photographs credited on the pages or in `scripts/compose_*.py` to Agencia DyN / *Clarín*, the Bundesarchiv and dpa, besides pictures of banknotes and buildings of unrecorded origin. Clear or replace them before any use beyond the classroom.
+- **Interlude newspapers** (`assets/interludes/`): eight front pages of three fictional papers, *El Correo de EKON*, *EKON-Zeitung* and *The EKON Courier*, written and typeset for this game. Their pictures are the game's own card illustrations from `assets/art/`, printed through a newspaper screen by `scripts/interlude_press_art.py`. No title, photograph or scan of a real newspaper, agency or archive is used. The events, laws and figures in the articles refer to history; the wording is the game's.
 
 ---
 
