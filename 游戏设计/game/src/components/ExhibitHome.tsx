@@ -62,7 +62,7 @@ const MODES: Record<'tutorial' | 'historical' | 'random', Mode> = {
     hold: [35, -7, 44, 49],
     plate: 57.55,
     title: { zh: '随机模拟', en: 'Random Simulation' },
-    line: { zh: '1–3 大回合，每个 2–9 小回合', en: '1–3 rounds of 2–9 turns each' },
+    line: { zh: '1–3 大回合 × 2–9 小回合', en: '1–3 rounds of 2–9 turns each' },
     touch: () => audioDirector.playDealerTick(),
     take: () => audioDirector.playDealerShot(),
   },

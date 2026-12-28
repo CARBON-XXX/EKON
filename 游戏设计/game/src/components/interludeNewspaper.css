@@ -880,3 +880,43 @@
 ) {
   transition: none !important;
 }
+
+/* ---- The full version: words chalked on the mat, and only the real button to press ---- */
+[data-visual-style='gritty'] .interlude-issue-tag {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 2px;
+  color: rgba(226, 214, 188, 0.86);
+}
+[data-visual-style='gritty'] .interlude-pill:not(.interlude-lightbox *) {
+  position: relative;
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  font-family: var(--font-kaiti);
+  font-size: 18px;
+  font-weight: 700;
+  color: rgba(226, 217, 196, 0.86);
+}
+[data-visual-style='gritty'] .interlude-top-controls { gap: 22px; }
+[data-visual-style='gritty'] .interlude-pill:not(.interlude-lightbox *)::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 2px;
+  height: 2px;
+  border-radius: 1em;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+[data-visual-style='gritty'] .interlude-pill:not(.interlude-lightbox *):is(:hover, :focus-visible, [data-active]) { color: #fff6e4; outline: none; }
+[data-visual-style='gritty'] .interlude-pill:not(.interlude-lightbox *):is(:hover, :focus-visible, [data-active])::after { transform: none; transition: transform 110ms linear; }
+[data-visual-style='gritty'] .interlude-drawer { border-radius: 2px; }
+
+/* The keyboard still reaches it here, and the lamp of the real button answers; in a small window it stays in sight */
+@media (min-width: 900px) and (min-aspect-ratio: 4/3) {
+  [data-visual-style='gritty'] .interlude-proceed-btn { opacity: 0; pointer-events: none; }
+}

@@ -368,7 +368,7 @@ button:is(:hover, :focus-visible) > .red-ring path { stroke-width: max(3px, calc
 :root:lang(en) .panel-key { font-family: var(--plate-latin); font-size: max(12px, calc(var(--u) * 2.45)); font-weight: 700; letter-spacing: 0.02em; }
 .panel-key:hover { color: #7c150e; }
 .panel-key:focus-visible > span { box-shadow: 0 calc(var(--u) * 0.45) 0 #a5231a; }
-.panel-note > .print-ink { display: flex; align-items: center; padding: 0 calc(var(--u) * 2); font-family: var(--typed); font-size: max(12px, calc(var(--u) * 2.2)); font-weight: 600; line-height: 1.34; }
+.panel-note > .print-ink { display: flex; align-items: center; padding: 0 calc(var(--u) * 2); font-family: var(--typed); font-size: max(10.5px, calc(var(--u) * 2.2)); font-weight: 600; line-height: 1.34; }
 .panel-note:lang(en) > .print-ink { font-size: max(11.5px, calc(var(--u) * 1.85)); letter-spacing: -0.025em; line-height: 1.28; }
 
 /* ---- a sheet that hangs on a cord: a leaf of the manual, a slip, the pause ---- */

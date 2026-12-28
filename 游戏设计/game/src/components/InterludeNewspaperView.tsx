@@ -396,7 +396,7 @@ export const InterludeNewspaperView: React.FC<InterludeNewspaperViewProps> = ({
           className="interlude-hotspot interlude-hotspot-paper"
           data-sound="off"
           data-testid="interlude-newspaper-zoom-hotspot"
-          aria-label={say('点击放大阅读高清头版原报', 'Click to magnify high-resolution front page')}
+          aria-label={say('点击放大阅读头版', 'Click to magnify high-resolution front page')}
           onClick={openMagnifier}
         >
           <span className="interlude-paper-hint" aria-hidden="true">
@@ -404,7 +404,7 @@ export const InterludeNewspaperView: React.FC<InterludeNewspaperViewProps> = ({
               <circle cx="8.5" cy="8.5" r="5.5" />
               <path d="M13 13l4.2 4.2M6.2 8.5h4.6M8.5 6.2v4.6" strokeLinecap="round" />
             </svg>
-            {say('点击放大阅读高清原报', 'Click to Magnify Front Page')}
+            {say('点击放大阅读头版', 'Click to Magnify Front Page')}
           </span>
         </button>
 
@@ -413,7 +413,7 @@ export const InterludeNewspaperView: React.FC<InterludeNewspaperViewProps> = ({
           type="button"
           className="interlude-hotspot interlude-hotspot-magnifier"
           data-sound="off"
-          aria-label={say('使用放大镜检视原报', 'Inspect front page with magnifying glass')}
+          aria-label={say('用放大镜看头版', 'Inspect front page with magnifying glass')}
           onClick={openMagnifier}
         />
 
@@ -442,6 +442,9 @@ export const InterludeNewspaperView: React.FC<InterludeNewspaperViewProps> = ({
         </span>
         <span className="interlude-issue-sep">·</span>
         <span>{en ? newspaper.issueDate.en : newspaper.issueDate.zh}</span>
+        {/* The mastheads are those of real papers, but these pages were never printed */}
+        <span className="interlude-issue-sep">·</span>
+        <span>{say('本游戏仿制的版面，不是当年原报', 'A page made for this game, not the real issue')}</span>
       </div>
 
       {/* Unobtrusive top-right pill controls */}
@@ -457,7 +460,7 @@ export const InterludeNewspaperView: React.FC<InterludeNewspaperViewProps> = ({
             <circle cx="8.5" cy="8.5" r="5.5" />
             <path d="M13 13l4.2 4.2M6.2 8.5h4.6M8.5 6.2v4.6" strokeLinecap="round" />
           </svg>
-          <span>{say('放大高清原报', 'Magnify Front Page')}</span>
+          <span>{say('放大头版', 'Magnify Front Page')}</span>
         </button>
 
         <button
@@ -526,7 +529,7 @@ export const InterludeNewspaperView: React.FC<InterludeNewspaperViewProps> = ({
           className="interlude-lightbox"
           role="dialog"
           aria-modal="true"
-          aria-label={say('高清头版原报阅读器', 'High-Resolution Front Page Reader')}
+          aria-label={say('头版阅读器', 'High-Resolution Front Page Reader')}
           data-testid="interlude-newspaper-lightbox"
           onClick={(e) => {
             if (e.target === e.currentTarget) closeMagnifier();

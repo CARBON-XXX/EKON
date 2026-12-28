@@ -26,12 +26,12 @@
 .leaf-words nav [data-next]:is(:hover, :focus-visible) { color: #a8160c !important; text-decoration: none; }
 .leaf-words:lang(en) { font-size: calc(var(--u) * 2.3); line-height: 1.42; }
 
-/* What the lesson asks for right now, on a slip of the same paper. On his right hang the reinforcements. */
-.training-tip { z-index: 18; left: calc(var(--u) * 3); top: calc(var(--u) * 22); pointer-events: none; }
-.training-words { font-size: calc(var(--u) * 2.35); font-weight: 600; line-height: 1.5; }
-.training-words > .print-ink { padding: calc(var(--u) * 3.4) calc(var(--u) * 3.4) 0; }
+/* What the lesson asks for right now, on a slip of the same paper, large enough for three tasks. On his right hang the reinforcements. */
+.hung.training-tip { --u: max(min(1.24vh, 0.746vw), 7.8px); z-index: 18; left: calc(var(--u) * 2.4); top: calc(var(--u) * 16.5); pointer-events: none; }
+.training-words { font-size: calc(var(--u) * 1.86); font-weight: 600; line-height: 1.42; }
+.training-words > .print-ink { padding: calc(var(--u) * 4) calc(var(--u) * 2.4) 0; }
 .training-words b { display: block; margin-bottom: 0.3em; padding-bottom: 0.25em; font-size: 1.12em; font-weight: 900; line-height: 1.2; color: var(--print-red); border-bottom: calc(var(--u) * 0.16) solid; }
-.training-words:lang(en) { font-size: calc(var(--u) * 2.2); line-height: 1.38; }
+.training-words:lang(en) { font-size: calc(var(--u) * 1.76); line-height: 1.34; }
 
 /* The manual before the first lesson: nothing of the table is to be seen yet. The report has room for its stamp. */
 .report-gap { height: calc(var(--u) * 14.5); }

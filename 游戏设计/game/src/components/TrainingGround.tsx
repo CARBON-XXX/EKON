@@ -1166,7 +1166,7 @@ export function TrainingGround({
               <p>
                 {isEn
                   ? 'Learn every live rule in one four-turn match: your headquarters, the crisis pressure clock, card targeting, action lamps, all three gauges, the 10-card shredder, and multi-turn policies.'
-                  : '用一局连贯的四回合真实对局掌握全部核心规则：我方大本营与敌台压力钟、出牌选目标与行动次数、三座雕像费用调度、10 张手牌上限碎纸机与多回合体制工程卡。'}
+                  : '用一局连贯的四回合真实对局掌握全部核心规则：我方大本营与敌台压力钟、出牌选目标与行动次数、三台仪表费用调度、10 张手牌上限碎纸机与多回合体制工程卡。'}
               </p>
               <Gauges lang={lang} />
             </ManualPage>
@@ -1187,14 +1187,14 @@ export function TrainingGround({
                 <li>
                   <b>2</b>
                   {isEn
-                    ? 'CT, FS & RO Statues and Matching Costs'
-                    : '依次详解 CT / FS / RO 三雕像与对应费用牌'}
+                    ? 'CT, FS & RO Gauges and Matching Costs'
+                    : 'CT / FS / RO 三台仪表与费用牌'}
                 </li>
                 <li>
                   <b>3</b>
                   {isEn
                     ? '10-Card Limit, Card Shredder & Multi-Turn Policies'
-                    : '10 张手牌溢出、碎纸机实操与多回合政策卡'}
+                    : '手牌上限、碎纸机与多回合政策'}
                 </li>
                 <li>
                   <b>4</b>
@@ -1207,18 +1207,18 @@ export function TrainingGround({
                 <tbody>
                   <tr>
                     <th scope="row">{isEn ? 'Actions' : '每回合行动'}</th>
-                    <td>{isEn ? '3 Policy + 1 Unit' : '3 次政策（琥珀灯）+ 1 次机构（蓝灯）'}</td>
+                    <td>{isEn ? '3 Policy + 1 Unit' : '3 次政策 + 1 次机构'}</td>
                   </tr>
                   <tr>
                     <th scope="row">{isEn ? 'Hand Cap' : '手牌上限'}</th>
-                    <td>{isEn ? `${HAND_LIMIT} cards (Shredder [D])` : `${HAND_LIMIT} 张（右翼碎纸机 [D]）`}</td>
+                    <td>{isEn ? `${HAND_LIMIT} cards (Shredder [D])` : `${HAND_LIMIT} 张，可用碎纸机 [D]`}</td>
                   </tr>
                   <tr>
                     <th scope="row">{isEn ? 'Victory' : '过关线'}</th>
                     <td>
                       {isEn
                         ? `All gauges > 0 · P ≤ ${TUTORIAL_TARGET_P} (or P = 0)`
-                        : `三指标 > 0 · 末回合 P ≤ ${TUTORIAL_MAX_CONTROL_P}（≤ ${TUTORIAL_TARGET_P} 化解）`}
+                        : `三指标 > 0，末回合 P ≤ ${TUTORIAL_MAX_CONTROL_P}`}
                     </td>
                   </tr>
                 </tbody>
@@ -1334,7 +1334,7 @@ export function TrainingGround({
                 <p className="form-note">
                   {isEn
                     ? 'You have completed all four modules: HQ & pressure clock, targeting & action lamps, all three gauges, the 10-card shredder, and multi-turn policies. Formal campaigns run 3 to 6 turns per stage with the exact same rules.'
-                    : '你已完成全部四大核心教学：大本营与压力钟、出牌选目标与行动灯、三座雕像费用调度、10 张手牌碎纸机及中央 5 槽多回合政策卡。正式国家战役每阶段 3 至 6 回合，规则与此完全一致。'}
+                    : '你已完成全部四大核心教学：大本营与压力钟、出牌选目标与行动灯、三台仪表费用调度、10 张手牌碎纸机及中央 5 槽多回合政策卡。正式国家战役每阶段 3 至 6 回合，规则与此完全一致。'}
                 </p>
               )}
             </Print>

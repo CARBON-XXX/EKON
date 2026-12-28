@@ -141,14 +141,14 @@ export function getTutorialTurnObjectives(
       {
         id: 't2_costs',
         done: distinctCosts >= 2,
-        zh: `打出消耗不同指标雕像的卡牌（已体验 ${Math.min(distinctCosts, 2)}/2 种）`,
-        en: `Play cards costing different statues (${Math.min(distinctCosts, 2)}/2 tried)`,
+        zh: `打出消耗不同指标的卡牌（已体验 ${Math.min(distinctCosts, 2)}/2 种）`,
+        en: `Play cards that cost different gauges (${Math.min(distinctCosts, 2)}/2 tried)`,
       },
       {
         id: 't2_settle',
         done: false,
-        zh: '观察雕像滚轮与手牌数量，拉闸进入第 3 回合',
-        en: 'Watch the statue dials and pull the switch for Turn 3',
+        zh: '观察仪表滚轮与手牌数量，拉闸进入第 3 回合',
+        en: 'Watch the gauge dials and pull the switch for Turn 3',
       },
     ];
   }

@@ -135,7 +135,7 @@
   color: #241210;
 }
 .site-plate b { padding-left: 0.16em; font-size: calc(var(--u) * 4.2); font-weight: 600; letter-spacing: 0.16em; -webkit-text-stroke: 0.028em currentColor; }
-.site-plate small { font-size: max(11.5px, calc(var(--u) * 2.15)); font-weight: 600; letter-spacing: 0.02em; color: #571a13; }
+.site-plate small { font-size: max(10.5px, calc(var(--u) * 2.15)); font-weight: 600; letter-spacing: 0.02em; color: #571a13; }
 :root:lang(en) .site-plate { gap: calc(var(--u) * 0.42); padding: calc(var(--u) * 0.4) calc(var(--u) * 2.9); }
 :root:lang(en) .site-plate b { padding: 0; max-width: 100%; font-family: var(--plate-latin); font-size: calc(var(--u) * 2.45); font-weight: 700; line-height: 1.04; letter-spacing: 0; text-transform: uppercase; white-space: normal; text-wrap: balance; -webkit-text-stroke: 0.014em currentColor; }
 :root:lang(en) .site-plate small { max-width: 100%; font-family: var(--plate-latin); font-size: calc(var(--u) * 1.58); line-height: 1.14; letter-spacing: -0.01em; white-space: normal; text-wrap: balance; }

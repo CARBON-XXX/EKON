@@ -143,16 +143,16 @@
 
 .choice-lead {
   margin-top: 0.28em;
-  padding-bottom: 0.42em;
+  padding-bottom: 0.3em;
   font-size: 0.94em;
-  line-height: 1.42;
+  line-height: 1.32;
   border-bottom: calc(var(--u) * 0.12) solid rgba(27, 19, 12, 0.55);
 }
 
 /* Status banner / step ledger */
 .choice-ledger {
-  margin-top: 0.45em;
-  padding: 0.34em 0.55em;
+  margin-top: 0.36em;
+  padding: 0.26em 0.55em;
   font-size: 0.88em;
   line-height: 1.35;
   border: calc(var(--u) * 0.14) dashed rgba(27, 19, 12, 0.55);
@@ -241,9 +241,9 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 0.16em;
+  gap: 0.04em;
   width: 100%;
-  padding: 0.52em 0.45em 0.5em 0.35em;
+  padding: 0.28em 0.45em 0.26em 0.35em;
   text-align: left;
   color: var(--print-ink);
   cursor: pointer;
@@ -292,9 +292,10 @@
   display: inline-block;
   padding: 0.08em 0.45em 0.08em 0.25em;
   margin-left: -0.22em;
-  font-size: 1.1em;
+  font-size: 1em;
   font-weight: 900;
   line-height: 1.24;
+  white-space: nowrap;
   color: var(--print-ink);
 }
 

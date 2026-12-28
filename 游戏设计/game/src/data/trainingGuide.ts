@@ -32,11 +32,11 @@ export const TUTORIAL_CAMPAIGN_GUIDE: Record<TutorialTurn, readonly TutorialGuid
       titleZh: '我方大本营（Player HQ）',
       titleEn: 'Player Headquarters',
       bodyZh:
-        '牌桌近端中央的铸铁徽记盖板是我方大本营。敌方攻击突破我方护盾后，会直接冲击此盖板并将扣减传导至左侧对应的指标雕像。有待结算的净扣减时，外环会亮起红光预警。',
+        '牌桌近端中央的铸铁徽记盖板是我方大本营。敌方攻击突破我方护盾后，会直接冲击此盖板并将扣减传导至左侧对应的指标仪表。有待结算的净扣减时，外环会亮起红光预警。',
       bodyEn:
-        'The cast-iron hatch at the near edge of the map is your headquarters. Any enemy damage that gets past your shields strikes this plate and drains the matching gauge statue on the left; its rim pulses red when damage is pending.',
-      tipZh: '三项指标雕像全程必须保持大于 0，任一项归零即立即判败。',
-      tipEn: 'All three gauge statues must stay above 0; if any reaches 0, you lose immediately.',
+        'The cast-iron hatch at the near edge of the map is your headquarters. Any enemy damage that gets past your shields strikes this plate and drains the matching gauge on the left; its rim pulses red when damage is pending.',
+      tipZh: '三项指标仪表全程必须保持大于 0，任一项归零即立即判败。',
+      tipEn: 'All three gauges must stay above 0; if any reaches 0, you lose immediately.',
     },
     {
       focusTarget: 'enemy_hq',
@@ -90,7 +90,7 @@ export const TUTORIAL_CAMPAIGN_GUIDE: Record<TutorialTurn, readonly TutorialGuid
     {
       focusTarget: 'statue_ct',
       showVitalBands: true,
-      titleZh: '通胀控制雕像（CT）与耗 CT 卡牌',
+      titleZh: '通胀控制仪表（CT）与耗 CT 卡牌',
       titleEn: 'Inflation Control (CT) & CT-Cost Cards',
       bodyZh:
         '左侧后排蜡烛仪代表「通胀控制（CT）」，反映稳定物价与币值的能力。仪表底座滚轮与左下角数字随数值切换四档警戒色。像「赤字印钞」「贴现窗口」「债务展期」这类扩张或流动性救援牌，左侧八角印章消耗的就是 CT。',
@@ -101,21 +101,21 @@ export const TUTORIAL_CAMPAIGN_GUIDE: Record<TutorialTurn, readonly TutorialGuid
     },
     {
       focusTarget: 'statue_fs',
-      titleZh: '金融稳定雕像（FS）与耗 FS 卡牌',
+      titleZh: '金融稳定仪表（FS）与耗 FS 卡牌',
       titleEn: 'Financial Stability (FS) & FS-Cost Cards',
       bodyZh:
-        '中排铁笼金库代表「金融稳定（FS）」，反映银行储备与兑付提现的能力。像「外储护盘」「巴西双锚制」「马克币改」这类动用外储或重构金融体系的牌，会直接从 FS 雕像扣除费用。',
+        '中排铁笼金库代表「金融稳定（FS）」，反映银行储备与兑付提现的能力。像「外储护盘」「巴西双锚制」「马克币改」这类动用外储或重构金融体系的牌，会直接从 FS 仪表扣除费用。',
       bodyEn:
         'The middle vault gauge tracks Financial Stability (FS)—banking reserves and resistance to deposit runs. Reserve interventions and monetary restructurings such as FX Intervention and Dual-Anchor Reform deduct their cost directly from FS.',
-      tipZh: '悬停任意手牌时，对应雕像与左下角都会实时高亮预览扣费。',
-      tipEn: 'Hovering any hand card previews its exact deduction on the matching statue and HUD.',
+      tipZh: '悬停任意手牌时，对应仪表与左下角都会实时高亮预览扣费。',
+      tipEn: 'Hovering any hand card previews its exact deduction on the matching gauge and HUD.',
     },
     {
       focusTarget: 'statue_ro',
-      titleZh: '实体产出雕像（RO）与费用下限',
+      titleZh: '实体产出仪表（RO）与费用下限',
       titleEn: 'Real Output (RO) & Cost Floor Rule',
       bodyZh:
-        '前排砖砌工厂代表「实体产出（RO）」，反映生产与就业水平。像「加息紧缩」「物价专委」「税务总署」等紧缩政策与制度机构多消耗 RO。核心规则：普通牌的费用不可使对应雕像降至 0 或以下，否则卡牌会被加锁无法打出。',
+        '前排砖砌工厂代表「实体产出（RO）」，反映生产与就业水平。像「加息紧缩」「物价专委」「税务总署」等紧缩政策与制度机构多消耗 RO。核心规则：普通牌的费用不可使对应仪表降至 0 或以下，否则卡牌会被加锁无法打出。',
       bodyEn:
         'The front brick factory tracks Real Output (RO)—jobs and production. Tightening policies and institutions such as Rate Hike, Price Commission, and Tax Bureau mostly spend RO. Ordinary card costs can never reduce a gauge to 0 or below, or the card locks.',
       tipZh: '先用回复类卡牌拉高指标，才能支付后续高费用卡牌。',
@@ -126,7 +126,7 @@ export const TUTORIAL_CAMPAIGN_GUIDE: Record<TutorialTurn, readonly TutorialGuid
       titleZh: '第 2 回合实操：多指标调度',
       titleEn: 'Turn 2 Practice: Balancing All Three Gauges',
       bodyZh:
-        '本回合你摸到了消耗 CT、FS 与 RO 三类不同费用的卡牌。请至少打出两张消耗不同雕像费用的牌（例如耗 CT 的「赤字印钞」与耗 FS 的「外储护盘」），观察三座雕像滚轮即时变动，随后拉闸进入第 3 回合。',
+        '本回合你摸到了消耗 CT、FS 与 RO 三类不同费用的卡牌。请至少打出两张消耗不同指标的牌（例如耗 CT 的「赤字印钞」与耗 FS 的「外储护盘」），观察三台仪表滚轮即时变动，随后拉闸进入第 3 回合。',
       bodyEn:
         'This turn you drew cards spending CT, FS, and RO. Play at least two cards that draw from different statues (for example Deficit Printing for CT and FX Intervention for FS), watch the dials turn, then throw the switch for Turn 3.',
       tipZh: '留存手牌会保留至下回合，下回合将演示 10 张手牌上限与碎纸机。',

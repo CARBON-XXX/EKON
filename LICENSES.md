@@ -13,6 +13,12 @@ Unless listed under Sections 2–4 below, the following assets in this distribut
 - **Original 3D Tabletop Models**: 12 `.glb` models in `assets/models/` (`banker_lamp.glb`, `card_entity_3d.glb`, `crisis_flip_bar.glb`, `desk_environment.glb`, `enacted_stamp.glb`, `enemy_black_mist_hat.glb`, `pedestal_quantized.glb`, `player_hq_crest.glb`, `trinity_plaque.glb`, `vital_ct_candle.glb`, `vital_fs_vaultbox.glb`, `vital_ro_factory.glb`).
 - **Original Soundtrack (BGM)**: 3 Baroque/Archival music tracks in `assets/audio/` (`bgm_dossier.mp3`, `bgm_baroque_study.mp3`, `bgm_baroque_salon.mp3`).
 
+- **Two art styles**: files under `assets/models/gritty/` and `assets/site/gritty/` belong to the full style, their namesakes one level up to the simple style.
+
+### Not cleared: the interlude newspapers (`assets/interludes/`)
+
+The eight front pages shown between stages were composed for this game and were never printed. They do contain third-party material, and no licence for it is on record: mastheads taken from scans of *Clarín*, *Frankfurter Zeitung* and *Frankfurter Allgemeine Zeitung*, and photographs credited on the pages or in `scripts/compose_*.py` to Agencia DyN / *Clarín*, the Bundesarchiv and dpa, besides pictures of banknotes and buildings of unrecorded origin. Clear or replace them before any use beyond the classroom.
+
 ---
 
 ## 2. Audio Assets (`assets/audio/`)
